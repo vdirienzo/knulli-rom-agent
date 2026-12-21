@@ -19,20 +19,24 @@ from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.keyboard import KeyboardPicker
 from ui.sdl import SdlBackend
+from ui.theme import THEME
 from ui.sdl_views import (
     HEIGHT,
     WIDTH,
     _progress_values,
+    draw_header_rule,
     render_ui,
     system_label,
     system_short_name,
 )
-from ui.terminal_ui import Option, make_option, normalize_confirmation
+from ui.options import Option, make_option, normalize_confirmation
 from utils.text import human_size, sanitize_untrusted
 
 MAX_BUFFER_LENGTH = 500
 MAX_TRANSCRIPT_ENTRIES = 80
 VISIBLE_CARDS = 5
+ANIMATION_INTERVAL_S = 0.10
+POLL_TIMEOUT_MS = 50
 FRAME_DUMP_ENV = "KNULLI_ROM_AGENT_FRAME_DIR"
 HOME_FOCUS_ORDER = ("query", "system", "search", "history", "exit")
 COMMON_ARCADE_SYSTEMS = ("fbneo", "mame")
@@ -157,6 +161,7 @@ class SdlUI:
         width: int = WIDTH,
         height: int = HEIGHT,
         fullscreen: bool = True,
+        startup: bool = False,
     ) -> None:
         self.translator = translator
         self.cfg = cfg
@@ -173,6 +178,7 @@ class SdlUI:
         self.width = int(width)
         self.height = int(height)
         self.canvas = Canvas(self.width, self.height)
+        self._frame_cache: Canvas | None = None
         if backend is None:
             backend = SdlBackend(
                 self.width,
@@ -184,6 +190,7 @@ class SdlUI:
         self._closed = False
         self._quit_requested = False
         self._dirty = True
+        self._last_render_at: float | None = None
         self._submitted_text: str | None = None
 
         self.home_focus = "query"
@@ -229,6 +236,7 @@ class SdlUI:
 
         self.disk_usage_percent: float | None = None
         self.info_panel: dict[str, Any] | None = None
+        self.startup_stage: str | None = "startup.stage.ui" if startup else None
         self.key_reader = SdlKeyReader(self)
 
     # ------------------------------------------------------------------
@@ -266,6 +274,18 @@ class SdlUI:
     @property
     def refresh_min_interval(self) -> float:
         return 0.08
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
+
+    def _animation_due(self) -> bool:
+        if self._last_render_at is None:
+            return True
+        try:
+            return (self._clock() - self._last_render_at) >= ANIMATION_INTERVAL_S
+        except Exception:
+            return False
 
     def _t(self, key: str, **kwargs: Any) -> str:
         try:
@@ -631,6 +651,46 @@ class SdlUI:
         self._render_if_needed(force=True)
         return self
 
+    def set_startup_stage(self, stage_key: str) -> None:
+        """Update and immediately render the animated startup screen."""
+        self.startup_stage = str(stage_key or "")
+        self._dirty = True
+        if not self._closed:
+            try:
+                self.refresh(force=True)
+            except Exception:
+                pass
+
+    def finish_startup(
+        self,
+        *,
+        keywords: Mapping[str, Any] | None = None,
+        commands: Sequence[Mapping[str, Any]] | None = None,
+        recent_titles_fn: Callable[[], Iterable[str]] | None = None,
+        history_records_fn: Callable[[], Any] | None = None,
+        systems: Mapping[str, Any] | None = None,
+        predictor: Any = None,
+    ) -> None:
+        """Attach runtime dependencies once background initialization ends."""
+        if keywords is not None:
+            self.keywords = dict(keywords)
+        if commands is not None:
+            self.commands = [dict(item) for item in commands]
+            self.picker = KeyboardPicker(
+                self.translator, commands=self.commands, recent_titles=[]
+            )
+        if recent_titles_fn is not None:
+            self.recent_titles_fn = recent_titles_fn
+        if history_records_fn is not None:
+            self.history_records_fn = history_records_fn
+        if isinstance(systems, Mapping):
+            self._systems_override = systems
+            self._systems_cache = None
+        if predictor is not None:
+            self.predictor = predictor
+        self.startup_stage = None
+        self._dirty = True
+
     def stop(self) -> None:
         return None
 
@@ -653,10 +713,30 @@ class SdlUI:
         return False
 
     def _render(self, now: float | None = None) -> None:
+        current = self._clock() if now is None else float(now)
         self._dirty = False
-        render_ui(self.canvas, self, now=now)
+        self._last_render_at = current
+        render_ui(self.canvas, self, now=current)
+        if self.startup_stage is None and not self.busy:
+            if self._frame_cache is None:
+                self._frame_cache = Canvas(self.width, self.height)
+            self._frame_cache.copy_from(self.canvas)
         self.backend.present(self.canvas)
         self._dump_frame()
+
+    def _render_animation_tick(self) -> bool:
+        if self._closed:
+            return False
+        if self.startup_stage is not None or self.busy or self._frame_cache is None:
+            self._render()
+            return True
+        current = self._clock()
+        self._last_render_at = current
+        self.canvas.copy_from(self._frame_cache)
+        draw_header_rule(self.canvas, THEME, current, busy=False)
+        self.backend.present(self.canvas)
+        self._dump_frame()
+        return True
 
     def _dump_frame(self) -> None:
         directory = os.environ.get(FRAME_DUMP_ENV)
@@ -1350,15 +1430,16 @@ class SdlUI:
     def _run_modal_loop(self, is_done: Callable[[], bool]) -> None:
         self._render_if_needed(force=True)
         while not is_done():
-            actions = self._poll_backend(120)
-            if not actions:
-                continue
+            actions = self._poll_backend(POLL_TIMEOUT_MS)
             for action in actions:
                 self.handle_action(action)
                 if is_done():
                     break
             if not is_done():
-                self._render_if_needed()
+                if actions or self._dirty:
+                    self._render_if_needed(force=True)
+                elif self._animation_due():
+                    self._render_animation_tick()
 
     def run_prompt(self) -> str | None:
         if self._closed:
@@ -1373,13 +1454,16 @@ class SdlUI:
                 return text
             if self._quit_requested:
                 return None
-            actions = self._poll_backend(250)
+            actions = self._poll_backend(POLL_TIMEOUT_MS)
             if actions:
                 for action in actions:
                     self.handle_action(action)
                     if self._submitted_text is not None or self._quit_requested:
                         break
-            self._render_if_needed()
+            if self._dirty:
+                self._render_if_needed()
+            elif self._animation_due():
+                self._render_animation_tick()
 
     def _handle_info_action(self, action: str) -> None:
         if not self.info_panel:

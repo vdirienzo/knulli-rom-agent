@@ -21,6 +21,11 @@ WIDTH = 640
 HEIGHT = 480
 MARGIN = 14
 HEADER_RULE_Y = 67
+ECG_BASELINE_Y = HEADER_RULE_Y + 1
+ECG_BEAT_PX = 96.0
+ECG_AMPLITUDE = 6.4
+ECG_IDLE_HZ = 0.75
+ECG_BUSY_HZ = 1.12
 MAIN_Y = 78
 MAIN_BOTTOM = 422
 FOOTER_RULE_Y = 428
@@ -315,11 +320,147 @@ def _cartridge_icon(canvas: Canvas, theme: Theme, x: int, y: int) -> None:
     canvas.fill_rect(x + 6, y + 34, 8, 2, theme.lime)
 
 
+_ECG_TABLE_SIZE = 512
+_HEADER_XS = tuple(range(0, WIDTH, 2))
+_HEADER_PALETTE_CACHE: dict[Theme, tuple] = {}
+
+
+def _ecg_wave(phase: float) -> float:
+    """Normalized P-QRS-T deflection for a phase in [0, 1)."""
+    value = 0.16 * math.exp(-(((phase - 0.12) / 0.042) ** 2))
+    value -= 0.20 * math.exp(-(((phase - 0.26) / 0.022) ** 2))
+    value += 1.00 * math.exp(-(((phase - 0.32) / 0.030) ** 2))
+    value -= 0.28 * math.exp(-(((phase - 0.37) / 0.024) ** 2))
+    value += 0.24 * math.exp(-(((phase - 0.54) / 0.060) ** 2))
+    return value
+
+
+_ECG_TABLE = tuple(_ecg_wave(index / _ECG_TABLE_SIZE) for index in range(_ECG_TABLE_SIZE))
+
+
+def _ecg_sample(phase: float) -> float:
+    return _ECG_TABLE[int((phase % 1.0) * _ECG_TABLE_SIZE) & (_ECG_TABLE_SIZE - 1)]
+
+
+def _header_palette(theme: Theme) -> tuple:
+    cached = _HEADER_PALETTE_CACHE.get(theme)
+    if cached is not None:
+        return cached
+    palette = []
+    for x in _HEADER_XS:
+        gradient = mix(theme.cyan, theme.magenta, x / max(1, WIDTH - 2))
+        dim = mix(theme.bg, gradient, 0.54)
+        hot = mix(gradient, theme.text, 0.46)
+        baseline = bytes(mix(theme.bg, gradient, 0.34))
+        palette.append((gradient, dim, hot, baseline))
+    cached = tuple(palette)
+    _HEADER_PALETTE_CACHE[theme] = cached
+    return cached
+
+
+def _draw_header_rule(canvas: Canvas, theme: Theme, now: float, busy: bool) -> None:
+    """Gradient divider carrying a live ECG sweep across the full width."""
+    width = canvas.width
+    height = canvas.height
+    if width <= 0 or height <= 0:
+        return
+    stride = width * 3
+    buf = canvas.buffer
+    palette = _header_palette(theme)
+    count = min(len(palette), (width + 1) // 2)
+
+    if 0 <= ECG_BASELINE_Y < height:
+        row_start = ECG_BASELINE_Y * stride
+        for index in range(count):
+            x = index * 2
+            cols = 2 if x + 2 <= width else width - x
+            if cols <= 0:
+                break
+            offset = row_start + x * 3
+            buf[offset : offset + cols * 3] = palette[index][3] * cols
+
+    hz = ECG_BUSY_HZ if busy else ECG_IDLE_HZ
+    phase_shift = float(now) * hz
+    amplitude = ECG_AMPLITUDE * (1.08 if busy else 1.0)
+    inv_beat = 1.0 / ECG_BEAT_PX
+    points: list[tuple[int, int, float]] = []
+    for index in range(count):
+        x = index * 2
+        phase = (x * inv_beat - phase_shift) % 1.0
+        value = _ECG_TABLE[int(phase * _ECG_TABLE_SIZE) & (_ECG_TABLE_SIZE - 1)]
+        y = int(round(ECG_BASELINE_Y - value * amplitude))
+        energy = -value if value < 0.0 else value
+        if energy > 1.0:
+            energy = 1.0
+        points.append((x, y, energy))
+
+    for index in range(1, len(points)):
+        x0, y0, e0 = points[index - 1]
+        _x1, y1, e1 = points[index]
+        energy = e0 if e0 > e1 else e1
+        if energy <= 0.20:
+            continue
+        grad = palette[index][0]
+        glow = bytes(mix(theme.bg, grad, 0.28 + 0.34 * energy))
+        top = (y0 if y0 < y1 else y1) - 1
+        bottom = (y0 if y0 > y1 else y1) + 1
+        if top < 0:
+            top = 0
+        if bottom >= height:
+            bottom = height - 1
+        start_x = x0 - 1
+        if start_x < 0:
+            start_x = 0
+        cols = 4
+        if start_x + cols > width:
+            cols = width - start_x
+        if cols <= 0:
+            continue
+        row_bytes = glow * cols
+        row_len = cols * 3
+        for yy in range(top, bottom + 1):
+            offset = yy * stride + start_x * 3
+            buf[offset : offset + row_len] = row_bytes
+
+    previous_y: int | None = None
+    for index, (x, y, energy) in enumerate(points):
+        _gradient, dim, hot, _base = palette[index]
+        blend = energy * 1.15
+        if blend > 1.0:
+            blend = 1.0
+        color = bytes(mix(dim, hot, blend))
+        cols = 2 if x + 2 <= width else width - x
+        if cols <= 0:
+            continue
+        row_bytes = color * cols
+        row_len = cols * 3
+        if previous_y is None:
+            offset = y * stride + x * 3
+            buf[offset : offset + row_len] = row_bytes
+        else:
+            top = previous_y if previous_y < y else y
+            bottom = y if previous_y < y else previous_y
+            for yy in range(top, bottom + 1):
+                offset = yy * stride + x * 3
+                buf[offset : offset + row_len] = row_bytes
+        previous_y = y
+
+
+def draw_header_rule(
+    canvas: Canvas, theme: Theme, now: float, busy: bool = False
+) -> None:
+    """Public entry point for lightweight header-only animation frames."""
+    _draw_header_rule(canvas, theme, now, busy)
+
+
 def draw_header(
     canvas: Canvas,
     theme: Theme,
     translator: Any,
     disk_usage_percent: float | None,
+    *,
+    now: float = 0.0,
+    busy: bool = False,
 ) -> None:
     _cartridge_icon(canvas, theme, MARGIN, 12)
     brand = sanitize_untrusted(str(translator.t("app.name")), max_len=60)
@@ -368,11 +509,7 @@ def draw_header(
             height=22,
         )
 
-    # Gradient signal rule under the header.
-    for x in range(0, WIDTH, 2):
-        t = x / max(1, WIDTH - 2)
-        color = mix(theme.bg, mix(theme.cyan, theme.magenta, t), 0.72)
-        canvas.fill_rect(x, HEADER_RULE_Y, 2, 2, color)
+    _draw_header_rule(canvas, theme, now, busy)
 
 
 _BUTTON_COLORS = {
@@ -400,6 +537,8 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
 
     if getattr(ui, "busy", False):
         return [("south", str(translator.t("confirm.cancel")))]
+    if getattr(ui, "startup_stage", None):
+        return []
     if getattr(ui, "system_dropdown_open", False):
         return [
             ("dpad", action("move")),
@@ -677,6 +816,205 @@ def _draw_ready_panel(
     canvas.line(tile_x + 22, tile_y + 18, tile_x + 42, tile_y + 36, theme.cyan, 4)
     canvas.line(tile_x + 42, tile_y + 36, tile_x + 22, tile_y + 54, theme.cyan, 4)
     canvas.fill_rect(tile_x + 48, tile_y + 46, 6, 12, theme.magenta)
+
+
+_STARTUP_STAGE_DEFAULTS = {
+    "startup.stage.ui": "Opening the canvas interface...",
+    "startup.stage.data": "Loading systems and configuration...",
+    "startup.stage.files": "Checking folders and cleaning temporary files...",
+    "startup.stage.tools": "Preparing search and download tools...",
+    "startup.stage.network": "Checking Internet connection...",
+    "startup.stage.ready": "Ready",
+}
+
+
+def _startup_stage_text(translator: Any, stage_key: Any) -> str:
+    key = str(stage_key or "startup.stage.ui")
+    text = ""
+    try:
+        text = str(translator.t(key))
+    except Exception:
+        text = ""
+    if not text or text == key:
+        text = _STARTUP_STAGE_DEFAULTS.get(key, "Loading...")
+    return sanitize_untrusted(text, max_len=96)
+
+
+def _draw_startup_signal(
+    canvas: Canvas,
+    theme: Theme,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    now: float,
+) -> None:
+    panel(
+        canvas,
+        theme,
+        x,
+        y,
+        w,
+        h,
+        fill=theme.panel_deep,
+        border=theme.border_hi,
+        cut=7,
+    )
+    canvas.fill_rect(x + 10, y, 42, 2, theme.lime)
+    inner_x = x + 10
+    inner_y = y + 10
+    inner_w = w - 20
+    inner_h = h - 20
+    if inner_w <= 0 or inner_h <= 0:
+        return
+    grid_x = mix(theme.panel_deep, theme.border, 0.42)
+    grid_y = mix(theme.panel_deep, theme.border, 0.32)
+    for gx in range(inner_x, inner_x + inner_w, 28):
+        canvas.vline(gx, inner_y, inner_h, grid_x)
+    for gy in range(inner_y, inner_y + inner_h, 16):
+        canvas.hline(inner_x, gy, inner_w, grid_y)
+
+    baseline = y + h // 2
+    beat_px = 160.0
+    shift = float(now) * 0.95
+    amplitude = min(34.0, max(8.0, (h - 36) / 2.0))
+    points: list[tuple[int, int, Color, float]] = []
+    for offset in range(0, inner_w, 2):
+        phase = (offset / beat_px - shift) % 1.0
+        value = _ecg_sample(phase)
+        py = int(round(baseline - value * amplitude))
+        py = max(inner_y + 1, min(inner_y + inner_h - 2, py))
+        gradient = mix(theme.cyan, theme.magenta, offset / max(1, inner_w - 1))
+        points.append((inner_x + offset, py, gradient, min(1.0, abs(value))))
+
+    for index in range(1, len(points)):
+        x0, y0, _g0, e0 = points[index - 1]
+        x1, y1, g1, e1 = points[index]
+        energy = max(e0, e1)
+        if energy > 0.06:
+            glow = mix(theme.panel_deep, g1, 0.30 + 0.34 * energy)
+            canvas.line(x0, y0 - 1, x1, y1 - 1, glow, 3)
+
+    sweep_x = inner_x + int((float(now) * 140.0) % max(1, inner_w))
+    canvas.fill_rect(sweep_x, inner_y, 1, inner_h, mix(theme.panel_deep, theme.cyan, 0.55))
+    canvas.fill_rect(sweep_x - 1, inner_y, 3, 2, theme.cyan)
+    canvas.fill_rect(sweep_x - 1, inner_y + inner_h - 2, 3, 2, theme.cyan)
+
+    previous: tuple[int, int] | None = None
+    for px, py, gradient, energy in points:
+        dim = mix(theme.panel_deep, gradient, 0.55)
+        hot = mix(gradient, theme.text, 0.48)
+        color = mix(dim, hot, min(1.0, energy * 1.15))
+        if previous is not None:
+            canvas.line(previous[0], previous[1], px, py, color, 1)
+        previous = (px, py)
+
+
+def draw_startup(
+    canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
+) -> None:
+    panel(
+        canvas,
+        theme,
+        MARGIN,
+        78,
+        WIDTH - 2 * MARGIN,
+        MAIN_BOTTOM - 78,
+        accent=theme.cyan,
+        cut=11,
+    )
+    canvas.fill_rect(MARGIN + 10, 78, 54, 2, theme.cyan)
+    canvas.fill_rect(MARGIN + 68, 78, 18, 2, theme.magenta)
+    canvas.fill_rect(MARGIN + 90, 78, 8, 2, theme.lime)
+    x = MARGIN + 22
+    w = WIDTH - 2 * MARGIN - 44
+    title = sanitize_untrusted(
+        str(translator.t("startup.title")), max_len=120
+    )
+    if not title or title == "startup.title":
+        title = "Starting KnulliROM-Agent"
+    canvas.draw_text(x, 98, fit_text(canvas, title, "title", w), theme.text, "title")
+
+    subtitle = sanitize_untrusted(
+        str(translator.t("startup.subtitle")), max_len=160
+    )
+    if not subtitle or subtitle == "startup.subtitle":
+        subtitle = "Preparing the ROM finder and gamepad controls"
+    canvas.draw_text(
+        x, 136, fit_text(canvas, subtitle, "small", w), theme.muted, "small"
+    )
+
+    _draw_startup_signal(canvas, theme, x, 162, w, 118, now)
+
+    stage_key = getattr(ui, "startup_stage", None) or "startup.stage.ui"
+    stage_text = _startup_stage_text(translator, stage_key)
+    stage_y = 294
+    spin_cx = x + 11
+    spin_cy = stage_y + 10
+    for index in range(8):
+        angle = float(now) * 4.2 + index * (math.tau / 8.0)
+        sx = int(round(spin_cx + math.cos(angle) * 8.0)) - 1
+        sy = int(round(spin_cy + math.sin(angle) * 8.0)) - 1
+        color = mix(theme.faint, theme.lime, index / 7.0)
+        canvas.fill_rect(sx, sy, 3, 3, color)
+    canvas.draw_text(
+        x + 28,
+        stage_y,
+        fit_text(canvas, stage_text, "bold", w - 28),
+        theme.lime,
+        "bold",
+    )
+
+    bar_x = x
+    bar_y = 328
+    bar_w = w
+    bar_h = 28
+    panel(
+        canvas,
+        theme,
+        bar_x,
+        bar_y,
+        bar_w,
+        bar_h,
+        fill=theme.panel_deep,
+        border=theme.border,
+        cut=5,
+    )
+    inner_x = bar_x + 6
+    inner_y = bar_y + 6
+    inner_w = bar_w - 12
+    inner_h = bar_h - 12
+    seg_w = 10
+    seg_gap = 3
+    count = max(1, (inner_w + seg_gap) // (seg_w + seg_gap))
+    span = 13
+    lead = int((float(now) * 19.0) % max(1, count + span)) - span
+    for index in range(count):
+        sx = inner_x + index * (seg_w + seg_gap)
+        if sx + seg_w > inner_x + inner_w:
+            break
+        offset = index - lead
+        if 0 <= offset < span:
+            ratio = offset / max(1, span - 1)
+            color = mix(
+                theme.bg,
+                mix(theme.cyan, theme.magenta, ratio),
+                0.35 + 0.65 * (ratio ** 1.5),
+            )
+            if offset == span - 1:
+                color = mix(color, theme.lime, 0.55)
+            elif offset == span - 2:
+                color = mix(color, theme.text, 0.30)
+        else:
+            color = theme.panel_alt
+        canvas.fill_rect(sx, inner_y, seg_w, inner_h, color)
+
+    hint = sanitize_untrusted(str(translator.t("startup.hint")), max_len=160)
+    if not hint or hint == "startup.hint":
+        hint = "The console is loading; please wait a moment."
+    canvas.draw_text(
+        x, 372, fit_text(canvas, hint, "small", w), theme.muted, "small"
+    )
 
 
 def _draw_home_search_deck(
@@ -1825,26 +2163,49 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
     else:
         filled = 0
     if percent is not None:
+        # Filled segments keep a moving sheen and a pulsing leading edge so
+        # the bar stays alive between throttled progress updates.
+        shimmer_pos = (now * 18.0) % (count + 10.0) - 5.0
+        head_pulse = 0.5 + 0.5 * math.sin(now * 6.5)
         for i in range(count):
             sx = inner_bar_x + i * (seg_w + seg_gap)
             if sx + seg_w > inner_bar_x + inner_bar_w:
                 break
+            sheen = max(0.0, 1.0 - abs(i - shimmer_pos) / 4.5)
             if i < filled:
                 color = mix(theme.cyan, theme.magenta, i / max(1, count - 1))
+                if sheen > 0.0:
+                    color = mix(color, theme.text, 0.42 * sheen)
+                if i == filled - 1:
+                    color = mix(color, theme.lime, 0.30 + 0.35 * head_pulse)
                 canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, color)
             else:
-                canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, theme.panel_alt)
+                color = theme.panel_alt
+                if sheen > 0.0:
+                    color = mix(color, theme.border_hi, 0.22 * sheen)
+                canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, color)
     else:
-        # Indeterminate marquee: a moving block of segments.
-        span = 10
-        lead = int((now * 14.0) % max(1, count + span)) - span
+        # Indeterminate comet: a bright leading edge with a fading tail.
+        span = 12
+        lead = int((now * 18.0) % max(1, count + span)) - span
         for i in range(count):
             sx = inner_bar_x + i * (seg_w + seg_gap)
             if sx + seg_w > inner_bar_x + inner_bar_w:
                 break
-            color = theme.panel_alt
-            if lead <= i < lead + span:
-                color = mix(theme.cyan, theme.magenta, (i - lead) / max(1, span - 1))
+            offset = i - lead
+            if 0 <= offset < span:
+                ratio = offset / max(1, span - 1)
+                color = mix(
+                    theme.bg,
+                    mix(theme.cyan, theme.magenta, ratio),
+                    0.35 + 0.65 * (ratio ** 1.5),
+                )
+                if offset == span - 1:
+                    color = mix(color, theme.lime, 0.55)
+                elif offset == span - 2:
+                    color = mix(color, theme.text, 0.30)
+            else:
+                color = theme.panel_alt
             canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, color)
 
     # Statistics row.
@@ -1918,9 +2279,18 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
             color = mix(theme.cyan_dim, theme.magenta_dim, ratio)
             canvas.line(previous[0], previous[1], px, py, color, 1)
         previous = (px, py)
-    pulse_x = inner_x + int((now * 46.0) % max(1, inner_w))
-    canvas.fill_rect(pulse_x, trace_base - 14, 2, 28, theme.cyan_dim)
-    canvas.fill_rect(pulse_x - 2, trace_base - 2, 6, 4, theme.lime)
+    pulse_x = inner_x + int((now * 72.0) % max(1, inner_w))
+    canvas.fill_rect(
+        pulse_x, trace_base - 14, 1, 28, mix(theme.bg, theme.cyan, 0.40)
+    )
+    pulse_offset = pulse_x - inner_x
+    pulse_wave = int(
+        8.0 * math.sin(pulse_offset / 17.0 + now * 1.7)
+        + 3.0 * math.sin(pulse_offset / 6.0 - now * 2.4)
+    )
+    pulse_y = trace_base + pulse_wave
+    canvas.fill_rect(pulse_x - 2, pulse_y - 2, 5, 5, theme.lime)
+    canvas.fill_rect(pulse_x - 1, pulse_y - 1, 3, 3, theme.text)
 
 
 # ---------------------------------------------------------------------------
@@ -2030,8 +2400,18 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
     else:
         current = float(now)
     _draw_background(canvas, theme)
-    draw_header(canvas, theme, translator, getattr(ui, "disk_usage_percent", None))
-    if getattr(ui, "busy", False):
+    busy = bool(getattr(ui, "busy", False))
+    draw_header(
+        canvas,
+        theme,
+        translator,
+        getattr(ui, "disk_usage_percent", None),
+        now=current,
+        busy=busy,
+    )
+    if getattr(ui, "startup_stage", None):
+        draw_startup(canvas, theme, translator, ui, current)
+    elif busy:
         draw_busy(canvas, theme, translator, ui, current)
     elif getattr(ui, "confirm_active", False):
         draw_confirm(canvas, theme, translator, ui)

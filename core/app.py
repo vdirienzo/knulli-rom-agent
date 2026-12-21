@@ -1118,6 +1118,114 @@ def _run_local_flow(
     return False
 
 
+_ARCHIVE_PROBE_URL = "https://archive.org/"
+_STARTUP_PROBE_TIMEOUT_S = 3.0
+_STARTUP_PROBE_DEADLINE_S = 4.5
+
+
+def _startup_probe_spec(deps: Any) -> Any:
+    probe = _dep(deps, "net_probe", None)
+    if probe is not None:
+        return probe
+    if deps is not None:
+        return None
+    return "default"
+
+
+def _run_startup_probe(spec: Any, timeout: float) -> bool:
+    if spec == "default":
+        from utils.http import probe_https
+
+        probe = probe_https
+    else:
+        probe = spec
+    return _probe_online(probe, _ARCHIVE_PROBE_URL, timeout)
+
+
+def _probe_online(probe: Any, url: str, timeout: float) -> bool:
+    try:
+        outcome = probe(url, timeout=timeout)
+    except Exception:
+        return False
+    if hasattr(outcome, "ok"):
+        return bool(getattr(outcome, "ok", False))
+    if isinstance(outcome, tuple):
+        return bool(outcome[0]) if outcome else False
+    return bool(outcome)
+
+
+def _startup_stage(ui: Any, stage_key: str) -> None:
+    if ui is None or getattr(ui, "startup_stage", None) is None:
+        return
+    setter = getattr(ui, "set_startup_stage", None)
+    if callable(setter):
+        try:
+            setter(stage_key)
+            return
+        except Exception:
+            pass
+    try:
+        ui.startup_stage = stage_key
+        refresh = getattr(ui, "refresh", None)
+        if callable(refresh):
+            refresh(force=True)
+    except Exception:
+        pass
+
+
+def _warn_offline(ui: Any, translator: Any) -> None:
+    message = _translator_message(
+        translator,
+        "startup.offline_short",
+        "No Internet connection: searches and downloads will fail until the console is online.",
+    )
+    try:
+        ui.print_transcript(message)
+    except Exception:
+        pass
+    title = _translator_message(
+        translator, "startup.offline_title", "No Internet connection"
+    )
+    rows = [
+        (
+            "warn",
+            _translator_message(
+                translator,
+                "startup.offline_body",
+                "No Internet connection was detected while starting the app.",
+            ),
+        ),
+        (
+            "body",
+            _translator_message(
+                translator,
+                "startup.offline_detail",
+                "Without a connection the app will not be able to search for or download ROMs.",
+            ),
+        ),
+        (
+            "muted",
+            _translator_message(
+                translator,
+                "startup.offline_hint",
+                "Connect the console to WiFi and try again; if there is still no network, reopen the app.",
+            ),
+        ),
+    ]
+    opener = getattr(ui, "_open_info", None)
+    if callable(opener):
+        try:
+            opener(title, rows)
+            return
+        except Exception:
+            pass
+    for _style, text_row in rows:
+        try:
+            ui.print_transcript(text_row)
+        except Exception:
+            pass
+
+
 def run_app(
     cfg: Any,
     deps: Any = None,
@@ -1128,22 +1236,9 @@ def run_app(
     windowed: bool = False,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
-    from agent import Agent
-    from core.commands import CommandRegistry, command_entries, recent_titles
-    from core.llm import AnthropicCompatibleClient
-    from core.logging import configure_logging
-    from core.models import ProvenanceRegistry, ToolContext
-    from core.selector import select_from_text
-    from core.state import StateStore
-    from core.systems import load_systems
-    from core.worker import OperationRunner
     from i18n import Translator
-    from tools import build_tool_registry
-    from tools.archive import cleanup_staging_dirs
-    from tools.download import cleanup_stale_partials, nearest_existing_ancestor
-    from ui.input import KeyReader, TerminalError, TerminalSession, is_tty
-    from ui.predictor import Predictor
-    from ui.terminal_ui import Option, TerminalUI
+    from ui.input import is_tty
+    from ui.options import Option
 
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
     if ui_mode not in ("auto", "sdl", "tui"):
@@ -1155,7 +1250,38 @@ def run_app(
     dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
     clock = _dep(deps, "clock", time.monotonic)
     real_clock = _dep(deps, "real_clock", time.time)
-    systems = load_systems()
+    injected_ui = _dep(deps, "ui", None)
+    console = _dep(deps, "console", None)
+    reader = _dep(deps, "key_reader", None)
+    session = _dep(deps, "terminal_session", None)
+    stdin = _dep(deps, "stdin", sys.stdin)
+    stdout = _dep(deps, "stdout", sys.stdout)
+
+    use_sdl = False
+    if injected_ui is None:
+        if ui_mode == "sdl":
+            use_sdl = True
+        elif ui_mode == "auto":
+            clean_deps = (
+                _dep(deps, "console", None) is None
+                and _dep(deps, "key_reader", None) is None
+                and _dep(deps, "terminal_session", None) is None
+                and _dep(deps, "stdin", None) is None
+            )
+            display_available = bool(
+                os.environ.get("DISPLAY")
+                or os.environ.get("WAYLAND_DISPLAY")
+                or os.environ.get("SDL_VIDEODRIVER")
+            )
+            interactive_input = is_tty(stdin)
+            use_sdl = clean_deps and display_available and (interactive_input or windowed)
+        if not use_sdl:
+            try:
+                import rich  # noqa: F401
+            except Exception:
+                _write_startup_error(deps, "error: rich is not installed; run scripts/bootstrap.sh")
+                return 1
+
     keywords = json.loads((PROJECT_ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
     translator = _dep(deps, "translator", None)
     if translator is None:
@@ -1165,29 +1291,93 @@ def run_app(
             keywords=keywords,
             fixed=cfg.ui.language in ("en", "es"),
         )
+    probe_spec = _startup_probe_spec(deps)
+    probe_state: dict[str, Any] = {"online": True}
+    probe_thread: threading.Thread | None = None
     lock: InstanceLock | None = None
     logger: Any = None
-    ui: Any = None
-    session: Any = None
+    ui: Any = injected_ui
     runner_obj: Any = None
     proxy: AppRunnerProxy | None = None
     exit_code = 0
     try:
+        if use_sdl:
+            from ui.sdl_ui import SdlUI
+
+            try:
+                ui = SdlUI(
+                    translator,
+                    cfg,
+                    keywords=keywords,
+                    commands=[],
+                    systems=None,
+                    input_enabled=True,
+                    predictor=None,
+                    clock=clock if callable(clock) else time.monotonic,
+                    fullscreen=not windowed,
+                    startup=True,
+                )
+            except Exception as exc:
+                message = _translator_message(
+                    translator,
+                    "canvas.errors.no_display",
+                    "Could not open the SDL2 interface: {message}. From SSH use --ui tui.",
+                    message=str(exc),
+                )
+                _write_startup_error(deps, f"error: {message}")
+                return 1
+            start = getattr(ui, "start", None)
+            if callable(start):
+                try:
+                    start()
+                except Exception:
+                    pass
+            if probe_spec is not None:
+                def _probe_worker() -> None:
+                    probe_state["online"] = _run_startup_probe(
+                        probe_spec, _STARTUP_PROBE_TIMEOUT_S
+                    )
+
+                probe_thread = threading.Thread(
+                    target=_probe_worker,
+                    name="rom-agent-startup-probe",
+                    daemon=True,
+                )
+                probe_thread.start()
+
+        _startup_stage(ui, "startup.stage.data")
+        from core.commands import CommandRegistry, command_entries, recent_titles
+        from core.state import StateStore
+        from core.systems import load_systems
+        from core.worker import OperationRunner
+
+        systems = load_systems()
+
         if not dry_run:
             lock = InstanceLock(cfg.paths.state_dir, clock=real_clock)
             try:
                 lock.acquire()
-            except InstanceLockError:
-                message = _translator_message(
-                    translator,
-                    "errors.instance_lock_busy",
-                    "Another instance is already running. Close the other window and try again.",
-                )
-                stream = _dep(deps, "stderr", sys.stderr)
-                try:
-                    print(message, file=stream)
-                except Exception:
-                    pass
+            except InstanceLockError as exc:
+                reason = str(exc)
+                if "Another instance is already running" in reason:
+                    message = _translator_message(
+                        translator,
+                        "errors.instance_lock_busy",
+                        "Another instance is already running. Close the other window and try again.",
+                    )
+                    stream = _dep(deps, "stderr", sys.stderr)
+                    try:
+                        print(message, file=stream)
+                    except Exception:
+                        pass
+                else:
+                    message = _translator_message(
+                        translator,
+                        "errors.instance_lock_failed",
+                        "Could not prepare the state directory: {path}.",
+                        path=str(cfg.paths.state_dir),
+                    )
+                    _write_startup_error(deps, f"error: {message}")
                 return 1
         state_store = _dep(deps, "state_store", None)
         if state_store is None:
@@ -1214,6 +1404,8 @@ def run_app(
         if not dry_run:
             cfg.paths.state_dir.mkdir(parents=True, exist_ok=True)
             cfg.paths.effective_temp_dir.mkdir(parents=True, exist_ok=True)
+            from core.logging import configure_logging
+
             logger = configure_logging(
                 cfg.paths.state_dir,
                 max_bytes=cfg.state.log_max_bytes,
@@ -1221,6 +1413,12 @@ def run_app(
                 secrets=secret_values,
             )
             logger.info("KnulliROM-Agent %s starting", "1.0.0")
+
+        _startup_stage(ui, "startup.stage.files")
+        if not dry_run:
+            from tools.archive import cleanup_staging_dirs
+            from tools.download import cleanup_stale_partials
+
             max_age_s = cfg.download.cleanup_max_age_h * 3600
             temp_dir = cfg.paths.effective_temp_dir
             cleanup_stale_partials(temp_dir, max_age_s)
@@ -1231,15 +1429,13 @@ def run_app(
                     cleanup_dirs.append(candidate)
             cleanup_staging_dirs(cleanup_dirs, max_age_s)
 
-        ui = _dep(deps, "ui", None)
-        console = _dep(deps, "console", None)
-        reader = _dep(deps, "key_reader", None)
-        session = _dep(deps, "terminal_session", None)
-        stdin = _dep(deps, "stdin", sys.stdin)
-        stdout = _dep(deps, "stdout", sys.stdout)
-        if ui is None:
+        _startup_stage(ui, "startup.stage.tools")
+        commands = command_entries()
+        if injected_ui is None:
             predictor = _dep(deps, "predictor", None)
             if predictor is None and bool(cfg.input.predictor):
+                from ui.predictor import Predictor
+
                 try:
                     predictor = Predictor(
                         PROJECT_ROOT / "data" / "lexicon",
@@ -1248,54 +1444,11 @@ def run_app(
                         keywords,
                         translator.language,
                         max_suggestions=cfg.input.max_suggestions,
-                        commands=command_entries(),
+                        commands=commands,
                     )
                 except Exception:
                     predictor = None
-            use_sdl = False
-            if ui_mode == "sdl":
-                use_sdl = True
-            elif ui_mode == "auto":
-                clean_deps = (
-                    _dep(deps, "console", None) is None
-                    and _dep(deps, "key_reader", None) is None
-                    and _dep(deps, "terminal_session", None) is None
-                    and _dep(deps, "stdin", None) is None
-                )
-                display_available = bool(
-                    os.environ.get("DISPLAY")
-                    or os.environ.get("WAYLAND_DISPLAY")
-                    or os.environ.get("SDL_VIDEODRIVER")
-                )
-                interactive_input = is_tty(stdin)
-                use_sdl = clean_deps and display_available and (interactive_input or windowed)
-            if use_sdl:
-                from ui.sdl_ui import SdlUI
-
-                try:
-                    ui = SdlUI(
-                        translator,
-                        cfg,
-                        keywords=keywords,
-                        commands=command_entries(),
-                        recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
-                        history_records_fn=lambda: state_store.load_history(),
-                        systems=systems,
-                        input_enabled=True,
-                        predictor=predictor,
-                        clock=clock if callable(clock) else time.monotonic,
-                        fullscreen=not windowed,
-                    )
-                except Exception as exc:
-                    message = _translator_message(
-                        translator,
-                        "canvas.errors.no_display",
-                        "Could not open the SDL2 interface: {message}. From SSH use --ui tui.",
-                        message=str(exc),
-                    )
-                    _write_startup_error(deps, f"error: {message}")
-                    return 1
-            else:
+            if not use_sdl:
                 if console is None:
                     from rich.console import Console
 
@@ -1308,6 +1461,8 @@ def run_app(
                         highlight=False,
                     )
                 if reader is None and session is None:
+                    from ui.input import KeyReader, TerminalError, TerminalSession
+
                     tty_in = is_tty(stdin)
                     if tty_in:
                         try:
@@ -1325,13 +1480,15 @@ def run_app(
                         reader = KeyReader(stdin)
                 if session is not None and reader is not None and not isinstance(reader, type(None)):
                     reader = _session_reader_wrapper(reader, session)
+                from ui.terminal_ui import TerminalUI
+
                 ui = TerminalUI(
                     console,
                     translator,
                     cfg,
                     key_reader=reader,
                     keywords=keywords,
-                    commands=command_entries(),
+                    commands=commands,
                     recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
                     input_enabled=True,
                     refresh_hz=8,
@@ -1345,6 +1502,13 @@ def run_app(
                     ui.set_predictor(predictor)
                 except Exception:
                     pass
+        from agent import Agent
+        from core.llm import AnthropicCompatibleClient
+        from core.models import ProvenanceRegistry, ToolContext
+        from core.selector import select_from_text
+        from tools import build_tool_registry
+        from tools.download import nearest_existing_ancestor
+
         if logger is not None and resolution is not None:
             english = Translator("en", keywords=keywords)
             for warning in resolution.warnings:
@@ -1428,6 +1592,48 @@ def run_app(
             check_space=None,
             language=translator.language,
         )
+
+        if use_sdl:
+            if probe_spec is not None and probe_thread is not None:
+                _startup_stage(ui, "startup.stage.network")
+                deadline = time.monotonic() + _STARTUP_PROBE_DEADLINE_S
+                while probe_thread.is_alive() and time.monotonic() < deadline:
+                    try:
+                        ui.refresh(force=True)
+                    except Exception:
+                        pass
+                    time.sleep(0.08)
+                online = (
+                    False
+                    if probe_thread.is_alive()
+                    else bool(probe_state.get("online", False))
+                )
+            else:
+                online = True
+            finish = getattr(ui, "finish_startup", None)
+            if callable(finish):
+                try:
+                    finish(
+                        keywords=keywords,
+                        commands=commands,
+                        recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                        history_records_fn=lambda: state_store.load_history(),
+                        systems=systems,
+                        predictor=predictor,
+                    )
+                except Exception:
+                    pass
+            if not online:
+                _warn_offline(ui, translator)
+        else:
+            online = (
+                _run_startup_probe(probe_spec, _STARTUP_PROBE_TIMEOUT_S)
+                if probe_spec is not None
+                else True
+            )
+            if not online:
+                _warn_offline(ui, translator)
+
         start = getattr(ui, "start", None)
         if callable(start):
             try:
@@ -1597,7 +1803,6 @@ def run_app(
                     pass
         if lock is not None:
             lock.release()
-
 
 def _write_startup_error(deps: Any, message: str) -> None:
     stream = _dep(deps, "stderr", sys.stderr)

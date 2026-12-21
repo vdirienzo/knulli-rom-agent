@@ -7,7 +7,6 @@ extensions are required on the console.
 from __future__ import annotations
 
 import ctypes
-import ctypes.util
 import time
 
 from ui.canvas import Canvas
@@ -322,12 +321,9 @@ def _load_lib():
     global _LIB
     if _LIB is not None:
         return _LIB
-    candidates: list[str] = []
-    for name in ("SDL2", "SDL2-2.0"):
-        found = ctypes.util.find_library(name)
-        if found:
-            candidates.append(found)
-    candidates += ["libSDL2-2.0.so.0", "libSDL2.so.2", "libSDL2.so"]
+    # Try the stock sonames first: this avoids spawning ldconfig/gcc through
+    # ctypes.util.find_library during startup.
+    candidates: list[str] = ["libSDL2-2.0.so.0", "libSDL2.so.2", "libSDL2.so"]
     last_error: Exception | None = None
     for candidate in candidates:
         try:
@@ -336,7 +332,20 @@ def _load_lib():
         except OSError as exc:
             last_error = exc
     else:
-        raise RuntimeError(f"libSDL2 not found ({last_error})")
+        from ctypes import util as ctypes_util
+
+        for name in ("SDL2", "SDL2-2.0"):
+            found = ctypes_util.find_library(name)
+            if found and found not in candidates:
+                candidates.append(found)
+        for candidate in candidates[3:]:
+            try:
+                lib = ctypes.CDLL(candidate)
+                break
+            except OSError as exc:
+                last_error = exc
+        else:
+            raise RuntimeError(f"libSDL2 not found ({last_error})")
     _configure(lib)
     _LIB = lib
     return lib

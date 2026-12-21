@@ -890,6 +890,41 @@ def test_cleanup_staging_dirs_removes_only_old_real_entries(tmp_path: Path) -> N
         assert linked_old.exists()
 
 
+def test_cleanup_staging_dirs_skips_stat_for_unrelated_entries(
+    tmp_path, monkeypatch
+) -> None:
+    import tools.archive as archive_module
+
+    base = tmp_path / "roms"
+    base.mkdir()
+    calls: list[str] = []
+
+    class Entry:
+        def __init__(self, name: str, fail: bool = False) -> None:
+            self.name = name
+            self.path = str(base / name)
+            self.fail = fail
+
+        def stat(self, *, follow_symlinks: bool = True):
+            if self.fail:
+                raise AssertionError("unrelated entries must not be statted")
+            calls.append(self.name)
+            return os.stat(base)
+
+    entries = [
+        Entry("Game.sfc", fail=True),
+        Entry("gamelist.xml", fail=True),
+        Entry(".hidden-unrelated", fail=True),
+        Entry(".knulli-staging-recent"),
+        Entry(".matching.bak"),
+    ]
+    monkeypatch.setattr(
+        archive_module.os, "scandir", lambda _directory: list(entries)
+    )
+    assert cleanup_staging_dirs([base], 60) == 0
+    assert calls == [".knulli-staging-recent", ".matching.bak"]
+
+
 def test_real_7zr_optional(tmp_path: Path, systems) -> None:
     binary = find_seven_zip()
     if binary is None:

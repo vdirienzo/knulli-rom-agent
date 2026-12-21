@@ -9,6 +9,7 @@
     "rich_missing": "The 'rich' package is not available. Run scripts/bootstrap.sh or install the dependencies.",
     "termios": "Cannot configure the terminal: {message}.",
     "instance_lock_busy": "Another instance is already running. Close the other window and try again.",
+    "instance_lock_failed": "Could not prepare the state directory: {path}.",
     "worker_stuck": "The running operation did not stop in time. Close the app and try again.",
     "internal": "An internal error occurred.",
     "protocol": "The assistant returned an invalid response. Answering locally.",
@@ -269,6 +270,24 @@
     "layer_indicator": "{current}/{total}",
     "page_indicator": "{pos}/{total}",
     "empty": "No items"
+  },
+  "startup": {
+    "title": "Starting KnulliROM-Agent",
+    "subtitle": "Preparing the ROM finder and gamepad controls",
+    "hint": "The console is loading; please wait a moment.",
+    "stage": {
+      "ui": "Opening the canvas interface...",
+      "data": "Loading systems and configuration...",
+      "files": "Checking folders and cleaning temporary files...",
+      "tools": "Preparing search and download tools...",
+      "network": "Checking Internet connection...",
+      "ready": "Ready"
+    },
+    "offline_title": "No Internet connection",
+    "offline_body": "No Internet connection was detected while starting the app.",
+    "offline_detail": "Without a connection the app will not be able to search for or download ROMs.",
+    "offline_hint": "Connect the console to WiFi and try again; if there is still no network, reopen the app.",
+    "offline_short": "No Internet connection: searches and downloads will fail until the console is online."
   },
   "busy": {
     "thinking": "Calling the model...",

@@ -6,6 +6,8 @@ import argparse
 import importlib.util
 import os
 import sys
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from core import PROJECT_ROOT, __version__
@@ -14,6 +16,53 @@ from core.preflight import exit_code, format_report, run_check
 from utils.text import reconfigure_utf8_stdio
 
 _CONTROL_CHARS = set(range(0x00, 0x20)) | {0x7F}
+
+
+def _target_writable(path: Any) -> bool:
+    candidate = Path(path)
+    while not candidate.exists():
+        parent = candidate.parent
+        if parent == candidate:
+            return False
+        candidate = parent
+    try:
+        return candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK)
+    except OSError:
+        return False
+
+
+def _local_paths_for_pc(cfg: Any, args: argparse.Namespace, env: Any = None) -> Any:
+    """Use XDG paths on a PC when the KNULLI /userdata defaults are unusable."""
+    if getattr(args, "state_dir", None) is not None or getattr(args, "roms_root", None) is not None:
+        return cfg
+    paths = cfg.paths
+    if not str(paths.state_dir).startswith("/userdata/"):
+        return cfg
+    if _target_writable(paths.state_dir):
+        return cfg
+    environ = os.environ if env is None else env
+    home = Path(environ.get("HOME") or str(Path.home()))
+    state_base = Path(environ.get("XDG_STATE_HOME") or home / ".local" / "state")
+    data_base = Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    local_state = state_base / "knulli-rom-agent"
+    local_data = data_base / "knulli-rom-agent"
+
+    def _local_or_keep(value: Any, fallback: Path) -> Path:
+        if value is not None and not str(value).startswith("/userdata/"):
+            return Path(value)
+        return fallback
+
+    temp_dir = paths.temp_dir
+    if temp_dir is not None and str(temp_dir).startswith("/userdata/") and not _target_writable(temp_dir):
+        temp_dir = None
+    new_paths = replace(
+        paths,
+        state_dir=local_state,
+        roms_root=_local_or_keep(paths.roms_root, local_data / "roms"),
+        temp_dir=temp_dir,
+        bios_root=_local_or_keep(paths.bios_root, local_data / "bios"),
+    )
+    return replace(cfg, paths=new_paths)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -133,14 +182,7 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
     except Exception:
         _print_error("could not load configuration")
         return 1
-    if importlib.util.find_spec("rich") is None:
-        _print_error("rich is not installed; run scripts/bootstrap.sh")
-        return 1
-    try:
-        importlib.import_module("rich")
-    except Exception:
-        _print_error("rich is not installed; run scripts/bootstrap.sh")
-        return 1
+    cfg = _local_paths_for_pc(cfg, args)
     try:
         from core.app import run_app
     except Exception as exc:

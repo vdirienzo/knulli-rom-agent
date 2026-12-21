@@ -396,6 +396,58 @@ def test_no_rich_normal_run_returns_one(tmp_path: Path, no_rich) -> None:
     assert not (tmp_path / "state").exists()
 
 
+def test_local_pc_paths_fallback_only_when_userdata_is_unusable(
+    tmp_path, monkeypatch
+) -> None:
+    cfg = load_config(PROJECT_ROOT / "config.yaml", project_root=PROJECT_ROOT)
+    parser = main_module.build_parser()
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
+        "XDG_DATA_HOME": str(tmp_path / "xdg-data"),
+    }
+    monkeypatch.setattr(main_module, "_target_writable", lambda _path: False)
+    args = parser.parse_args(["--windowed"])
+    local = main_module._local_paths_for_pc(cfg, args, env=env)
+    assert local.paths.state_dir == tmp_path / "xdg-state" / "knulli-rom-agent"
+    assert local.paths.roms_root == tmp_path / "xdg-data" / "knulli-rom-agent" / "roms"
+    assert local.paths.bios_root == tmp_path / "xdg-data" / "knulli-rom-agent" / "bios"
+    assert local.paths.effective_temp_dir == local.paths.state_dir / "tmp"
+
+    explicit_state = parser.parse_args(["--state-dir", str(tmp_path / "custom")])
+    assert main_module._local_paths_for_pc(cfg, explicit_state, env=env) is cfg
+    explicit_roms = parser.parse_args(["--roms-root", str(tmp_path / "roms")])
+    assert main_module._local_paths_for_pc(cfg, explicit_roms, env=env) is cfg
+
+    monkeypatch.setattr(main_module, "_target_writable", lambda _path: True)
+    assert main_module._local_paths_for_pc(cfg, args, env=env) is cfg
+
+
+def test_unusable_state_dir_reports_path_error_not_busy_lock(
+    tmp_path, capsys
+) -> None:
+    import io
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    deps = {"stdin": io.BytesIO(b"/exit\n"), "stdout": io.StringIO()}
+    code = main_module.main(
+        [
+            "--lang",
+            "en",
+            "--state-dir",
+            str(blocker / "state"),
+            "--roms-root",
+            str(tmp_path / "roms"),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Could not prepare the state directory" in captured.err
+    assert "Another instance is already running" not in captured.err
+
+
 def test_no_predictor_flag_overrides_config(tmp_path: Path, monkeypatch) -> None:
     import io
     import ui.terminal_ui as terminal_ui_module

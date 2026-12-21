@@ -1223,6 +1223,11 @@ def cleanup_staging_dirs(dirs: Iterable[str | os.PathLike[str]], max_age_s: floa
         except OSError:
             continue
         for entry in entries:
+            name = entry.name
+            is_staging = name.startswith(prefix)
+            is_bak = name.startswith(".") and name.endswith(".bak")
+            if not is_staging and not is_bak:
+                continue
             try:
                 st = entry.stat(follow_symlinks=False)
             except OSError:
@@ -1232,11 +1237,11 @@ def cleanup_staging_dirs(dirs: Iterable[str | os.PathLike[str]], max_age_s: floa
             age = now - st.st_mtime
             if age <= max_age_s:
                 continue
-            name = entry.name
-            if entry.is_dir(follow_symlinks=False) and name.startswith(prefix):
+            mode = st.st_mode
+            if is_staging and stat.S_ISDIR(mode):
                 _safe_rmtree(Path(entry.path))
                 removed += 1
-            elif entry.is_file(follow_symlinks=False) and name.startswith(".") and name.endswith(".bak"):
+            elif is_bak and stat.S_ISREG(mode):
                 try:
                     os.unlink(entry.path)
                     removed += 1

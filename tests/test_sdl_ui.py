@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -81,6 +83,8 @@ def make_ui(
     recent_titles_fn=None,
     history_records_fn=None,
     systems=None,
+    clock=None,
+    startup: bool = False,
 ) -> SdlUI:
     if backend is None:
         backend = FakeBackend(actions)
@@ -94,7 +98,8 @@ def make_ui(
         history_records_fn=history_records_fn,
         systems=systems,
         backend=backend,
-        clock=lambda: 10.0,
+        clock=clock or (lambda: 10.0),
+        startup=startup,
     )
     ui.canvas = RecordingCanvas(ui.width, ui.height)
     return ui
@@ -775,6 +780,224 @@ def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
     assert ui.transcript[-1] == ("agent", "plain progress message")
     ui.show_progress(DownloadProgress("downloading", 512, 1024, 256, 2))
     assert "50%" in ui.transcript[-1][1]
+
+
+def _canvas_region(
+    canvas: Canvas, x0: int, y0: int, x1: int, y1: int
+) -> bytes:
+    row = canvas.width * 3
+    return b"".join(
+        bytes(canvas.buffer[(y * row + x0 * 3) : (y * row + x1 * 3)])
+        for y in range(y0, y1)
+    )
+
+
+def test_busy_frames_follow_the_ui_clock() -> None:
+    now = [10.0]
+    ui = make_ui(clock=lambda: now[0])
+    ui.set_busy("busy.searching")
+    assert ui.clock() == 10.0
+    first = bytes(ui.canvas.buffer)
+    now[0] += 0.25
+    assert ui.refresh(force=True) is True
+    assert bytes(ui.canvas.buffer) != first
+
+
+def test_header_ecg_rule_animates_without_touching_content() -> None:
+    ui = make_ui()
+    c1 = Canvas(ui.width, ui.height)
+    c2 = Canvas(ui.width, ui.height)
+    render_ui(c1, ui, now=10.0)
+    render_ui(c2, ui, now=10.3)
+    assert _canvas_region(c1, 0, 58, 640, 75) != _canvas_region(c2, 0, 58, 640, 75)
+    row = c1.width * 3
+    assert bytes(c1.buffer[78 * row :]) == bytes(c2.buffer[78 * row :])
+
+
+def test_busy_progress_bar_and_trace_animate_for_search_and_download() -> None:
+    ui = make_ui()
+
+    def bar(canvas: Canvas) -> bytes:
+        return _canvas_region(canvas, 21, 181, 619, 199)
+
+    def trace(canvas: Canvas) -> bytes:
+        return _canvas_region(canvas, 34, 334, 606, 374)
+
+    for activity, progress in (
+        ("busy.searching", None),
+        (
+            "busy.downloading",
+            DownloadProgress(
+                phase="downloading",
+                downloaded_bytes=5 * 1024 * 1024,
+                total_bytes=10 * 1024 * 1024,
+                speed_bps=1024 * 1024,
+                eta_s=5,
+            ),
+        ),
+    ):
+        ui.set_busy(activity, progress)
+        c1 = Canvas(ui.width, ui.height)
+        c2 = Canvas(ui.width, ui.height)
+        render_ui(c1, ui, now=10.0)
+        render_ui(c2, ui, now=10.25)
+        assert bar(c1) != bar(c2)
+        assert trace(c1) != trace(c2)
+
+
+def test_idle_prompt_renders_header_animation_frames() -> None:
+    now = [10.0]
+
+    class TickingBackend:
+        def __init__(self) -> None:
+            self.polls = 0
+            self.frames: list[bytes] = []
+            self.closed = False
+
+        def present(self, canvas: Canvas) -> None:
+            self.frames.append(bytes(canvas.buffer))
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            self.polls += 1
+            if self.polls == 1:
+                now[0] += 0.25
+                return []
+            return ["quit"]
+
+        def close(self) -> None:
+            self.closed = True
+
+    backend = TickingBackend()
+    ui = make_ui(backend=backend, clock=lambda: now[0])
+    assert ui.run_prompt() is None
+    assert backend.polls >= 2
+    assert len(backend.frames) >= 2
+    assert backend.frames[0] != backend.frames[1]
+
+
+def test_startup_splash_renders_stages_and_animates() -> None:
+    ui = make_ui(lang="es", startup=True)
+    assert ui.startup_stage == "startup.stage.ui"
+    texts = " ".join(render(ui))
+    assert ui.translator.t("startup.title") in texts
+    assert ui.translator.t("startup.stage.ui") in texts
+    assert ui.translator.t("canvas.home.search") not in texts
+    c1 = Canvas(ui.width, ui.height)
+    c2 = Canvas(ui.width, ui.height)
+    render_ui(c1, ui, now=10.0)
+    render_ui(c2, ui, now=10.25)
+    assert _canvas_region(c1, 14, 78, 626, 422) != _canvas_region(c2, 14, 78, 626, 422)
+
+    ui.set_startup_stage("startup.stage.network")
+    assert ui.startup_stage == "startup.stage.network"
+    texts = " ".join(render(ui))
+    assert ui.translator.t("startup.stage.network") in texts
+
+    ui.finish_startup(
+        keywords=KEYWORDS,
+        commands=COMMANDS,
+        systems={"snes": SimpleNamespace(name="snes", downloadable=True)},
+        predictor=None,
+    )
+    assert ui.startup_stage is None
+    ui.canvas.texts.clear()
+    home_texts = " ".join(render(ui))
+    assert ui.translator.t("canvas.home.search") in home_texts
+    assert ui.translator.t("startup.title") not in home_texts
+
+
+def test_sdl_ui_imports_without_rich(no_rich) -> None:
+    proc = no_rich.run(
+        [sys.executable, "-c", "import ui.sdl_ui, ui.options; print('ok')"],
+        cwd=ROOT,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "ok" in proc.stdout
+
+
+def _patch_sdl_ui_with_backend(monkeypatch, backend):
+    instances: list[SdlUI] = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backend
+            super().__init__(*args, **kwargs)
+            self.canvas = RecordingCanvas(self.width, self.height)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    return instances
+
+
+def _run_sdl_main_with_deps(tmp_path, deps):
+    return main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        deps=deps,
+    )
+
+
+def test_run_app_sdl_offline_startup_shows_warning(tmp_path, monkeypatch) -> None:
+    calls: list[tuple[str, float]] = []
+
+    def offline_probe(url: str, timeout: float = 4) -> Any:
+        calls.append((url, timeout))
+        return SimpleNamespace(ok=False, status=None, detail="offline")
+
+    backend = FakeBackend(["south", "quit"])
+    instances = _patch_sdl_ui_with_backend(monkeypatch, backend)
+    code = _run_sdl_main_with_deps(
+        tmp_path, {"runner": SyncRunner(), "net_probe": offline_probe}
+    )
+    assert code == 0
+    assert calls and calls[0][0] == "https://archive.org/"
+    assert calls[0][1] <= 3.0
+    ui = instances[0]
+    assert ui.info_panel is None
+    joined = " ".join("\n".join(ui.canvas.texts).split())
+    assert ui.translator.t("startup.offline_title") in joined
+    assert ui.translator.t("startup.offline_detail") in joined
+    assert any(
+        kind == "agent"
+        and ui.translator.t("startup.offline_short") in text
+        for kind, text in ui.transcript
+    )
+    assert not list(tmp_path.iterdir())
+
+
+def test_run_app_sdl_online_startup_has_no_offline_warning(
+    tmp_path, monkeypatch
+) -> None:
+    calls: list[str] = []
+
+    def online_probe(url: str, timeout: float = 4) -> Any:
+        calls.append(url)
+        return SimpleNamespace(ok=True, status=200, detail="HTTP 200")
+
+    backend = FakeBackend(["quit"])
+    instances = _patch_sdl_ui_with_backend(monkeypatch, backend)
+    code = _run_sdl_main_with_deps(
+        tmp_path, {"runner": SyncRunner(), "net_probe": online_probe}
+    )
+    assert code == 0
+    assert calls == ["https://archive.org/"]
+    ui = instances[0]
+    joined = " ".join("\n".join(ui.canvas.texts).split())
+    assert ui.translator.t("startup.offline_title") not in joined
+    assert ui.translator.t("startup.offline_short") not in "\n".join(
+        text for _kind, text in ui.transcript
+    )
+    assert not list(tmp_path.iterdir())
 
 
 def test_read_only_panels_scroll_and_close() -> None:

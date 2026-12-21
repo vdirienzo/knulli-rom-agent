@@ -9,6 +9,7 @@
     "rich_missing": "Falta el paquete 'rich'. Ejecutá scripts/bootstrap.sh o instalá las dependencias.",
     "termios": "No se pudo configurar la terminal: {message}.",
     "instance_lock_busy": "Ya hay otra instancia en ejecución. Cerrá la otra ventana y volvé a probar.",
+    "instance_lock_failed": "No se pudo preparar el directorio de estado: {path}.",
     "worker_stuck": "La operación en curso no se detuvo a tiempo. Cerrá la app y volvé a probar.",
     "internal": "Ocurrió un error interno.",
     "protocol": "El asistente devolvió una respuesta inválida. Se responde en modo local.",
@@ -269,6 +270,24 @@
     "layer_indicator": "{current}/{total}",
     "page_indicator": "{pos}/{total}",
     "empty": "Sin elementos"
+  },
+  "startup": {
+    "title": "Iniciando KnulliROM-Agent",
+    "subtitle": "Preparando el buscador de ROMs y los controles",
+    "hint": "La consola está cargando; esperá un momento.",
+    "stage": {
+      "ui": "Abriendo la interfaz...",
+      "data": "Cargando sistemas y configuración...",
+      "files": "Revisando carpetas y limpiando archivos temporales...",
+      "tools": "Preparando las herramientas de búsqueda y descarga...",
+      "network": "Comprobando la conexión a Internet...",
+      "ready": "Listo"
+    },
+    "offline_title": "Sin conexión a Internet",
+    "offline_body": "No se detectó conexión a Internet al iniciar la aplicación.",
+    "offline_detail": "Sin conexión la aplicación no va a poder buscar ni descargar ROMs.",
+    "offline_hint": "Conectá la consola al WiFi y volvé a intentar; si sigue sin red, reabrí la aplicación.",
+    "offline_short": "Sin conexión a Internet: las búsquedas y descargas van a fallar hasta que la consola tenga red."
   },
   "busy": {
     "thinking": "Consultando al modelo...",

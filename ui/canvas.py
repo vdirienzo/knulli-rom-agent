@@ -21,6 +21,7 @@ class Canvas:
         self.height = height
         self.buffer = bytearray(bytes(background) * (width * height))
         self._clip = (0, 0, width, height)
+        self._full_clip = True
 
     def set_clip(self, x: int, y: int, w: int, h: int) -> None:
         x0 = max(0, x)
@@ -29,11 +30,14 @@ class Canvas:
         y1 = min(self.height, y + h)
         if x0 >= x1 or y0 >= y1:
             self._clip = (0, 0, 0, 0)
+            self._full_clip = False
         else:
             self._clip = (x0, y0, x1, y1)
+            self._full_clip = False
 
     def reset_clip(self) -> None:
         self._clip = (0, 0, self.width, self.height)
+        self._full_clip = True
 
     def clear(self, color: Color) -> None:
         self.buffer[:] = bytes(color) * (self.width * self.height)
@@ -46,18 +50,32 @@ class Canvas:
     def fill_rect(self, x: int, y: int, w: int, h: int, color: Color) -> None:
         if w <= 0 or h <= 0:
             return
-        cx0, cy0, cx1, cy1 = self._clip
-        x0 = max(cx0, x)
-        y0 = max(cy0, y)
-        x1 = min(cx1, x + w)
-        y1 = min(cy1, y + h)
-        if x0 >= x1 or y0 >= y1:
-            return
+        if self._full_clip:
+            x0 = x if x >= 0 else 0
+            y0 = y if y >= 0 else 0
+            x1 = x + w
+            y1 = y + h
+            if x1 > self.width:
+                x1 = self.width
+            if y1 > self.height:
+                y1 = self.height
+            if x0 >= x1 or y0 >= y1:
+                return
+        else:
+            cx0, cy0, cx1, cy1 = self._clip
+            x0 = max(cx0, x)
+            y0 = max(cy0, y)
+            x1 = min(cx1, x + w)
+            y1 = min(cy1, y + h)
+            if x0 >= x1 or y0 >= y1:
+                return
         row = bytes(color) * (x1 - x0)
         width = self.width
+        buffer = self.buffer
+        row_len = len(row)
         for yy in range(y0, y1):
             start = (yy * width + x0) * 3
-            self.buffer[start : start + len(row)] = row
+            buffer[start : start + row_len] = row
 
     def fill_rect_alpha(
         self, x: int, y: int, w: int, h: int, color: Color, alpha: int
