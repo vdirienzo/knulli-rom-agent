@@ -313,6 +313,19 @@ def test_installer_options_and_launcher_match_script() -> None:
     assert launcher_block == expected
 
 
+def test_readme_screenshots_exist_and_are_png() -> None:
+    text = _read(README)
+    paths = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text)
+    assert len(paths) >= 4, "README.md: screenshot images are missing"
+    for relative in paths:
+        assert relative.startswith("docs/screenshots/"), relative
+        image_path = REPO_ROOT / relative
+        assert image_path.is_file(), relative
+        raw = image_path.read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", relative
+        assert len(raw) > 5000, relative
+
+
 def test_prompt_sections_one_to_twenty() -> None:
     prompt = _read(PROMPT)
     numbers = [int(number) for number in re.findall(r"^## (\d+)\.", prompt, re.MULTILINE)]

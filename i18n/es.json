@@ -324,5 +324,65 @@
   },
   "gamelist": {
     "refresh_notice": "Actualizá la gamelist o reiniciá EmulationStation para ver el juego nuevo."
+  },
+  "canvas": {
+    "tagline": "Asistente de ROMs para KNULLI",
+    "disk": "Disco {percent}%",
+    "you": "Vos",
+    "ready_title": "¿Qué juego estás buscando?",
+    "ready_body": "Escribí un título, un sistema o una región. También podés pegar un enlace directo.",
+    "placeholder": "Escribí el nombre de un juego...",
+    "input_label": "Consulta",
+    "selection": {
+      "subtitle": "Elegí la versión que querés descargar.",
+      "index": "{pos} de {total}",
+      "folder": "Carpeta"
+    },
+    "keyboard": {
+      "title": "Teclado en pantalla"
+    },
+    "progress": {
+      "speed": "Velocidad",
+      "eta": "Restante",
+      "received": "Recibido",
+      "total": "Total"
+    },
+    "buttons": {
+      "dpad": "Cruz",
+      "east": "Este",
+      "south": "Sur",
+      "north": "Norte",
+      "west": "Oeste",
+      "start": "Start",
+      "select": "Select"
+    },
+    "actions": {
+      "move": "Mover",
+      "choose": "Elegir",
+      "back": "Volver",
+      "type": "Escribir",
+      "edit": "Editar",
+      "send": "Enviar",
+      "delete": "Borrar",
+      "clear": "Limpiar",
+      "space": "Espacio",
+      "layer": "Capa",
+      "commands": "Comandos",
+      "download": "Descargar",
+      "scroll": "Desplazar",
+      "close": "Cerrar"
+    },
+    "help": {
+      "overview": "Escribí un pedido con el teclado en pantalla: la cruz mueve, Este elige, Sur borra, Norte inserta un espacio, Oeste cambia de capa y Start envía. El agente busca en Internet Archive, muestra versiones candidatas y pide confirmación antes de guardar una ROM.",
+      "controls_title": "Controles en pantalla",
+      "line_prompt": "Consulta: Este abre el teclado, Start envía la consulta si hay texto y Select abre la capa de comandos.",
+      "line_keyboard": "Teclado: la cruz mueve, Este escribe la tecla resaltada, Sur borra, Norte inserta un espacio, Oeste cambia de capa, Start envía y Select salta a comandos.",
+      "line_selection": "Candidatos: la cruz arriba y abajo elige una versión, Este la descarga y Sur vuelve. El panel derecho muestra el sistema de la ROM elegida.",
+      "line_confirm": "Confirmación: Este confirma la descarga y Sur la cancela. Toda descarga necesita confirmación explícita.",
+      "line_busy": "Mientras hay una operación en curso, Sur o Este la cancelan."
+    },
+    "errors": {
+      "no_display": "No se pudo abrir la interfaz SDL2: {message}. Por SSH usá --ui tui."
+    }
   }
 }

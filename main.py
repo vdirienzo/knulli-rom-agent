@@ -27,6 +27,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state-dir", metavar="PATH", help="override paths.state_dir for this session")
     parser.add_argument("--lang", choices=("en", "es"), help="force the interface language for this session")
     parser.add_argument("--color", choices=("auto", "always", "never"), help="override the color mode")
+    parser.add_argument(
+        "--ui",
+        choices=("auto", "sdl", "tui"),
+        default="auto",
+        help="interface backend: auto (SDL when a display is available), sdl or tui",
+    )
     parser.add_argument("--dry-run", action="store_true", help="run the full flow without downloading or writing files")
     parser.add_argument("--no-predictor", action="store_true", help="disable autocomplete suggestions")
     parser.add_argument("--version", action="store_true", help="print the version and exit")
@@ -136,7 +142,15 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
         _print_error(f"could not load application: {type(exc).__name__}")
         return 1
     try:
-        return int(run_app(cfg, deps, dry_run=bool(args.dry_run), config_path=config_arg))
+        return int(
+            run_app(
+                cfg,
+                deps,
+                dry_run=bool(args.dry_run),
+                config_path=config_arg,
+                ui_mode=args.ui,
+            )
+        )
     except Exception as exc:
         _print_error(f"unhandled application error: {type(exc).__name__}")
         return 1

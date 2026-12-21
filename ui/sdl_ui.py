@@ -1,0 +1,1449 @@
+"""Fullscreen SDL2 canvas interface driven by the handheld gamepad.
+
+The class implements the same duck-typed UI surface that ``core.app`` and the
+tools use with ``TerminalUI``: transcript output, prompt input, candidate
+selection, confirmation, busy progress and read-only command panels.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+import unicodedata
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from ui.canvas import Canvas
+from ui.input import EOF, Key
+from ui.keyboard import KeyboardPicker
+from ui.sdl import SdlBackend
+from ui.sdl_views import HEIGHT, WIDTH, _progress_values, render_ui
+from ui.terminal_ui import Option, make_option, normalize_confirmation
+from utils.text import human_size, sanitize_untrusted
+
+MAX_BUFFER_LENGTH = 500
+MAX_TRANSCRIPT_ENTRIES = 80
+VISIBLE_CARDS = 5
+FRAME_DUMP_ENV = "KNULLI_ROM_AGENT_FRAME_DIR"
+
+
+def _get_field(obj: Any, *names: str, default: Any = None) -> Any:
+    if isinstance(obj, Mapping):
+        for name in names:
+            if name in obj and obj[name] is not None:
+                return obj[name]
+        return default
+    for name in names:
+        value = getattr(obj, name, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _to_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_percent(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, Mapping):
+        for key in ("percent", "usage_percent", "disk_usage_percent", "used_percent"):
+            if key in value:
+                return _extract_percent(value[key])
+        total = value.get("total_bytes", value.get("total"))
+        free = value.get("free_bytes", value.get("free"))
+        used = value.get("used_bytes", value.get("used"))
+        try:
+            if total and float(total) > 0:
+                if used is not None:
+                    return float(used) * 100.0 / float(total)
+                if free is not None:
+                    return (float(total) - float(free)) * 100.0 / float(total)
+        except (TypeError, ValueError):
+            return None
+        return None
+    for name in ("percent", "usage_percent", "used_percent"):
+        candidate = getattr(value, name, None)
+        if candidate is not None:
+            return _extract_percent(candidate)
+    return None
+
+
+def _is_safe_char(char: str) -> bool:
+    if not isinstance(char, str) or not char:
+        return False
+    if char == " ":
+        return True
+    if not char.isprintable():
+        return False
+    category = unicodedata.category(char)
+    return category not in ("Cc", "Cf", "Cs", "Zl", "Zp")
+
+
+class SdlKeyReader:
+    """Bridge between the worker loop's key polling and SDL2 events."""
+
+    def __init__(self, ui: "SdlUI") -> None:
+        self.ui = ui
+        self.eof = False
+
+    def poll_key(self, timeout_s: float = 0.0) -> Any:
+        timeout_ms = max(0, int(float(timeout_s or 0.0) * 1000))
+        actions = self.ui._poll_backend(timeout_ms)
+        for action in actions:
+            if action == "quit":
+                self.eof = True
+                self.ui._quit_requested = True
+                return EOF
+            if action in ("east", "south", "enter", "north", "select"):
+                return Key("backspace")
+            if action in ("start", "west"):
+                return Key("tab")
+            if action == "ctrl_c":
+                return Key("ctrl_c")
+        return None
+
+
+class SdlUI:
+    """Gamepad-first canvas UI rendered with SDL2."""
+
+    def __init__(
+        self,
+        translator: Any,
+        cfg: Any,
+        *,
+        keywords: Mapping[str, Any] | None = None,
+        commands: Sequence[Mapping[str, Any]] | None = None,
+        recent_titles_fn: Callable[[], Iterable[str]] | None = None,
+        input_enabled: bool = True,
+        predictor: Any = None,
+        clock: Callable[[], float] = time.monotonic,
+        backend: Any = None,
+        width: int = WIDTH,
+        height: int = HEIGHT,
+        fullscreen: bool = True,
+    ) -> None:
+        self.translator = translator
+        self.cfg = cfg
+        self.keywords = dict(keywords or {})
+        self.commands = [dict(item) for item in (commands or [])]
+        self.recent_titles_fn = recent_titles_fn
+        self.input_enabled = bool(input_enabled)
+        self.predictor = predictor
+        self._clock = clock
+        self.width = int(width)
+        self.height = int(height)
+        self.canvas = Canvas(self.width, self.height)
+        if backend is None:
+            backend = SdlBackend(
+                self.width,
+                self.height,
+                fullscreen=fullscreen,
+                title="KnulliROM-Agent",
+            )
+        self.backend = backend
+        self._closed = False
+        self._quit_requested = False
+        self._dirty = True
+        self._submitted_text: str | None = None
+
+        self.transcript: list[tuple[str, str]] = []
+        self.transcript_scroll = 0
+        self.buffer = ""
+        self.keyboard_open = False
+        self.picker = KeyboardPicker(translator, commands=self.commands, recent_titles=[])
+
+        self.selection_active = False
+        self.selection_options: list[Option] = []
+        self.selection_title = ""
+        self.selection_index = 0
+        self.selection_window_start = 0
+        self._selection_result: int | None = None
+        self._selection_done = False
+
+        self.confirm_active = False
+        self.confirmation: Any = None
+        self._confirm_result: bool | None = None
+        self._confirm_done = False
+        self._rendered_warnings: list[str] = []
+
+        self.busy = False
+        self.busy_activity: Any = None
+        self.busy_progress: Any = None
+        self.cancel_requested = False
+        self.cancel_callback: Callable[[], Any] | None = None
+
+        self.disk_usage_percent: float | None = None
+        self.info_panel: dict[str, Any] | None = None
+        self.key_reader = SdlKeyReader(self)
+
+    # ------------------------------------------------------------------
+    # Properties and small helpers
+    # ------------------------------------------------------------------
+
+    @property
+    def modal_active(self) -> bool:
+        return bool(
+            self.keyboard_open
+            or self.confirm_active
+            or self.selection_active
+            or self.info_panel
+        )
+
+    @property
+    def resized(self) -> bool:
+        return False
+
+    @property
+    def selected_option(self) -> Option | None:
+        if 0 <= self.selection_index < len(self.selection_options):
+            return self.selection_options[self.selection_index]
+        return None
+
+    @property
+    def confirm_result(self) -> bool | None:
+        return self._confirm_result
+
+    @property
+    def selection_result(self) -> int | None:
+        return self._selection_result
+
+    @property
+    def refresh_min_interval(self) -> float:
+        return 0.08
+
+    def _t(self, key: str, **kwargs: Any) -> str:
+        try:
+            return str(self.translator.t(key, **kwargs))
+        except Exception:
+            return key
+
+    def _command_label(self, command: Mapping[str, Any]) -> str:
+        name = str(command.get("name", ""))
+        key = str(command.get("i18n_key", ""))
+        if key:
+            label = self._t(key)
+            if label != key:
+                return label
+        return name
+
+    def _large_file_mb(self) -> int:
+        ui_cfg = getattr(self.cfg, "ui", None)
+        try:
+            value = int(getattr(ui_cfg, "large_file_mb", 512))
+        except (TypeError, ValueError):
+            value = 512
+        return max(1, value)
+
+    def _recent_titles(self) -> list[str]:
+        if not callable(self.recent_titles_fn):
+            return []
+        try:
+            titles = self.recent_titles_fn() or []
+            return [str(title) for title in titles]
+        except Exception:
+            return []
+
+    def _poll_backend(self, timeout_ms: int = 0) -> list[str]:
+        if self._closed:
+            return []
+        return list(self.backend.poll_events(int(timeout_ms)))
+
+    # ------------------------------------------------------------------
+    # Lifecycle, rendering and refresh
+    # ------------------------------------------------------------------
+
+    def start(self) -> "SdlUI":
+        self._render_if_needed(force=True)
+        return self
+
+    def stop(self) -> None:
+        return None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.key_reader.eof = True
+        try:
+            self.backend.close()
+        except Exception:
+            pass
+
+    def __enter__(self) -> "SdlUI":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
+        self.close()
+        return False
+
+    def _render(self, now: float | None = None) -> None:
+        self._dirty = False
+        render_ui(self.canvas, self, now=now)
+        self.backend.present(self.canvas)
+        self._dump_frame()
+
+    def _dump_frame(self) -> None:
+        directory = os.environ.get(FRAME_DUMP_ENV)
+        if not directory:
+            return
+        index = getattr(self, "_frame_dump_index", 0) + 1
+        self._frame_dump_index = index
+        try:
+            target = Path(directory)
+            target.mkdir(parents=True, exist_ok=True)
+            self.canvas.save_ppm(str(target / f"frame-{index:04d}.ppm"))
+        except OSError:
+            pass
+
+    def _render_if_needed(self, force: bool = False, now: float | None = None) -> bool:
+        if self._closed:
+            return False
+        if not force and not self._dirty:
+            return False
+        self._render(now=now)
+        return True
+
+    def refresh(self, *, force: bool = False, now: float | None = None) -> bool:
+        if self._closed:
+            return False
+        if not force and not self._dirty:
+            return False
+        self._render(now=now)
+        return True
+
+    def on_resize(self) -> None:
+        self._dirty = True
+
+    def set_predictor(self, predictor: Any) -> None:
+        self.predictor = predictor
+
+    def set_language(self, lang: str) -> None:
+        setter = getattr(self.translator, "set_language", None)
+        if callable(setter):
+            setter(lang)
+        if self.predictor is not None:
+            predictor_setter = getattr(self.predictor, "set_language", None)
+            if callable(predictor_setter):
+                predictor_setter(lang)
+        if self.keyboard_open:
+            self.picker.set_layer(self.picker.layer)
+        self._dirty = True
+
+    def set_disk_usage(self, percent: float | None) -> None:
+        if percent is None:
+            self.disk_usage_percent = None
+        else:
+            try:
+                self.disk_usage_percent = float(percent)
+            except (TypeError, ValueError):
+                return
+        self._dirty = True
+
+    # ------------------------------------------------------------------
+    # Transcript and input buffer
+    # ------------------------------------------------------------------
+
+    def print_transcript(self, text: Any) -> None:
+        if text is None:
+            return
+        raw = str(text)
+        if not raw.strip():
+            return
+        self.transcript.append(("agent", raw))
+        if len(self.transcript) > MAX_TRANSCRIPT_ENTRIES:
+            self.transcript = self.transcript[-MAX_TRANSCRIPT_ENTRIES:]
+        self.transcript_scroll = 0
+        self._dirty = True
+
+    def _echo_sent(self, text: str) -> None:
+        self.transcript.append(("user", text))
+        if len(self.transcript) > MAX_TRANSCRIPT_ENTRIES:
+            self.transcript = self.transcript[-MAX_TRANSCRIPT_ENTRIES:]
+        self.transcript_scroll = 0
+        self._dirty = True
+
+    def _append_text(self, text: Any) -> bool:
+        if not isinstance(text, str) or not text:
+            return False
+        cleaned = "".join(ch for ch in text if _is_safe_char(ch))
+        if not cleaned:
+            return False
+        available = MAX_BUFFER_LENGTH - len(self.buffer)
+        if available <= 0:
+            return False
+        self.buffer += cleaned[:available]
+        self._dirty = True
+        return True
+
+    def _delete_last(self) -> bool:
+        if not self.buffer:
+            return False
+        self.buffer = self.buffer[:-1]
+        self._dirty = True
+        return True
+
+    def clear_input(self) -> None:
+        if self.buffer:
+            self.buffer = ""
+        self._dirty = True
+
+    def _submit_buffer(self) -> bool:
+        text = self.buffer
+        if not text.strip():
+            return False
+        self._echo_sent(text)
+        self.buffer = ""
+        self.close_keyboard()
+        self._submitted_text = text
+        self._dirty = True
+        return True
+
+    # ------------------------------------------------------------------
+    # Keyboard modal
+    # ------------------------------------------------------------------
+
+    def open_keyboard(self, layer: str | None = None) -> bool:
+        if self.busy or not self.input_enabled:
+            return False
+        if self.selection_active or self.confirm_active:
+            return False
+        if not self.keyboard_open:
+            self.picker.open(self._recent_titles())
+            self.keyboard_open = True
+        if layer:
+            self.picker.set_layer(layer)
+        self.info_panel = None
+        self._dirty = True
+        return True
+
+    def close_keyboard(self) -> None:
+        if self.picker is not None and self.picker.is_open:
+            self.picker.close()
+        self.keyboard_open = False
+        self._dirty = True
+
+    def _handle_keyboard_action(self, action: str) -> None:
+        if action.startswith("char:"):
+            self._append_text(action[5:])
+            return
+        if action == "ctrl_c":
+            self.buffer = ""
+            self.close_keyboard()
+            return
+        if action == "east":
+            outcome = self.picker.handle_key(Key("enter"), rows=5)
+            outcome_action = getattr(outcome, "action", "noop")
+            item = getattr(outcome, "item", None)
+            if outcome_action == "insert":
+                value = getattr(outcome, "text", "") or ""
+                if item is not None and getattr(item, "kind", "") in ("command", "recent"):
+                    self.buffer = value[:MAX_BUFFER_LENGTH]
+                    self.close_keyboard()
+                else:
+                    self._append_text(value)
+            elif outcome_action == "space":
+                self._append_text(" ")
+            elif outcome_action == "delete":
+                self._delete_last()
+            elif outcome_action == "close":
+                self.close_keyboard()
+            elif outcome_action == "cancel":
+                self.buffer = ""
+                self.close_keyboard()
+            self._dirty = True
+            return
+        if action in ("up", "down", "left", "right"):
+            self.picker.handle_key(Key(action), rows=5)
+            self._dirty = True
+            return
+        if action == "south":
+            if self.buffer:
+                self._delete_last()
+            else:
+                self.close_keyboard()
+            return
+        if action == "north":
+            self._append_text(" ")
+            return
+        if action == "west":
+            self.picker.next_layer(1)
+            self._dirty = True
+            return
+        if action == "select":
+            self.picker.set_layer("commands")
+            self._dirty = True
+            return
+        if action in ("start", "enter"):
+            if self.buffer.strip():
+                self._submit_buffer()
+            return
+        if action == "escape":
+            self.close_keyboard()
+            return
+
+    # ------------------------------------------------------------------
+    # Selection modal
+    # ------------------------------------------------------------------
+
+    def _normalize_options(self, options: Iterable[Any]) -> list[Option]:
+        result: list[Option] = []
+        for position, item in enumerate(options or [], start=1):
+            if isinstance(item, Option):
+                option = item
+            else:
+                option = make_option(item, index=position)
+            if not option.title:
+                option.title = option.filename or f"#{option.index}"
+            result.append(option)
+        return result
+
+    def open_selection(
+        self,
+        options: Iterable[Any],
+        title: str = "",
+        *,
+        resolve_text: Callable[[str], int | None] | None = None,
+    ) -> list[Option]:
+        self.buffer = ""
+        self.close_keyboard()
+        self.info_panel = None
+        self.selection_options = self._normalize_options(options)
+        self.selection_title = str(title or self._t("selection.title"))
+        self.selection_index = 0
+        self.selection_window_start = 0
+        self._selection_result = None
+        self._selection_done = False
+        self.selection_active = bool(self.selection_options)
+        if not self.selection_active:
+            self.print_transcript(self._t("selection.empty"))
+        self._dirty = True
+        return list(self.selection_options)
+
+    def _choose_selection_position(self, position: int) -> None:
+        if not (0 <= position < len(self.selection_options)):
+            return
+        option = self.selection_options[position]
+        self.selection_index = position
+        self._selection_result = int(option.index)
+        self._finish_selection()
+
+    def _finish_selection(self) -> None:
+        self.selection_active = False
+        self._selection_done = True
+        self._dirty = True
+
+    def _cancel_selection(self) -> None:
+        self.selection_active = False
+        self._selection_result = None
+        self._selection_done = True
+        self._dirty = True
+
+    def _handle_selection_action(self, action: str) -> None:
+        options = self.selection_options
+        if not options:
+            self._cancel_selection()
+            return
+        index = max(0, min(len(options) - 1, self.selection_index))
+        if action == "up":
+            index = max(0, index - 1)
+        elif action == "down":
+            index = min(len(options) - 1, index + 1)
+        elif action == "prev_view":
+            index = max(0, index - VISIBLE_CARDS)
+        elif action == "next_view":
+            index = min(len(options) - 1, index + VISIBLE_CARDS)
+        elif action in ("east", "enter"):
+            self._choose_selection_position(index)
+            return
+        elif action in ("south", "ctrl_c"):
+            self._cancel_selection()
+            return
+        else:
+            return
+        if index != self.selection_index:
+            self.selection_index = index
+            self._dirty = True
+
+    def select(
+        self,
+        options: Iterable[Any],
+        title: str = "",
+        *,
+        resolve_text: Callable[[str], int | None] | None = None,
+    ) -> int | None:
+        self.open_selection(options, title, resolve_text=resolve_text)
+        if not self.selection_active:
+            return None
+        self._run_modal_loop(lambda: self._selection_done)
+        return self._selection_result
+
+    def show_candidates(self, result: Any) -> list[Option]:
+        items: Any = result
+        if items is None:
+            items = []
+        elif hasattr(result, "candidates"):
+            items = getattr(result, "candidates") or []
+        elif isinstance(result, Mapping) and "candidates" in result:
+            items = result.get("candidates") or []
+        if isinstance(items, (str, bytes)):
+            items = []
+        elif not isinstance(items, (list, tuple, Sequence)) or isinstance(items, Mapping):
+            items = [items]
+        options = self._normalize_options(list(items))
+        if not options:
+            self.print_transcript(self._t("selection.empty"))
+            self.selection_active = False
+            self.selection_options = []
+            self._dirty = True
+            return []
+        return self.open_selection(options, self._t("selection.title"))
+
+    # ------------------------------------------------------------------
+    # Confirmation modal
+    # ------------------------------------------------------------------
+
+    def _confirmation_warnings(self, details: Any) -> list[str]:
+        warnings: list[str] = []
+        seen: set[str] = set()
+        covered: set[str] = set()
+
+        def add(text: str) -> None:
+            cleaned = sanitize_untrusted(text, max_len=400)
+            if not cleaned:
+                return
+            key = cleaned.casefold()
+            if key in seen:
+                return
+            seen.add(key)
+            warnings.append(cleaned)
+
+        size_bytes = _to_int(getattr(details, "size_bytes", None))
+        limit_mb = self._large_file_mb()
+        if size_bytes is not None and size_bytes > limit_mb * 1024 * 1024:
+            size_mb = size_bytes / (1024.0 * 1024.0)
+            add(
+                self._t(
+                    "warnings.large_file",
+                    size_mb=f"{size_mb:.1f}",
+                    limit_mb=limit_mb,
+                )
+            )
+            covered.add("large_file")
+        bios = getattr(details, "bios", None)
+        bios_missing: list[str] = []
+        bios_required = True
+        bios_ok: bool | None = None
+        bios_system = getattr(details, "system", None)
+        if bios is not None:
+            if isinstance(bios, Mapping):
+                missing = bios.get("missing") or []
+                if isinstance(missing, (list, tuple, set)):
+                    bios_missing = [str(item) for item in missing if str(item)]
+                elif missing:
+                    bios_missing = [str(missing)]
+                bios_required = bool(bios.get("bios_required", True))
+                bios_ok = bios.get("ok")
+                bios_system = bios.get("system") or bios_system
+            elif isinstance(bios, (list, tuple, set)):
+                bios_missing = [str(item) for item in bios if str(item)]
+            else:
+                missing = getattr(bios, "missing", None) or []
+                if isinstance(missing, (list, tuple, set)):
+                    bios_missing = [str(item) for item in missing if str(item)]
+                bios_required = bool(getattr(bios, "bios_required", True))
+                bios_ok = getattr(bios, "ok", None)
+                bios_system = getattr(bios, "system", None) or bios_system
+        if bios_required and (bios_missing or (bios_ok is False and bios is not None)):
+            files = ", ".join(
+                sanitize_untrusted(item, max_len=80) for item in bios_missing
+            ) or "?"
+            add(
+                self._t(
+                    "warnings.bios_missing",
+                    system=sanitize_untrusted(str(bios_system or ""), max_len=80),
+                    files=files,
+                )
+            )
+            covered.add("bios_missing")
+        if getattr(details, "bundle", False):
+            add(self._t("warnings.bundle"))
+            covered.add("bundle")
+        unknown_extension = getattr(details, "unknown_extension", None)
+        if unknown_extension:
+            extension = ""
+            if isinstance(unknown_extension, str):
+                extension = unknown_extension
+            elif getattr(details, "filename", "") and "." in details.filename:
+                extension = details.filename.rsplit(".", 1)[-1]
+            if extension:
+                add(
+                    self._t(
+                        "warnings.unknown_extension",
+                        extension=sanitize_untrusted(extension, max_len=30),
+                    )
+                )
+            else:
+                add(
+                    self._t(
+                        "warnings.unknown_extension_confirm",
+                        filename=sanitize_untrusted(
+                            getattr(details, "filename", "") or getattr(details, "title", "") or "?",
+                            max_len=120,
+                        ),
+                    )
+                )
+            covered.add("unknown_extension")
+        collision = getattr(details, "collision", None)
+        if collision:
+            path = getattr(details, "dest_dir", "") or "?"
+            filename = getattr(details, "filename", "") or "?"
+            if isinstance(collision, Mapping):
+                path = collision.get("path") or path
+                filename = collision.get("filename") or filename
+            elif isinstance(collision, str):
+                path = getattr(details, "dest_dir", "") or collision
+            add(
+                self._t(
+                    "warnings.collision",
+                    filename=sanitize_untrusted(str(filename), max_len=120),
+                    path=sanitize_untrusted(str(path), max_len=200),
+                )
+            )
+            covered.add("collision")
+        m3u = getattr(details, "m3u", None)
+        if m3u:
+            path = m3u
+            if isinstance(m3u, Mapping):
+                path = m3u.get("path") or getattr(details, "dest_dir", "") or "?"
+            elif m3u is True:
+                path = getattr(details, "dest_dir", "") or "?"
+            add(
+                self._t(
+                    "warnings.m3u_collision",
+                    path=sanitize_untrusted(str(path), max_len=200),
+                )
+            )
+            covered.add("m3u_collision")
+        percent = _extract_percent(getattr(details, "disk_usage", None))
+        if percent is None:
+            percent = _extract_percent(getattr(details, "space", None))
+        if percent is None and self.disk_usage_percent is not None:
+            percent = self.disk_usage_percent
+        elif (
+            percent is not None
+            and self.disk_usage_percent is not None
+            and self.disk_usage_percent > percent
+        ):
+            percent = self.disk_usage_percent
+        if percent is not None and percent > 90.0:
+            text = f"{int(percent)}" if float(percent).is_integer() else f"{percent:.1f}"
+            add(self._t("warnings.disk_usage", percent=text))
+            covered.add("disk_usage")
+        for raw in getattr(details, "warnings", []) or []:
+            token = str(raw)
+            code, _sep, rest = token.partition(":")
+            if code in covered:
+                continue
+            if code == "large_file":
+                parts = rest.split(":")
+                size_text = parts[0] if parts else "?"
+                try:
+                    size_text = f"{float(size_text):.1f}"
+                except (TypeError, ValueError):
+                    pass
+                limit_text = parts[1] if len(parts) > 1 else str(limit_mb)
+                add(
+                    self._t(
+                        "warnings.large_file",
+                        size_mb=size_text,
+                        limit_mb=limit_text,
+                    )
+                )
+                covered.add(code)
+            elif code == "disk_usage":
+                add(self._t("warnings.disk_usage", percent=rest or "90"))
+                covered.add(code)
+            elif code == "bundle":
+                add(self._t("warnings.bundle"))
+                covered.add(code)
+            elif code == "unknown_extension":
+                extension = rest or "?"
+                add(
+                    self._t(
+                        "warnings.unknown_extension",
+                        extension=sanitize_untrusted(extension, max_len=30),
+                    )
+                )
+                covered.add(code)
+            elif code == "collision":
+                filename, _sep2, path = rest.partition(":")
+                add(
+                    self._t(
+                        "warnings.collision",
+                        filename=sanitize_untrusted(filename or "?", max_len=120),
+                        path=sanitize_untrusted(
+                            path or getattr(details, "dest_dir", "") or "?", max_len=200
+                        ),
+                    )
+                )
+                covered.add(code)
+            elif code == "m3u_collision":
+                add(
+                    self._t(
+                        "warnings.m3u_collision",
+                        path=sanitize_untrusted(
+                            rest or getattr(details, "dest_dir", "") or "?", max_len=200
+                        ),
+                    )
+                )
+                covered.add(code)
+            elif code == "bios_missing":
+                files = ", ".join(
+                    part for part in sanitize_untrusted(rest, max_len=200).split(",") if part
+                ) or "?"
+                add(
+                    self._t(
+                        "warnings.bios_missing",
+                        system=sanitize_untrusted(
+                            str(getattr(details, "system", "") or ""), max_len=80
+                        ),
+                        files=files,
+                    )
+                )
+                covered.add(code)
+            else:
+                add(token)
+        return warnings
+
+    def _open_confirmation(self, details: Any) -> Any:
+        normalized = normalize_confirmation(details)
+        self.confirmation = normalized
+        self.confirm_active = True
+        self._confirm_result = None
+        self._confirm_done = False
+        self._rendered_warnings = self._confirmation_warnings(normalized)
+        percent = _extract_percent(getattr(normalized, "disk_usage", None))
+        if percent is None:
+            percent = _extract_percent(getattr(normalized, "space", None))
+        if percent is not None:
+            if self.disk_usage_percent is None or percent > self.disk_usage_percent:
+                self.disk_usage_percent = percent
+        self.buffer = ""
+        self.close_keyboard()
+        self.info_panel = None
+        self._dirty = True
+        return normalized
+
+    def open_confirmation(self, details: Any) -> Any:
+        return self._open_confirmation(details)
+
+    def _finish_confirm(self, result: bool) -> None:
+        self.confirm_active = False
+        self._confirm_result = bool(result)
+        self._confirm_done = True
+        self._dirty = True
+
+    def _handle_confirm_action(self, action: str) -> None:
+        if action in ("east", "enter"):
+            self._finish_confirm(True)
+        elif action in ("south", "ctrl_c"):
+            self._finish_confirm(False)
+
+    def confirm(self, details: Any) -> bool:
+        self._open_confirmation(details)
+        self._run_modal_loop(lambda: self._confirm_done)
+        return bool(self._confirm_result)
+
+    # ------------------------------------------------------------------
+    # Busy mode and progress
+    # ------------------------------------------------------------------
+
+    def set_busy(
+        self,
+        activity: Any = None,
+        progress: Any = None,
+        cancel_callback: Callable[[], Any] | None = None,
+    ) -> None:
+        self.busy = True
+        self.busy_activity = activity
+        self.busy_progress = progress
+        self.cancel_callback = cancel_callback
+        self.cancel_requested = False
+        if self.keyboard_open:
+            self.picker.close()
+            self.keyboard_open = False
+        self.info_panel = None
+        self._dirty = True
+        if not self._closed:
+            try:
+                self.refresh(force=True)
+            except Exception:
+                pass
+
+    def clear_busy(self) -> None:
+        was_busy = self.busy
+        self.busy = False
+        self.busy_activity = None
+        self.busy_progress = None
+        self.cancel_callback = None
+        self.cancel_requested = False
+        if was_busy:
+            self._dirty = True
+
+    def set_cancel_callback(self, callback: Callable[[], Any] | None) -> None:
+        self.cancel_callback = callback
+
+    def _request_cancel(self) -> None:
+        if self.cancel_requested:
+            return
+        self.cancel_requested = True
+        callback = self.cancel_callback
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                pass
+        self._dirty = True
+
+    def _format_idle_progress(self, progress: Any) -> str:
+        values = _progress_values(None, progress)
+        if values["total"]:
+            percent = values["percent"] or 0
+            eta = (
+                str(self._t("progress.eta_seconds", seconds=int(max(0.0, values["eta"]))))
+                if values["eta"] is not None
+                else str(self._t("progress.eta_unknown"))
+            )
+            return self._t(
+                "progress.download",
+                percent=percent,
+                downloaded=human_size(values["downloaded"]),
+                total=human_size(values["total"]),
+                speed=human_size(int(values["speed"])),
+                eta=eta,
+            )
+        parts = [str(self._t("progress.indeterminate", activity=self._t("busy.working")))]
+        if values["downloaded"]:
+            parts.append(human_size(values["downloaded"]))
+        if values["speed"]:
+            parts.append(str(self._t("progress.speed", speed=human_size(int(values["speed"])))))
+        return "  ".join(parts)
+
+    def show_progress(self, progress_or_text: Any) -> None:
+        if self.busy:
+            self.busy_progress = progress_or_text
+            self._dirty = True
+            return
+        if isinstance(progress_or_text, str):
+            self.print_transcript(progress_or_text)
+            return
+        self.print_transcript(self._format_idle_progress(progress_or_text))
+
+    # ------------------------------------------------------------------
+    # Modal loop, actions and key dispatch
+    # ------------------------------------------------------------------
+
+    def _run_modal_loop(self, is_done: Callable[[], bool]) -> None:
+        self._render_if_needed(force=True)
+        while not is_done():
+            actions = self._poll_backend(120)
+            if not actions:
+                continue
+            for action in actions:
+                self.handle_action(action)
+                if is_done():
+                    break
+            if not is_done():
+                self._render_if_needed()
+
+    def run_prompt(self) -> str | None:
+        if self._closed:
+            return None
+        self._submitted_text = None
+        self._dirty = True
+        self._render_if_needed(force=True)
+        while True:
+            if self._submitted_text is not None:
+                text = self._submitted_text
+                self._submitted_text = None
+                return text
+            if self._quit_requested:
+                return None
+            actions = self._poll_backend(250)
+            if actions:
+                for action in actions:
+                    self.handle_action(action)
+                    if self._submitted_text is not None or self._quit_requested:
+                        break
+            self._render_if_needed()
+
+    def _handle_info_action(self, action: str) -> None:
+        if not self.info_panel:
+            return
+        if action == "up":
+            self.info_panel["scroll"] = max(0, int(self.info_panel.get("scroll", 0)) - 24)
+            self._dirty = True
+        elif action == "down":
+            self.info_panel["scroll"] = int(self.info_panel.get("scroll", 0)) + 24
+            self._dirty = True
+        elif action == "prev_view":
+            self.info_panel["scroll"] = max(0, int(self.info_panel.get("scroll", 0)) - 160)
+            self._dirty = True
+        elif action == "next_view":
+            self.info_panel["scroll"] = int(self.info_panel.get("scroll", 0)) + 160
+            self._dirty = True
+        elif action in ("south", "east", "ctrl_c"):
+            self.info_panel = None
+            self._dirty = True
+
+    def _handle_home_action(self, action: str) -> None:
+        if action.startswith("char:"):
+            self._append_text(action[5:])
+            return
+        if action == "east":
+            self.open_keyboard()
+            return
+        if action == "select":
+            self.open_keyboard(layer="commands")
+            return
+        if action in ("start", "enter"):
+            if self.buffer.strip():
+                self._submit_buffer()
+            else:
+                self.open_keyboard()
+            return
+        if action == "south":
+            if self.buffer:
+                self.buffer = ""
+                self._dirty = True
+            return
+        if action == "ctrl_c":
+            if self.buffer:
+                self.buffer = ""
+                self._dirty = True
+            return
+        if action == "up":
+            self.transcript_scroll = max(0, self.transcript_scroll + 36)
+            self._dirty = True
+        elif action == "down":
+            self.transcript_scroll = max(0, self.transcript_scroll - 36)
+            self._dirty = True
+        elif action == "prev_view":
+            self.transcript_scroll = max(0, self.transcript_scroll + 200)
+            self._dirty = True
+        elif action == "next_view":
+            self.transcript_scroll = max(0, self.transcript_scroll - 200)
+            self._dirty = True
+
+    def handle_action(self, action: str) -> None:
+        if not isinstance(action, str) or not action:
+            return
+        if action == "quit":
+            self._quit_requested = True
+            self.key_reader.eof = True
+            if self.selection_active:
+                self._cancel_selection()
+            if self.confirm_active:
+                self._finish_confirm(False)
+            self._dirty = True
+            return
+        if self.busy:
+            if action in ("south", "east", "select", "start", "enter", "ctrl_c"):
+                self._request_cancel()
+            return
+        if self.selection_active:
+            self._handle_selection_action(action)
+            return
+        if self.confirm_active:
+            self._handle_confirm_action(action)
+            return
+        if self.info_panel:
+            self._handle_info_action(action)
+            return
+        if self.keyboard_open:
+            self._handle_keyboard_action(action)
+            return
+        self._handle_home_action(action)
+
+    def handle_key(self, key: Any) -> None:
+        if isinstance(key, str):
+            key = Key("char", key) if len(key) == 1 else Key(key)
+        name = getattr(key, "name", None)
+        if self.busy:
+            if name in ("backspace", "tab", "esc", "ctrl_c"):
+                self._request_cancel()
+            return
+        mapping = {
+            "up": "up",
+            "down": "down",
+            "left": "left",
+            "right": "right",
+            "enter": "enter",
+            "backspace": "south",
+            "esc": "south",
+            "tab": "west",
+            "shift_tab": "west",
+            "ctrl_c": "ctrl_c",
+        }
+        if name == "char":
+            char = getattr(key, "char", None) or ""
+            if char:
+                self.handle_action("char:" + char)
+            return
+        action = mapping.get(str(name))
+        if action:
+            self.handle_action(action)
+
+    # ------------------------------------------------------------------
+    # Read-only command panels and transcript views
+    # ------------------------------------------------------------------
+
+    def _resolve_message(self, text_or_key: Any, **kwargs: Any) -> str:
+        if isinstance(text_or_key, str):
+            if kwargs or ("." in text_or_key and " " not in text_or_key):
+                translated = self._t(text_or_key, **kwargs)
+                if translated == text_or_key and kwargs and "{" in text_or_key:
+                    try:
+                        return text_or_key.format(**kwargs)
+                    except (KeyError, ValueError):
+                        pass
+                return translated
+            return text_or_key
+        return str(text_or_key)
+
+    def show_message(self, text_or_key: Any, **kwargs: Any) -> None:
+        self.print_transcript(self._resolve_message(text_or_key, **kwargs))
+
+    def _open_info(self, title: str, rows: list[tuple[str, str]]) -> None:
+        self.info_panel = {
+            "title": sanitize_untrusted(str(title), max_len=120),
+            "rows": list(rows),
+            "scroll": 0,
+        }
+        self.close_keyboard()
+        self._dirty = True
+
+    def show_help(self) -> None:
+        rows: list[tuple[str, str]] = [
+            ("body", self._t("canvas.help.overview")),
+            ("heading", self._t("help.header_commands")),
+        ]
+        for command in self.commands:
+            name = str(command.get("name", ""))
+            aliases = [str(alias) for alias in (command.get("aliases") or []) if alias]
+            label = self._command_label(command)
+            usage_key = str(command.get("usage_key", ""))
+            usage = self._t(usage_key) if usage_key else name
+            if usage == usage_key:
+                usage = name
+            alias_text = ", ".join(aliases) if aliases else "-"
+            rows.append(
+                (
+                    "command",
+                    self._t(
+                        "help.command_line",
+                        name=name,
+                        aliases=alias_text,
+                        label=label,
+                        usage=usage,
+                    ),
+                )
+            )
+        rows.append(("heading", self._t("canvas.help.controls_title")))
+        for key in (
+            "line_prompt",
+            "line_keyboard",
+            "line_selection",
+            "line_confirm",
+            "line_busy",
+        ):
+            rows.append(("body", self._t(f"canvas.help.{key}")))
+        rows.append(("heading", self._t("help.header_notes")))
+        for key in (
+            "confirm",
+            "download",
+            "storage",
+            "language",
+            "clear",
+            "exit",
+            "maintenance",
+        ):
+            rows.append(("muted", "- " + self._t(f"help.notes.{key}")))
+        language_code = str(getattr(self.translator, "language", "en"))
+        language_name = self._t(f"languages.{language_code}")
+        rows.append(("muted", self._t("language.current", language=language_name)))
+        self._open_info(self._t("help.title"), rows)
+
+    def show_systems(self, systems_or_data: Any) -> None:
+        items: Any = systems_or_data
+        if items is None:
+            items = []
+        elif isinstance(items, Mapping):
+            if "systems" in items:
+                items = items.get("systems") or []
+            else:
+                items = [items]
+        if isinstance(items, (str, bytes)):
+            items = []
+        else:
+            try:
+                items = list(items)
+            except TypeError:
+                items = [items]
+        rows: list[tuple[str, str]] = []
+        if not items:
+            rows.append(("muted", self._t("systems.empty")))
+        else:
+            header = " · ".join(
+                [
+                    self._t("systems.header_name"),
+                    self._t("systems.header_folder"),
+                    self._t("systems.header_bios"),
+                ]
+            )
+            rows.append(("heading", header))
+            for item in items:
+                if isinstance(item, str):
+                    name = item
+                    folder = item
+                    bios_text = self._t("systems.bios_no")
+                else:
+                    name = _get_field(
+                        item, "display_name", "label", "name", "id", default=""
+                    )
+                    folder = _get_field(item, "folder", "id", "name", default="")
+                    bios_value = _get_field(item, "bios_required", "bios", default=False)
+                    if isinstance(bios_value, str):
+                        bios_text = sanitize_untrusted(bios_value, max_len=60)
+                    else:
+                        bios_text = self._t(
+                            "systems.bios_yes" if bool(bios_value) else "systems.bios_no"
+                        )
+                line = " · ".join(
+                    [
+                        sanitize_untrusted(str(name or ""), max_len=120),
+                        sanitize_untrusted(str(folder or ""), max_len=120),
+                        bios_text,
+                    ]
+                )
+                rows.append(("body", line))
+        self._open_info(self._t("systems.title"), rows)
+
+    def show_history(self, records: Any) -> None:
+        items: Any = records
+        if items is None:
+            items = []
+        elif isinstance(items, Mapping) and "records" in items:
+            items = items.get("records") or []
+        if isinstance(items, (str, bytes)):
+            items = []
+        else:
+            try:
+                items = list(items)
+            except TypeError:
+                items = []
+        rows: list[tuple[str, str]] = []
+        if not items:
+            rows.append(("muted", self._t("history.empty")))
+        else:
+            for record in list(reversed(items))[:20]:
+                title = _get_field(record, "title", "name", default="")
+                system = _get_field(record, "system", default="")
+                size_bytes = _to_int(_get_field(record, "size_bytes", "size", default=None))
+                size_text = (
+                    human_size(size_bytes)
+                    if size_bytes is not None
+                    else self._t("history.size_unknown")
+                )
+                date = _get_field(record, "timestamp", "date", "created_at", default="")
+                path = _get_field(record, "path", "dest_dir", default="")
+                rows.append(
+                    (
+                        "body",
+                        self._t(
+                            "history.entry",
+                            title=sanitize_untrusted(str(title or ""), max_len=160),
+                            system=sanitize_untrusted(str(system or ""), max_len=60),
+                            size=size_text,
+                            date=sanitize_untrusted(str(date or ""), max_len=60),
+                            path=sanitize_untrusted(str(path or ""), max_len=240),
+                        ),
+                    )
+                )
+        self._open_info(self._t("history.title"), rows)
+
+    def _paths_info_rows(self, paths_info: Any) -> list[tuple[str, str]]:
+        rows: list[tuple[str, str]] = []
+        if not paths_info:
+            return rows
+        percent = _extract_percent(paths_info)
+        if percent is not None:
+            self.set_disk_usage(percent)
+
+        def emit(entry: Any) -> None:
+            if isinstance(entry, str):
+                rows.append(
+                    (
+                        "muted",
+                        self._t(
+                            "space.configured_path",
+                            path=sanitize_untrusted(entry, max_len=240),
+                        ),
+                    )
+                )
+                return
+            if isinstance(entry, Mapping):
+                for key, shape in (
+                    ("temp_dir", "configured_path"),
+                    ("roms_root", "configured_path"),
+                    ("state_dir", "configured_path"),
+                ):
+                    value = entry.get(key)
+                    if value:
+                        rows.append(
+                            (
+                                "muted",
+                                self._t(
+                                    f"space.{shape}",
+                                    path=sanitize_untrusted(str(value), max_len=240),
+                                ),
+                            )
+                        )
+                return
+            rows.append(
+                (
+                    "muted",
+                    self._t(
+                        "space.configured_path",
+                        path=sanitize_untrusted(str(entry), max_len=240),
+                    ),
+                )
+            )
+
+        if isinstance(paths_info, (list, tuple)):
+            for entry in paths_info:
+                emit(entry)
+        elif isinstance(paths_info, Mapping) and (
+            "temp_dir" in paths_info or "roms_root" in paths_info
+        ):
+            emit(paths_info)
+        else:
+            emit(paths_info)
+        return rows
+
+    def show_space(self, space_check: Any, paths_info: Any = None) -> None:
+        rows: list[tuple[str, str]] = []
+        if space_check is None:
+            rows.append(("muted", self._t("space.empty")))
+            rows.extend(self._paths_info_rows(paths_info))
+            self._open_info(self._t("space.title"), rows)
+            return
+        percent = _extract_percent(space_check)
+        if percent is not None:
+            self.set_disk_usage(percent)
+        paths: list[Any] = []
+        summary = space_check
+        if isinstance(space_check, (list, tuple)):
+            paths = list(space_check)
+            summary = {}
+        elif isinstance(space_check, Mapping):
+            raw_paths = space_check.get("paths")
+            if raw_paths:
+                paths = list(raw_paths)
+            elif "label" in space_check and "path" in space_check:
+                paths = [space_check]
+        else:
+            raw_paths = getattr(space_check, "paths", None)
+            if raw_paths:
+                paths = list(raw_paths)
+            elif getattr(space_check, "label", None) is not None:
+                paths = [space_check]
+        free = _to_int(_get_field(summary, "free_bytes", default=None))
+        required = _to_int(_get_field(summary, "required_bytes", default=None))
+        reserve = _to_int(_get_field(summary, "reserve_bytes", default=None))
+        missing = _to_int(_get_field(summary, "missing_bytes", default=None))
+        ok = _get_field(summary, "ok", default=None)
+        if free is not None and required is not None and reserve is not None:
+            rows.append(
+                (
+                    "body",
+                    self._t(
+                        "space.summary",
+                        free_bytes=free,
+                        required_bytes=required,
+                        reserve_bytes=reserve,
+                    ),
+                )
+            )
+        if ok is True:
+            rows.append(("ok", self._t("space.ok")))
+        elif ok is False:
+            rows.append(
+                (
+                    "warn",
+                    self._t(
+                        "space.insufficient",
+                        missing_bytes=missing if missing is not None else 0,
+                    ),
+                )
+            )
+        if not paths and not any(
+            value is not None for value in (free, required, reserve, ok)
+        ):
+            rows.append(("muted", self._t("space.empty")))
+        for entry in paths:
+            label = _get_field(entry, "label", default="")
+            path = _get_field(entry, "path", default="")
+            entry_free = _to_int(_get_field(entry, "free_bytes", default=None))
+            entry_required = _to_int(_get_field(entry, "required_bytes", default=None))
+            entry_missing = _to_int(_get_field(entry, "missing_bytes", default=None))
+            entry_ok = _get_field(entry, "ok", default=False)
+            status = self._t("space.status_ok" if entry_ok else "space.status_insufficient")
+            line = self._t(
+                "space.row",
+                label=sanitize_untrusted(str(label or ""), max_len=60),
+                path=sanitize_untrusted(str(path or ""), max_len=240),
+                free=human_size(entry_free),
+                required=human_size(entry_required),
+                missing=human_size(entry_missing),
+                status=status,
+            )
+            rows.append(("ok" if entry_ok else "warn", line))
+        rows.extend(self._paths_info_rows(paths_info))
+        self._open_info(self._t("space.title"), rows)
+
+    def clear_view(self) -> None:
+        self.transcript = []
+        self.transcript_scroll = 0
+        self.info_panel = None
+        self._dirty = True
+
+    def reset_session(self) -> None:
+        self.clear_view()
+        self.buffer = ""
+        self.close_keyboard()
+        self.selection_active = False
+        self.selection_options = []
+        self._selection_result = None
+        self._selection_done = False
+        self.confirm_active = False
+        self._confirm_result = None
+        self._confirm_done = False
+        self._rendered_warnings = []
+        self._submitted_text = None
+        self.transcript_scroll = 0
+        self._dirty = True
+
+
+__all__ = ["SdlKeyReader", "SdlUI"]

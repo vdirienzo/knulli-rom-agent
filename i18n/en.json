@@ -324,5 +324,65 @@
   },
   "gamelist": {
     "refresh_notice": "Update the gamelist or restart EmulationStation to see the new game."
+  },
+  "canvas": {
+    "tagline": "ROM assistant for KNULLI",
+    "disk": "Disk {percent}%",
+    "you": "You",
+    "ready_title": "Which game are you looking for?",
+    "ready_body": "Type a title, a system or a region. You can also paste a direct link.",
+    "placeholder": "Type a game title...",
+    "input_label": "Query",
+    "selection": {
+      "subtitle": "Choose the version you want to download.",
+      "index": "{pos} of {total}",
+      "folder": "Folder"
+    },
+    "keyboard": {
+      "title": "On-screen keyboard"
+    },
+    "progress": {
+      "speed": "Speed",
+      "eta": "Time left",
+      "received": "Received",
+      "total": "Total"
+    },
+    "buttons": {
+      "dpad": "D-pad",
+      "east": "East",
+      "south": "South",
+      "north": "North",
+      "west": "West",
+      "start": "Start",
+      "select": "Select"
+    },
+    "actions": {
+      "move": "Move",
+      "choose": "Choose",
+      "back": "Back",
+      "type": "Type",
+      "edit": "Edit",
+      "send": "Send",
+      "delete": "Delete",
+      "clear": "Clear",
+      "space": "Space",
+      "layer": "Layer",
+      "commands": "Commands",
+      "download": "Download",
+      "scroll": "Scroll",
+      "close": "Close"
+    },
+    "help": {
+      "overview": "Type a request with the on-screen keyboard: the D-pad moves, East selects, South deletes, North inserts a space, West changes layers and Start sends. The agent searches Internet Archive, shows candidate versions and asks for confirmation before saving a ROM.",
+      "controls_title": "On-screen controls",
+      "line_prompt": "Prompt: East opens the keyboard, Start sends the query when there is text and Select opens the commands layer.",
+      "line_keyboard": "Keyboard: D-pad moves, East types the highlighted key, South deletes, North inserts a space, West changes layers, Start sends and Select jumps to commands.",
+      "line_selection": "Candidates: D-pad up and down chooses a version, East downloads it and South goes back. The right panel shows the system of the selected ROM.",
+      "line_confirm": "Confirmation: East confirms the download and South cancels it. Every download needs explicit confirmation.",
+      "line_busy": "While an operation runs, South or East cancels it."
+    },
+    "errors": {
+      "no_display": "Could not open the SDL2 interface: {message}. From SSH use --ui tui."
+    }
   }
 }

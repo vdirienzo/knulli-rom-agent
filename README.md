@@ -1,12 +1,20 @@
 # KnulliROM-Agent
 
-KnulliROM-Agent is a lightweight agent for the Anbernic RG40XX-H console running KNULLI (a Batocera fork; ARM64, 1 GB RAM, 4-inch 640x480 display, WiFi and Bluetooth). You type a request in natural language - from a physical or Bluetooth keyboard, over SSH, or with the app's own on-screen keyboard driven by the gamepad - and the agent searches Internet Archive for the ROM, shows options, asks for confirmation, downloads it and saves it to `/userdata/roms/<system>/`.
+KnulliROM-Agent is a lightweight agent for the Anbernic RG40XX-H console running KNULLI (a Batocera fork; ARM64, 1 GB RAM, 4-inch 640x480 display, WiFi and Bluetooth). You type a request in natural language - from a physical or Bluetooth keyboard, over SSH, or with the app's own on-screen keyboard driven by the gamepad - and the agent searches Internet Archive for the ROM, shows candidate versions with the ROM system on the right, asks for confirmation, downloads it and saves it to `/userdata/roms/<system>/`.
 
-The app draws its own terminal UI in VaixTerm with `rich`. It does not use external on-screen keyboards or VaixTerm layouts: the app's own keyboard has 5 layers (letters, accents, symbols, commands/recents and close) and is operated only with D-pad, Start, Select, East (A) and North (X). Physical, Bluetooth and SSH keyboards remain the full-text input path.
+The app ships two interfaces over the same flow:
+
+- **Canvas UI (SDL2, console default).** Launched from **EmulationStation → Tools**, it draws a 640x480 cyberpunk interface with a software canvas and the stock `libSDL2` through Python `ctypes` (no extra packages, no VaixTerm dependency). Candidate ROMs are listed as cards; the D-pad moves between versions and the right panel shows the system, region, size, file and target folder of the selected ROM. Face buttons are the primary controls: **East (A)** selects, **South (B)** goes back or deletes, **North (X)** inserts a space and **West (Y)** changes keyboard layers; **Start** sends the query. It has the app's own 5-layer on-screen keyboard (Letters, Accents, Symbols, Commands/Recents and Close).
+- **Terminal UI (`rich`, SSH/PC).** The original terminal interface keeps working in `vaixterm` or any SSH/PC terminal, including piped input, with the same commands, selection, confirmation and on-screen keyboard driven by the gamepad bytes that VaixTerm sends.
+
+![KnulliROM-Agent candidate selection with the ROM system panel on the right](docs/screenshots/selection.png)
+
+More captures are in [Screenshots](#screenshots).
 
 ## Status of this version
 
 - Version `1.0.0`; the interface ships in English and Spanish (Rioplatense voseo), with automatic initial language detection.
+- The console launcher opens the fullscreen SDL2 canvas UI; the `rich` terminal UI remains available over SSH and with `--ui tui`.
 - Downloads use only the Python standard library (`urllib`). No `aria2c` and no `pip` on the console are required.
 - Web search is out of scope for v1: there is no adapter, no tool and no configuration keys for it.
 - The items in "Verify on device" have not been declared verified on the console yet; each one is recorded with its real result after running it.
@@ -17,7 +25,7 @@ The app draws its own terminal UI in VaixTerm with `rich`. It does not use exter
 - **Pinned runtime dependencies** (no compiled dependencies; all four are `py3-none-any` wheels):
   - `rich==15.0.0` (with `pygments==2.21.0`, `markdown-it-py==4.4.0` and `mdurl==0.1.2` as pure dependencies).
   - `requirements.txt` and `requirements.lock` are the source of truth for versions, URLs and SHA256 hashes. `markdown-it-py` 4.4.0 sets the Python 3.10 minimum.
-- **On the device:** KNULLI with VaixTerm, `unzip`, `7z`/`7zr`, `curl`, `wget`, `rsync`, `sha256sum` and `python3` (3.12.8 on the verified console). There is no `pip`, `pytest`, system `rich` or `aria2c`. The app is installed with its own pip-free bootstrap.
+- **On the device:** KNULLI with stock `libSDL2` (used through `ctypes` by the canvas UI) and VaixTerm (terminal UI), `unzip`, `7z`/`7zr`, `curl`, `wget`, `rsync`, `sha256sum`, `fbgrab` and `python3` (3.12.8 on the verified console). There is no `pip`, `pytest`, system `rich` or `aria2c`. The app is installed with its own pip-free bootstrap.
 - **On the host for PC-side installation:** `bash`, `python3`, `rsync` and `ssh` (with SSH enabled on KNULLI).
 - **On the host for development and tests:** Python 3.10, 3.12 or 3.14, `pytest==9.2.0` and, optionally, `PyYAML==6.0.2` only as a test oracle (the environment marker excludes it on Python 3.14). See "Development and tests".
 
@@ -98,8 +106,8 @@ If the bootstrap fails it leaves the previous `vendor/` intact; if an interrupti
 
 ### What gets installed and first launch
 
-- Code and `vendor/` in `/userdata/knulli-rom-agent`.
-- State in `/userdata/system/knulli-rom-agent`: `history.json`, `user_lexicon.json`, `agent.log`, `agent.log.1`, `agent.log.2`, `agent.lock` and `tmp/`. It is created when a real run starts, not by `--check`, `--dry-run` or `--version`.
+- Code and `vendor/` in `/userdata/knulli-rom-agent`, including `data/ui_font.bin` (embedded bitmap glyphs for the canvas UI).
+- State in `/userdata/system/knulli-rom-agent`: `history.json`, `user_lexicon.json`, `agent.log`, `agent.log.1`, `agent.log.2`, `agent.lock`, `launch.log` and `tmp/`. It is created when a real run starts, not by `--check`, `--dry-run` or `--version`.
 - Launcher `KnulliROM-Agent.sh` in `$roms_dir/tools` if `es_systems.cfg` includes Tools (which accepts `.sh`), otherwise in `$roms_dir/ports`; Tools has priority over Ports and, when Tools is chosen, an old Ports launcher (and old Ports icon) is removed to avoid a duplicate entry.
 - Menu icon `images/knulli-rom-agent.png` next to the launcher. The source icon is `data/knulli-rom-agent.png` (640x480 PNG, KNULLI/Anbernic RG40XX-H style); the installer copies it atomically and adds `<image>./images/knulli-rom-agent.png</image>` plus an English description to the `gamelist.xml` entry. Other entries and their metadata are preserved; the update is atomic.
 - `gamelist.xml` entry for `KnulliROM-Agent` in the detected scripts directory; if the entry already exists it is updated in place with the icon and description instead of being duplicated.
@@ -111,29 +119,28 @@ The generated launcher uses absolute paths and works from any CWD. The default d
 ```bash
 #!/bin/bash
 # KnulliROM-Agent launcher. EmulationStation runs it with /bin/bash.
-# No VaixTerm OSK flags: the installed build's on-screen keyboard is unusable.
+# Runs the fullscreen SDL2 canvas interface with the gamepad.
 # Use absolute paths only; the app must work from any CWD.
 APP_DIR=/userdata/knulli-rom-agent
 STATE_DIR=/userdata/system/knulli-rom-agent
 LOG="$STATE_DIR/launch.log"
 mkdir -p "$STATE_DIR/tmp"
-if ! command -v vaixterm >/dev/null 2>&1; then
-  echo "vaixterm not found; run from SSH: python3 $APP_DIR/main.py" >>"$LOG"
-  exit 1
-fi
 if [ ! -d "$APP_DIR/vendor/rich" ]; then
   # Pre-seed fallback: bootstrap again if vendor/ is missing or incomplete.
   /bin/bash "$APP_DIR/scripts/bootstrap.sh" >>"$LOG" 2>&1 || exit 1
 fi
-exec vaixterm -e "python3 $APP_DIR/main.py" --no-credit -s 14
+cd "$APP_DIR" || exit 1
+export HOME="${HOME:-/userdata/system}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"
+exec python3 "$APP_DIR/main.py" --ui sdl >>"$LOG" 2>&1
 ```
 
-`vaixterm` stdout/stderr are not redirected: EmulationStation already captures them in `es_launch_stdout.log` and `es_launch_stderr.log`. The launcher redirects only its own diagnostics and bootstrap output to `<state_dir>/launch.log`; the app writes its log to `<state_dir>/agent.log`. No on-screen keyboard options are passed to VaixTerm, and the launcher does not rely on `chmod` (it is cosmetic on exFAT; ES runs it with `/bin/bash`).
+The launcher changes to `$APP_DIR`, prepares `HOME`/`XDG_RUNTIME_DIR`, and runs `python3 "$APP_DIR/main.py" --ui sdl` directly (no VaixTerm needed on the console). Its stdout/stderr, including any SDL2 startup error, are appended to `<state_dir>/launch.log`; the app writes its own log to `<state_dir>/agent.log`. The launcher uses absolute paths, needs no execute bit because ES runs it with `/bin/bash`, and passes no VaixTerm keyboard options.
 
-**First launch:** in EmulationStation open **Tools** (or **Ports** if that is the detected scripts system), find **KnulliROM-Agent** with its icon and press East (A). If the launcher or icon does not appear, restart EmulationStation with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`) so it rereads `gamelist.xml`. As an SSH fallback, from any directory:
+**First launch:** in EmulationStation open **Tools** (or **Ports** if that is the detected scripts system), find **KnulliROM-Agent** with its icon and press East (A). The fullscreen canvas interface opens directly on the 640x480 display. If the launcher or icon does not appear, restart EmulationStation with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`) so it rereads `gamelist.xml`. As an SSH fallback, from any directory:
 
 ```sh
-python3 /userdata/knulli-rom-agent/main.py
+python3 /userdata/knulli-rom-agent/main.py --ui tui
 ```
 
 **If startup fails, inspect these logs:**
@@ -148,10 +155,10 @@ python3 /userdata/knulli-rom-agent/main.py
 ```sh
 ssh root@KNULLI        # default password: linux (change it)
 python3 /userdata/knulli-rom-agent/main.py --check
-python3 /userdata/knulli-rom-agent/main.py
+python3 /userdata/knulli-rom-agent/main.py --ui tui
 ```
 
-Over SSH or with a physical/Bluetooth keyboard you get full UTF-8 text, Enter, Tab, Esc and Ctrl+C. The app never calls `input()` or performs blocking reads without a timeout; the main thread owns the terminal, configures `termios` (no echo, no canonical mode and no `ISIG`, so Ctrl+C arrives as byte `0x03` and decodes as the `ctrl_c` key) and restores it in a `finally` path, including `SIGTERM`, `SIGHUP` and error exits. Resizes (`SIGWINCH`) are handled through a self-pipe and trigger a redraw at the real size.
+The terminal UI is selected automatically when stdin is not interactive (pipes) or there is no display (`--ui auto`, the default); `--ui tui` forces it over SSH. Over SSH or with a physical/Bluetooth keyboard you get full UTF-8 text, Enter, Tab, Esc and Ctrl+C. The app never calls `input()` or performs blocking reads without a timeout; the main thread owns the terminal, configures `termios` (no echo, no canonical mode and no `ISIG`, so Ctrl+C arrives as byte `0x03` and decodes as the `ctrl_c` key) and restores it in a `finally` path, including `SIGTERM`, `SIGHUP` and error exits. Resizes (`SIGWINCH`) are handled through a self-pipe and trigger a redraw at the real size.
 
 If `stdin` is not a TTY (for example a pipe), `termios` and signals are left untouched: bytes are read with the same decoder until EOF, EOF finishes the active operation and the app exits with 0. There is no extra script flag; for example:
 
@@ -164,13 +171,36 @@ printf '/help\n/space\n/exit\n' | python3 /userdata/knulli-rom-agent/main.py \
 
 That command exits with 0 and creates neither `$TMP/roms` nor `$TMP/state` nor any file under `$TMP`. The app works from any CWD: every resource path is derived from the project root.
 
-## Gamepad use: own keyboard and controls
+## Gamepad use: canvas UI and terminal UI
 
-### Key mapping
+### Canvas UI controls (console default)
 
-The gamepad sends these bytes when VaixTerm's on-screen keyboard is closed (VaixTerm's keyboard must not be used). The on-screen help and UI always show both the physical position and the KNULLI label.
+The canvas UI opens fullscreen from **EmulationStation → Tools** (`--ui sdl`) and reads the gamepad directly through SDL2, so it does not depend on VaixTerm key translation or VaixTerm's on-screen keyboard. It has its own 5-layer on-screen keyboard (Letters, Accents, Symbols, Commands/Recents and Close) driven with the face buttons:
 
-| Position / KNULLI label | Byte sent | Use in the app |
+| Control | Action in the canvas UI |
+|---|---|
+| D-pad | Move between candidate versions, keyboard keys, list rows and panels; scroll the transcript and read-only panels. |
+| East (A) | Primary action: open the on-screen keyboard on an empty prompt, type the highlighted key, choose the highlighted version, confirm the download, close an info panel, or cancel a busy operation. |
+| South (B) | Back, delete or cancel: delete the last typed character, close the keyboard when the text is empty, cancel a selection or confirmation, cancel a busy operation, or clear the prompt. |
+| North (X) | Insert a space in the on-screen keyboard. |
+| West (Y) | Cycle the 5 keyboard layers in order: **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. |
+| Start | Send the typed query (or the inserted command or recent title); on an empty prompt it opens the on-screen keyboard. |
+| Select | Jump directly to the **Commands/Recents** keyboard layer. |
+| L1 / R1 | Page up / page down in long lists, help panels and the transcript. |
+| Physical/Bluetooth keyboard | Printable characters go straight into the prompt; Enter sends or confirms, Esc/Backspace goes back, Tab changes keyboard layers, arrows move or scroll, Ctrl+C clears or cancels. Closing the window quits. |
+
+- **Candidate selection:** after a search, the canvas shows candidate versions as a vertical list (up to `ui.max_results`, 1 to 8; 6 options scroll). Move with the D-pad up and down; **the right panel always shows the system of the selected ROM** with its code, full name, region, size, file, target folder and source, and a signal beam links the selected card to the system panel. **East (A)** picks the version and opens confirmation; **South (B)** returns to the prompt.
+- **Confirmation:** shows title, system, region, size, file, source, destination, free space, remaining space and warnings (large file, missing BIOS, disk above 90 %, collisions). **East (A)** confirms and **South (B)** cancels; every download needs this explicit confirmation and nothing is confirmed automatically.
+- **Download progress:** a neon segmented bar shows the percentage, received/total bytes, speed and remaining time while the operation runs. **South (B)** or **East (A)** cancels the worker, removes `.part` and staging files and returns to the prompt.
+- **Read-only panels:** `/help`, `/systems`, `/history` and `/space` open scrollable panels in the canvas; the D-pad scrolls them and **South (B)** closes them.
+- **Exiting:** choose **Select → Commands/Recents → Exit** and press **Start** (`/exit`), or close the window when running on a PC. On the console the launcher and app exit back to EmulationStation.
+- **Windowed mode on a PC:** set `KNULLI_ROM_AGENT_WINDOWED=1` to open a 640x480 window instead of fullscreen.
+
+### Terminal UI gamepad keys (VaixTerm)
+
+The terminal UI (`--ui tui`, or `auto` over SSH and pipes) maps the bytes sent by `vaixterm` when its on-screen keyboard (OSK) is closed. VaixTerm's keyboard must not be used.
+
+| Position / KNULLI label | Byte sent | Use in the terminal UI |
 |---|---|---|
 | D-pad | Arrows (`ESC [ A/B/C/D`) | Move highlight, selection cursor, confirmation focus and keyboard cells; Up/Down in suggestions and history. |
 | Start | Enter (CR) | Send input; on an empty line open the app keyboard; accept a selection, confirmation or keyboard cell. |
@@ -178,36 +208,42 @@ The gamepad sends these bytes when VaixTerm's on-screen keyboard is closed (Vaix
 | East (A) | `0x7f` (DEL, Backspace) | Delete the character before the cursor in the input; cancel during a busy operation. Does nothing in confirmation. |
 | North (X) | Space | Insert a space; it is not a confirm button in confirmation. |
 | South (B) | Nothing | Does nothing in any state. |
-| West (Y) | Unused | The app does not depend on West (Y). |
+| West (Y) | Unused | The terminal UI does not depend on West (Y). |
 | L1 / R1 | Scroll | Scroll the view. |
 
-No gamepad button sends Esc or Ctrl+C. Those keys arrive only from a physical/Bluetooth keyboard or SSH and are documented for each state.
+No gamepad button sends Esc or Ctrl+C in the terminal UI. Those keys arrive only from a physical/Bluetooth keyboard or SSH and are documented for each state.
 
 ### The 5-layer on-screen keyboard
 
-On an empty prompt, Start (CR) opens the app's own keyboard; with text on the line, Start sends it. With active suggestions, the D-pad moves the highlight and Tab/Select accepts the highlighted suggestion. Inside the keyboard:
+Both interfaces share the same 5-layer on-screen keyboard. On an empty prompt in the canvas UI, East (A) or Start opens it; inside, **East (A) types or activates the highlighted cell**, **South (B)** deletes (and closes the keyboard when the text is empty), **North (X)** inserts a space, **West (Y)** cycles the 5 layers and **Start** sends the text. In the terminal UI, Start (CR) opens the keyboard on an empty prompt and types the highlighted cell; East (A) deletes, North (X) inserts a space, Select cycles layers and Start sends the text. With active suggestions in the terminal UI, the D-pad moves the highlight and Tab/Select accepts the highlighted suggestion.
 
-- The D-pad moves the highlight over the grid and stops at the edges (it does not wrap); Start types or activates the highlighted cell.
-- Select cycles the 5 layers in order: **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. Shift+Tab (physical keyboard) cycles in reverse.
+- The D-pad moves the highlight over the grid and stops at the edges (it does not wrap).
+- The 5 layers in order are **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. West (Y) cycles them in the canvas UI and Select in the terminal UI; Select jumps directly to Commands/Recents in the canvas UI, and Shift+Tab (physical keyboard) cycles in reverse in the terminal UI.
 - **Letters:** `a` to `z` in lowercase (search is case-insensitive).
 - **Accents:** `a-acute e-acute i-acute o-acute u-acute u-diaeresis n-tilde` (the six Spanish accented vowels and vowels with diaeresis plus n with tilde, stored as UTF-8 in `i18n/es.json` and the layer definitions).
 - **Symbols:** digits and useful signs for names, regions and URLs: `0-9 - _ . / : ( ) [ ] + ' "`.
-- **Commands/Recents:** quick commands (`/help`, `/systems`, `/history`, `/cancel`, `/clear`, `/lang`, `/space`, `/exit`; the rendered names follow the active interface language from `data/commands.json`, so Spanish includes `/ayuda`, `/sistemas`, `/historial`, `/cancelar`, `/limpiar`, `/idioma`, `/espacio` and `/salir`) and up to 8 recent titles from download history (`history.json`, newest first, deduplicated by `casefold`), supplied by the commands layer. Cells insert their text into the input and do not execute themselves.
-- **Close:** always contains exactly the **Close** and **Cancel** cells; **Close** keeps the text and closes the keyboard without sending, **Cancel** discards the text and closes the keyboard without sending. The Close layer leaves the Close cell highlighted so a single Start exits. Every layer also includes a **Close** cell to leave the keyboard with the D-pad.
-- **East (A) / Backspace** deletes the character before the cursor in the input. **North (X)** inserts a space. **Esc** (physical keyboard or SSH) closes the keyboard keeping the text.
-- The grid fits in 60 columns and 20 rows together with the transcript and help line; the highlight is clearly distinguishable. On short heights it paginates with a `pos/total` indicator. The target geometry is 64x28 (`-s 14`), the supported minimum is 60x20 and it gracefully degrades down to 40x12.
+- **Commands/Recents:** quick commands (`/help`, `/systems`, `/history`, `/cancel`, `/clear`, `/lang`, `/space`, `/exit`; the rendered names follow the active interface language from `data/commands.json`, so Spanish includes `/ayuda`, `/sistemas`, `/historial`, `/cancelar`, `/limpiar`, `/idioma`, `/espacio` and `/salir`) and up to 8 recent titles from download history (`history.json`, newest first, deduplicated by `casefold`). Cells insert their text into the input and do not execute themselves; send them with Start.
+- **Close:** always contains exactly the **Close** and **Cancel** cells; **Close** keeps the text and closes the keyboard without sending, **Cancel** discards the text and closes the keyboard without sending. The Close layer leaves the Close cell highlighted so a single East (A) in the canvas UI or Start in the terminal UI exits. Every layer also includes a **Close** cell to leave the keyboard with the D-pad.
+- **Esc** (physical keyboard or SSH) closes the keyboard keeping the text.
+- The terminal grid fits in 60 columns and 20 rows together with the transcript and help line; on short heights it paginates with a `pos/total` indicator. The target geometry is 64x28 (`-s 14`), the supported minimum is 60x20 and it degrades down to 40x12. The canvas UI uses 6-column keys on 640x480 and a scrollable list for commands and recents.
 
-### Selection, confirmation and busy operations
+### Terminal UI selection, confirmation and busy operations
 
 - **Selection of results or system:** the D-pad moves the highlight; Start picks the highlighted item and opens confirmation; Tab/Select with an empty buffer opens the app keyboard; Esc (keyboard/SSH only) cancels the selection and returns to the prompt. Numbers do not need to be typed: natural-language text (ordinals, regions, size, for example the Spanish keywords in `data/keywords.json`) is resolved locally by the selector rules.
 - **Confirmation:** the D-pad moves focus between **Confirm** and **Cancel**; Start activates the highlighted button. It is cancelled with **Esc** (physical keyboard or SSH) or **Select** (gamepad) - never with East (A) - and also with a cancel word from `data/keywords.json`. **East (A)** and **South (B)** do nothing in confirmation. Typed confirm/cancel words come from `data/keywords.json` and are resolved locally without calling the model.
 - **Long-running operation** (model call, search, download or extraction): there is no keyboard or selection. **East (A)** and **Select** cancel; with a physical keyboard or SSH, **Esc** and **Ctrl+C** also cancel; **South (B)** does nothing. Cancellation requests the worker to stop, deletes `.part` files and staging, rolls back moves and pending state and returns to the prompt. If the worker does not finish within the grace period, the UI reports it and stays busy; `/exit` attempts a bounded close and exits with code 1 after restoring the terminal.
 
-### Interface language and replies
+## Screenshots
 
-- `ui.language` accepts `auto`, `en` or `es`; `--lang en|es` and `/lang en|es` fix the interface for the session. With `auto`, the initial language comes from `LC_ALL`, then `LC_MESSAGES`, then `LANG`: if it starts with `es`, `es` is chosen; if it starts with `en`, `en` is chosen; if it is empty, `C`/`POSIX` or another locale, `es` is chosen. On the verified console `LANG` and `LC_ALL` are empty, so the initial language is Spanish.
-- Automatic interface switching is triggered only by the user's natural-language text, never by model text, titles, filenames, tool results or commands: it requires 3 consecutive turns with enough confidence and a margin in favor of the other language (`AUTO_SWITCH_TURNS = 3`, `AUTO_CONFIDENCE_MIN = 0.8`, `AUTO_MARGIN_MIN = 0.25`, `AUTO_MIN_TOKENS = 2`). An uncertain turn, a command, a URL or a short text resets the counter. `/lang auto` re-enables automatic detection only when `ui.language` is `auto`.
-- The agent always replies in the language of the user's last natural-language message, regardless of the interface language. `/lang` and `--lang` do not change the reply language. Replies are short: at most two sentences per turn, no preambles and no heavy markdown; option lists, the keyboard, confirmations and progress are drawn by the UI.
+All captures are 640x480 frames rendered by the canvas UI itself and stored in `docs/screenshots/`.
+
+| Home | On-screen keyboard |
+|---|---|
+| ![Home ready screen](docs/screenshots/home.png) | ![On-screen keyboard](docs/screenshots/keyboard.png) |
+| **Candidate selection with system panel** | **Confirmation with warnings** |
+| ![Candidate selection](docs/screenshots/selection.png) | ![Confirmation](docs/screenshots/confirm.png) |
+
+![Download progress](docs/screenshots/progress.png)
 
 ## CLI flags (`main.py`)
 
@@ -220,6 +256,7 @@ These are the flags of `python3 /userdata/knulli-rom-agent/main.py`; `--help` ou
 | `--state-dir PATH` | path | Overrides `paths.state_dir`; normalized to an absolute path against the CWD, recalculates `paths.temp_dir` when it was derived and moves the log and lock. | Empty or containing control characters: code 2. If it leaves an explicit `temp_dir` outside the new `state_dir`: configuration error, code 1. |
 | `--lang en\|es` | enum | Fixes the interface language for the session (disables `auto`). | Invalid value: code 2. |
 | `--color auto\|always\|never` | enum | Overrides `ui.color`. | Invalid value: code 2. |
+| `--ui auto\|sdl\|tui` | enum | Selects the interface: `sdl` forces the fullscreen SDL2 canvas, `tui` forces the Rich terminal UI, and `auto` (default) uses SDL when a display is available, stdin is an interactive terminal and no text UI dependency is injected; otherwise it uses the terminal UI. The console launcher passes `--ui sdl`. | Invalid value: code 2. If SDL2 cannot open a display or window: localized error on stderr and code 1. |
 | `--dry-run` | - | Runs the full flow and the same UI without downloading or writing anything. | - |
 | `--no-predictor` | - | Sets `input.predictor` to `false` for the session. | - |
 | `--version` | - | Prints `KnulliROM-Agent 1.0.0` and exits with 0; loads no configuration, imports no `rich` and creates no files, directories or logs. | - |
@@ -227,7 +264,7 @@ These are the flags of `python3 /userdata/knulli-rom-agent/main.py`; `--help` ou
 | `-h`, `--help` | - | Prints English CLI help and exits with 0. | - |
 
 - **Mode priority:** `--version` > `--help` > `--check` > normal run or `--dry-run`. `--version` and `--check` can be combined with configuration flags (`--config`, `--roms-root`, `--state-dir`); `--lang` does not affect `--check` output, which is English CLI text.
-- **Exit codes:** `0` success (normal exit via `/exit`, EOF on piped input, `--version`, `--check` with no mandatory failures, `--dry-run` completed); `1` runtime failure (invalid configuration or missing default `config.yaml`, `--check` with a mandatory failure, missing `rich` on a real run, `termios` error, unhandled error); `2` CLI usage error (unknown flag, invalid or missing value, explicit missing `--config`, empty path). Startup errors are printed to stderr in English with an `error: ...` prefix and never show secret values.
+- **Exit codes:** `0` success (normal exit via `/exit`, EOF on piped input, `--version`, `--check` with no mandatory failures, `--dry-run` completed); `1` runtime failure (invalid configuration or missing default `config.yaml`, `--check` with a mandatory failure, missing `rich` on a real run, `termios` error, SDL2 display/window failure, unhandled error); `2` CLI usage error (unknown flag, invalid or missing value, explicit missing `--config`, empty path). Startup errors are printed to stderr in English with an `error: ...` prefix and never show secret values.
 - **`--dry-run`:** not an offline mode (it may read the network for search, metadata and the model), but it does not download or write anything: it creates no `roms_root`, `state_dir`, `tmp`, lock or logs; it does not create or delete `.part` files; it does not clean old partials; it does not extract archives; it does not generate `.m3u` files; it does not add history; it does not persist the learned lexicon; it does not quarantine corrupt files. At download time it prints a localized simulation line with the URL, computed destination path, expected size and resulting free space, treats the download as completed and continues to the final message. It may read configuration, `history.json`, `user_lexicon.json`, lexicons, dictionaries and `disk_usage` on the nearest existing ancestor without creating directories.
 - **`--check` (preflight):** prints one line per check with `[ok]`, `[warn]` or `[fail]`: Python version (`>= 3.10`, mandatory), `rich`, `pygments`, `markdown_it` and `mdurl` modules locatable (mandatory; suggests `scripts/bootstrap.sh` when missing), valid configuration (mandatory, with `file:line:column` and no values), `roms_root`/`state_dir`/`temp_dir` paths using the nearest-existing-ancestor rule (mandatory; reports `"will be created at startup"`), space and minimum reserve (informational; warns below reserve or above 90 % usage), API key presence and source without the value (warns when missing, when it comes from a file or when the file is readable by group/others), HTTPS probe of `archive.org`, the `llm.base_url` host and `pypi.org` (4 s each; any failure is a warning), tools (`vaixterm`, `7z`/`7zr`, `unzip`) and dictionaries, and locale (`LANG`/`LC_ALL` and initial language). It exits with 1 only if there is a mandatory `fail`; `warn` does not change the code. If configuration could not be loaded, path checks use defaults and are marked unverified.
 
@@ -241,11 +278,11 @@ The table lists English command names and the localized Spanish command names fr
 
 | English command | Alias | Localized Spanish command | Semantics |
 |---|---|---|---|
-| `/help` | - | `/ayuda` | Prints localized help to the transcript: how to open the app keyboard, keys per state, the command and alias list, the current interface language and a note that the agent replies in the user's language. Changes no state except the transcript. |
+| `/help` | - | `/ayuda` | Prints localized help to the transcript or opens the scrollable help panel in the canvas UI: how to open the app keyboard, keys per state, the command and alias list, the current interface language and a note that the agent replies in the user's language. Changes no state except the transcript or panel. |
 | `/systems` | - | `/sistemas` | Prints the known systems from `data/systems.json` (localized name, folder id and BIOS mark) in a compact width-aware table. Read-only. |
 | `/history` | - | `/historial` | With no arguments: prints the last downloads (up to 10, newest to oldest: title, system, size, date and path). If empty, shows a localized message. With arguments (for example `/history 5`) shows localized usage and does nothing. Read-only from the in-memory history. |
 | `/cancel` | - | `/cancelar` | If a worker is active, requests cancellation (like the busy cancel keys) and shows a localizing "cancelling" message. Otherwise, if a selection, confirmation or keyboard is open, closes or discards it and clears pending candidates; if nothing is active, shows the localized "nothing to cancel" message. Never calls the model. |
-| `/clear` | - | `/limpiar` | Session reset: clears the buffer, suggestions, keyboard, dialog, pending candidates, file tokens and the conversation history sent to the model. Attempts to clear the visible screen with `ESC[2J ESC[H ESC[3J` only in live mode (in plain mode it prints a separator line; never uses the alternate screen) and shows a localized "session cleared" message. Does not erase state files, download history, learned lexicon, interface language or configuration. |
+| `/clear` | - | `/limpiar` | Session reset: clears the buffer, suggestions, keyboard, dialog, pending candidates, file tokens and the conversation history sent to the model. Clears the transcript panel in the canvas UI; in the terminal it attempts to clear the visible screen with `ESC[2J ESC[H ESC[3J` only in live mode (in plain mode it prints a separator line; never uses the alternate screen) and shows a localized "session cleared" message. Does not erase state files, download history, learned lexicon, interface language or configuration. |
 | `/lang` | - | `/idioma` | With no arguments shows the current interface language and usage (`/lang en\|es`). With `en` or `es` switches the interface immediately and fixes the language for the session (disables automatic switching). With `auto` re-enables automatic detection only when `ui.language` is `auto`; if it was fixed by config or `--lang`, replies with localized usage. Any other argument shows localized usage. Does not change the agent reply language and does not write `config.yaml`. |
 | `/space` | - | `/espacio` | Shows free space on the filesystems of `paths.temp_dir` and `paths.roms_root`, the minimum reserve (`min_free_reserve_mb`) and whether the reserve is met, using read-only `check_space`, which resolves the nearest existing ancestor without creating directories and never calls `disk_usage` on a nonexistent path. Also reports the configured path and resolved ancestor. With nonexistent paths it replies without creating anything. With arguments, shows localized usage. |
 | `/exit` | `/quit` | `/salir` | If a worker is active, requests cancellation and waits for completion (same path as a normal cancellation, including `.part` cleanup); if the worker is stuck after the grace period, shows a localized warning, closes in bounded fashion and exits with code 1 after restoring `termios` and stopping `Live`. Then closes the keyboard or dialog, restores `termios`, closes the log and exits with 0. If idle, exits immediately with 0. Does not ask for confirmation and writes no extra state. |
@@ -339,16 +376,16 @@ The key is wrapped in an `ApiKey` object whose `repr` and `str` show `<redacted>
 
 ## Logging and redaction
 
-- The app writes `<state_dir>/agent.log` through a single `RotatingFileHandler` in UTF-8, format `%(asctime)s %(levelname)s %(name)s: %(message)s`, logger `knulli_rom_agent`. It adds no console handler: the UI owns the terminal. Log messages are always in English.
+- The app writes `<state_dir>/agent.log` through a single `RotatingFileHandler` in UTF-8, format `%(asctime)s %(levelname)s %(name)s: %(message)s`, logger `knulli_rom_agent`. It adds no console handler: the canvas UI owns the screen and the terminal UI owns the terminal. Log messages are always in English.
 - Rotation: `state.log_max_bytes` (default 1048576, 1 MiB) and `state.log_backups` (default 2). At most `agent.log`, `agent.log.1` and `agent.log.2` remain (3 files). The log is created only when a real run starts: `--version`, `--check` and `--dry-run` create no files, directories or logs. `--state-dir` moves the log together with state.
 - Redaction: `redact_secret` is applied in the logging filter and before showing errors. It replaces with `[redacted]` the resolved secret (if not empty or `None`) and any value of `Authorization`, `Proxy-Authorization`, `x-api-key`, `api_key`/`api-key` (case-insensitively) and `Bearer <token>`. Request/response bodies and complete headers are never logged: only method, URL without sensitive query, status, sizes and duration.
-- The launcher and bootstrap write their diagnostics to `<state_dir>/launch.log`; EmulationStation captures launcher output in `es_launch_stdout.log` and `es_launch_stderr.log`.
+- The launcher, the canvas UI's redirected stdout/stderr and the bootstrap write their diagnostics to `<state_dir>/launch.log`; EmulationStation captures launcher stdout/stderr in `es_launch_stdout.log` and `es_launch_stderr.log` for other tools.
 
 ## Security
 
 - **KNULLI default credentials:** SSH comes with user `root` and password `linux`; SMB comes with `root`/`root`. Change the default password and disable SSH, SMB or WiFi if you do not use them. The default SSH host is `KNULLI`.
 - **Secrets:** prefer the environment variable for the API key; `.env` and `config.yaml` under `/userdata` are readable over SMB and `chmod` does not protect them on exFAT. The key is never shown in logs, errors, `--check`, the screen or messages to the model, and is never forwarded on redirects.
-- **Untrusted text:** titles, filenames, metadata, provider errors and pasted text are sanitized (C0/C1 controls, ANSI/OSC, DEL and bidi removed) and always drawn as plain text without interpreting Rich markup.
+- **Untrusted text:** titles, filenames, metadata, provider errors and pasted text are sanitized (C0/C1 controls, ANSI/OSC, DEL and bidi removed) and always drawn as plain text without interpreting Rich or canvas markup.
 - **Mandatory confirmation and provenance:** the model cannot skip confirmation or invent URLs, paths, sizes, filenames or systems. URLs must have been typed by the user or come from canonical candidates; there is a single confirmation gate with an internal single-use approval token that is never shown to the model. `select_candidate` does not download; `download_rom` reuses the current approval only for the same canonical fingerprint (system, URL, filename, title, size, MD5, SHA1 and source). A local file supplied by the user is moved only with an opaque session-issued `file_token`.
 - **Network:** HTTPS only to allowed hosts, no redirects outside the allowlist and no credential forwarding; no `aria2c` and no web search in v1. The `--check` probe sends no authentication and does not call `/v1/messages`.
 
@@ -372,7 +409,8 @@ python3 -m pytest -q
   ```
 
   It prints `PASS`/`FAIL` per step, runs with empty `LANG=` and `LC_ALL=`, works inside a `mktemp -d` that it cleans on exit and writes nothing into the project; `--online` is skipped with a clear `SKIP` when there is no network.
-- **Test areas:** beyond configuration, logging, the YAML parser and the network guard, the suite covers input and PTY, the app keyboard, the UI at 64x28/60x20/40x12, commands, the agent, tools, search, download, extraction, state, files, BIOS, systems, bootstrap, installer, device smoke and documentation. `tests/test_policy.py` enforces the language policy, absence of emojis, allowed imports and that no Spanish confirmation words or command aliases are hardcoded in Python.
+- **Canvas UI tests:** `tests/test_sdl_ui.py` exercises the gamepad/keyboard action mapping, the selector/confirm/busy/info state machines, every canvas view at 640x480 with text recording, the CLI `--ui` handling and a full `run_app` dry-run flow with a scripted backend; it also presents a frame through SDL2 with `SDL_VIDEODRIVER=dummy` when libSDL2 is installed on the host. Every view can be rendered headlessly because `ui/canvas.py`, `ui/sdl_views.py` and the font loader have no SDL dependency; `KNULLI_ROM_AGENT_WINDOWED=1` opens a window on a PC for manual review and `KNULLI_ROM_AGENT_FRAME_DIR=DIR` dumps every rendered canvas frame as a PPM for on-device diagnostics.
+- **Test areas:** beyond configuration, logging, the YAML parser and the network guard, the suite covers input and PTY, the app keyboard, the Rich UI at 64x28/60x20/40x12, the SDL2 canvas UI at 640x480, commands, the agent, tools, search, download, extraction, state, files, BIOS, systems, bootstrap, installer, device smoke and documentation. `tests/test_policy.py` enforces the language policy, absence of emojis, allowed imports and that no Spanish confirmation words or command aliases are hardcoded in Python. `tests/test_docs.py` also checks that every screenshot referenced by this README exists in `docs/screenshots/`.
 
 ### Updating versions
 
@@ -564,7 +602,9 @@ If an API key reached a commit or a push, revoke it and generate a new one first
 |---|---|---|
 | The launcher does not appear in Tools/Ports | EmulationStation did not reread `gamelist.xml`, or the launcher landed in the other scripts system | Restart ES with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`). Check whether `KnulliROM-Agent.sh` is in `$roms_dir/tools` or `$roms_dir/ports`; the installer prefers Tools and removes an old Ports launcher. |
 | `rich` missing or incomplete `vendor/` at startup | Interrupted bootstrap or missing wheels | Run `/bin/bash /userdata/knulli-rom-agent/scripts/bootstrap.sh` (or with `--wheel-dir` offline) and inspect `launch.log`. The launcher also retries the bootstrap when `vendor/rich` is missing. |
-| `vaixterm not found` in `launch.log` | The KNULLI build has no `vaixterm` in PATH | Use the SSH fallback: `python3 /userdata/knulli-rom-agent/main.py`. |
+| `vaixterm not found` in `launch.log` | An old launcher build looked for VaixTerm | Reinstall with `scripts/install_knulli.sh`: the current launcher runs the SDL2 canvas UI directly and does not need VaixTerm. For the terminal UI launch `python3 /userdata/knulli-rom-agent/main.py --ui tui`. |
+| `Could not open the SDL2 interface` in `launch.log` | No display/DRM available, SDL2 failed to open its window, or `--ui sdl` was forced from a headless SSH shell | Start the app from EmulationStation → Tools; over SSH use the terminal UI (`--ui tui`) or check that the stock `libSDL2` is present. |
+| Canvas UI starts, but the gamepad does nothing | SDL2 found no joystick, or the pad is not the first device | Keep the pad connected before launching from Tools; a physical/Bluetooth keyboard still works (arrows, Enter, Esc, Tab, typing). Check the process environment or `/userdata/system/knulli-rom-agent/launch.log`. |
 | Configuration error with `file:line:column` | Unknown key, wrong type, invalid enum/range, tab or syntax outside the subset | Fix the indicated key. Retired v2 keys (`download.use_aria2c`, `search.web_search.*`, `search.providers`) are rejected: remove them or migrate to v1 `config.yaml`. Also check that an explicit `paths.temp_dir` stays inside `state_dir`. |
 | The app starts without the LLM or returns 401 | Missing or invalid API key | Export `ANTHROPIC_API_KEY` in the session or create `.env`; check the source with `--check` (no value shown). The app keeps working in local mode. |
 | Warning about `.env`/`config.yaml` permissions | The file is readable by group/others, but exFAT/SMB do not protect permissions | Use the environment variable or remove the secret from the SMB share; do not rely on `chmod`. |
@@ -606,10 +646,11 @@ Also remove the `KnulliROM-Agent` entry from `$scripts_dir/gamelist.xml` and res
   Derived works from those lists are distributed under the same CC-BY-SA 4.0 license; this README keeps the attribution.
 - **Domain lexicon and bigrams:** the domain-specific lexicon and command bigrams are dedicated to the public domain under CC0-1.0.
 - **Third-party libraries:** Rich under the MIT license; Pygments under BSD-2-Clause; markdown-it-py under MIT; mdurl under MIT. Exact versions and hashes are in `requirements.lock`.
+- **Embedded font:** the canvas UI glyph bitmaps in `data/ui_font.bin` are pre-rendered from JetBrains Mono, distributed under the SIL Open Font License 1.1 (https://openfontlicense.org). The binary contains raster glyph data only; the font file itself is not bundled.
 
 ## Verify on device
 
-Run this list on the Anbernic RG40XX-H console running KNULLI. No results are recorded yet: every item is marked pending and is marked with its real result only after running it. `scripts/device_smoke.sh` covers the automatable subset without `pytest` or mandatory network (`--online` adds an optional real test); the rest is the manual checklist.
+Run this list on the Anbernic RG40XX-H console running KNULLI. Results recorded on 2026-12-21 come from checks run on the console; unchecked items stay pending and are marked with their real result only after running them. `scripts/device_smoke.sh` covers the automatable subset without `pytest` or mandatory network (`--online` adds an optional real test); the rest is the manual checklist.
 
 | # | Check on KNULLI | Expected result | Status |
 |---|---|---|---|
@@ -624,6 +665,11 @@ Run this list on the Anbernic RG40XX-H console running KNULLI. No results are re
 | 9 | Space and exFAT. | With 4.4 GiB free and a 1 GiB reserve, a package that does not fit is rejected showing needed and free space; duplicates differing only in case are detected; `os.replace`/`fsync` work or degrade without error; names are visible over SMB. | Pending |
 | 10 | Real `.7z` and memory. | `7zr` extracts a small `.7z`; if only `7z` exists, it works with `cwd` equal to the binary directory (`Path(which("7z")).resolve().parent`, `/usr/bin` on this device); a file larger than `max_7z_mb` (128 MiB) or without an extractor is rejected with an alternative; measure memory and time. | Pending |
 | 11 | Real MiniMax endpoint. | SSE streaming with text, `thinking: "adaptive"` and `tool_use`; `max_tokens: 8192` and `effort: "low"` accepted; `thinking: "disabled"` documented and 400/422 fallback without `thinking`/`output_config`; `read_timeout_s`/`timeout_s`; latency and cost per turn; 401/429/5xx and timeout as specified; Select/East cancels the stream; local mode works without a key or network. | Pending |
-| 12 | Physical/Bluetooth keyboard, SSH and Ports/Tools. | Arrows, Tab, Esc, Ctrl+C and accented text work; Ctrl+C at the prompt does not close the app; `/exit` restores the terminal; the launcher appears after updating gamelists or restarting EmulationStation and launches VaixTerm without on-screen keyboard options. | Pending |
+| 12 | Physical/Bluetooth keyboard, SSH and Ports/Tools. | Arrows, Tab, Esc, Ctrl+C and accented text work; Ctrl+C at the prompt does not close the app; `/exit` restores the terminal; the launcher appears after updating gamelists or restarting EmulationStation and opens the fullscreen canvas UI; `python3 main.py --ui tui` starts the terminal UI over SSH. | Pending |
 | 13 | Lifecycle. | `/history`, `/space` (even with nonexistent `state_dir`/`roms_root`), `/lang` and `--check` with fresh paths work on the device; the log rotates at 1 MiB with 2 backups and does not grow without bound; the instance lock (`flock` or `O_EXCL` fallback on exFAT/FUSE) prevents two instances and reclaims orphans only with a dead PID and after 24 h; uninstalling removes installation, launcher and state. | Pending |
 | 14 | File dates and SMB. | `--check` and installation report real paths and space; files with Unicode or long names are saved and visible over SMB; `gamelist.xml` keeps other entries after `--restart`; an existing `config.yaml` is preserved and the new one stays as `config.yaml.new`. | Pending |
+| 15 | Canvas UI launch from Tools on the 640x480 display. | The fullscreen SDL2 interface draws the cyberpunk canvas with the header, language and disk chips, home panel, footer button hints and no VaixTerm window; closing or exiting returns to EmulationStation and `launch.log` stays clean. | Passed (2026-12-21): launcher script ran fullscreen while EmulationStation was active; frame dump showed the rendered canvas; `/salir` exited with code 0 and `launch.log` was empty. |
+| 16 | Canvas on-screen keyboard with the gamepad. | East (A) or Start on an empty prompt opens the 5-layer keyboard; D-pad moves, East types the highlighted key, South deletes and closes when empty, North inserts a space, West cycles Letters/Accents/Symbols/Commands/Recents/Close, Select jumps to Commands/Recents, Start sends the query. | Partial (2026-12-21): SDL key injection typed and sent text on the console; frame dumps captured the home, selection, confirmation, busy and result screens. Layer and face-button actions are covered by unit tests; physical gamepad press pending. |
+| 17 | Candidate selection on the canvas. | D-pad up/down moves the highlight through all search candidates (including 6 or more with scrolling); the right panel updates the ROM system code, full system name, region, size, file, folder and source; East opens confirmation and South returns to the prompt. | Passed (2026-12-21): a real Internet Archive search returned 2 candidates on the console; up/down actions moved the highlight, the right panel showed SNES / Super Nintendo Entertainment System with region, size, file, folder and source, and scrolling was checked by tests. |
+| 18 | Confirmation and download progress. | Confirmation shows title, system, destination, free/remaining space and warnings; East confirms, South cancels and nothing downloads without confirmation; the progress screen shows percent, received/total, speed, ETA and the moving trace, and South cancels and cleans partials. | Passed (2026-12-21): real download saved `Super Mario World (USA).sfc` (524288 bytes) to the temporary console folder with a localized confirmation warning, no `.part` files, 1 history record and the busy screen rendered; progress numeric fields and cancellation are covered by unit tests. |
+| 19 | Exit from the canvas UI. | Select → Commands/Recents → Exit inserts the exit command, Start sends it, the app releases the instance lock and SDL2 window and EmulationStation is visible again; no Python or SDL child process remains. | Partial (2026-12-21): `/salir` and Enter exited with code 0 while EmulationStation stayed running and no app process remained; the Select → Commands/Recents menu path and the lock release are covered by tests. |

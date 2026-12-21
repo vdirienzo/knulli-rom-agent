@@ -621,6 +621,7 @@ def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
                 size_bytes=getattr(candidate, "size_bytes", None),
                 source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
                 filename=str(getattr(candidate, "filename", "") or ""),
+                system=str(getattr(candidate, "system", "") or ""),
             )
         except Exception:
             option = SimpleNamespace(
@@ -630,6 +631,7 @@ def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
                 size_bytes=getattr(candidate, "size_bytes", None),
                 source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
                 filename=str(getattr(candidate, "filename", "") or ""),
+                system=str(getattr(candidate, "system", "") or ""),
             )
         options.append(option)
     return options
@@ -726,7 +728,15 @@ def _ask_system(ui: Any, translator: Any, systems: Mapping[str, Any], Option: An
     if not names:
         names = [name for name in sorted(systems) if bool(getattr(systems[name], "downloadable", True))][:12]
     options = [
-        Option(index=i + 1, title=name, region=None, size_bytes=None, source="", filename="")
+        Option(
+            index=i + 1,
+            title=name,
+            region=None,
+            size_bytes=None,
+            source="",
+            filename="",
+            system=name,
+        )
         for i, name in enumerate(names)
     ]
     selected = ui.select(options, _translator_message(translator, "local.ask_system", "Which system is it for?"))
@@ -855,6 +865,7 @@ def run_app(
     *,
     dry_run: bool | None = None,
     config_path: str | os.PathLike[str] | None = None,
+    ui_mode: str = "auto",
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
     from agent import Agent
@@ -873,6 +884,10 @@ def run_app(
     from ui.input import KeyReader, TerminalError, TerminalSession, is_tty
     from ui.predictor import Predictor
     from ui.terminal_ui import Option, TerminalUI
+
+    ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
+    if ui_mode not in ("auto", "sdl", "tui"):
+        ui_mode = "auto"
 
     dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
     clock = _dep(deps, "clock", time.monotonic)
@@ -960,35 +975,6 @@ def run_app(
         stdin = _dep(deps, "stdin", sys.stdin)
         stdout = _dep(deps, "stdout", sys.stdout)
         if ui is None:
-            if console is None:
-                from rich.console import Console
-
-                color = getattr(cfg.ui, "color", "auto")
-                tty_out = is_tty(stdout)
-                console = Console(
-                    file=stdout,
-                    force_terminal=bool(tty_out or color == "always"),
-                    no_color=bool(color == "never"),
-                    highlight=False,
-                )
-            if reader is None and session is None:
-                tty_in = is_tty(stdin)
-                if tty_in:
-                    try:
-                        fd = stdin.fileno() if hasattr(stdin, "fileno") else 0
-                        session = TerminalSession(fd)
-                        session.open()
-                        reader = KeyReader(fd)
-                    except TerminalError as exc:
-                        _write_startup_error(deps, f"error: {exc}")
-                        return 1
-                    except Exception as exc:
-                        _write_startup_error(deps, f"error: terminal initialization failed: {type(exc).__name__}")
-                        return 1
-                else:
-                    reader = KeyReader(stdin)
-            if session is not None and reader is not None and not isinstance(reader, type(None)):
-                reader = _session_reader_wrapper(reader, session)
             predictor = _dep(deps, "predictor", None)
             if predictor is None and bool(cfg.input.predictor):
                 try:
@@ -1003,19 +989,95 @@ def run_app(
                     )
                 except Exception:
                     predictor = None
-            ui = TerminalUI(
-                console,
-                translator,
-                cfg,
-                key_reader=reader,
-                keywords=keywords,
-                commands=command_entries(),
-                recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
-                input_enabled=True,
-                refresh_hz=8,
-                predictor=predictor,
-                clock=clock if callable(clock) else time.monotonic,
-            )
+            use_sdl = False
+            if ui_mode == "sdl":
+                use_sdl = True
+            elif ui_mode == "auto":
+                clean_deps = (
+                    _dep(deps, "console", None) is None
+                    and _dep(deps, "key_reader", None) is None
+                    and _dep(deps, "terminal_session", None) is None
+                    and _dep(deps, "stdin", None) is None
+                )
+                display_available = bool(
+                    os.environ.get("DISPLAY")
+                    or os.environ.get("WAYLAND_DISPLAY")
+                    or os.environ.get("SDL_VIDEODRIVER")
+                )
+                interactive_input = is_tty(stdin)
+                use_sdl = clean_deps and display_available and interactive_input
+            if use_sdl:
+                from ui.sdl_ui import SdlUI
+
+                windowed = os.environ.get("KNULLI_ROM_AGENT_WINDOWED", "").strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                )
+                try:
+                    ui = SdlUI(
+                        translator,
+                        cfg,
+                        keywords=keywords,
+                        commands=command_entries(),
+                        recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                        input_enabled=True,
+                        predictor=predictor,
+                        clock=clock if callable(clock) else time.monotonic,
+                        fullscreen=not windowed,
+                    )
+                except Exception as exc:
+                    message = _translator_message(
+                        translator,
+                        "canvas.errors.no_display",
+                        "Could not open the SDL2 interface: {message}. From SSH use --ui tui.",
+                        message=str(exc),
+                    )
+                    _write_startup_error(deps, f"error: {message}")
+                    return 1
+            else:
+                if console is None:
+                    from rich.console import Console
+
+                    color = getattr(cfg.ui, "color", "auto")
+                    tty_out = is_tty(stdout)
+                    console = Console(
+                        file=stdout,
+                        force_terminal=bool(tty_out or color == "always"),
+                        no_color=bool(color == "never"),
+                        highlight=False,
+                    )
+                if reader is None and session is None:
+                    tty_in = is_tty(stdin)
+                    if tty_in:
+                        try:
+                            fd = stdin.fileno() if hasattr(stdin, "fileno") else 0
+                            session = TerminalSession(fd)
+                            session.open()
+                            reader = KeyReader(fd)
+                        except TerminalError as exc:
+                            _write_startup_error(deps, f"error: {exc}")
+                            return 1
+                        except Exception as exc:
+                            _write_startup_error(deps, f"error: terminal initialization failed: {type(exc).__name__}")
+                            return 1
+                    else:
+                        reader = KeyReader(stdin)
+                if session is not None and reader is not None and not isinstance(reader, type(None)):
+                    reader = _session_reader_wrapper(reader, session)
+                ui = TerminalUI(
+                    console,
+                    translator,
+                    cfg,
+                    key_reader=reader,
+                    keywords=keywords,
+                    commands=command_entries(),
+                    recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                    input_enabled=True,
+                    refresh_hz=8,
+                    predictor=predictor,
+                    clock=clock if callable(clock) else time.monotonic,
+                )
         else:
             predictor = _dep(deps, "predictor", None)
             if predictor is not None and hasattr(ui, "set_predictor"):

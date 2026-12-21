@@ -1,1 +1,1 @@
-"""Terminal user interface package."""
+"""User interfaces for KnulliROM-Agent."""

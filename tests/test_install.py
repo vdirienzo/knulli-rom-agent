@@ -401,7 +401,7 @@ def _assert_launcher_content(launcher: Path, target: Path, state: Path) -> None:
     assert f"APP_DIR={target}" in text
     assert f"STATE_DIR={state}" in text
     assert '# KnulliROM-Agent launcher. EmulationStation runs it with /bin/bash.' in text
-    assert 'exec vaixterm -e "python3 $APP_DIR/main.py" --no-credit -s 14' in text
+    assert 'exec python3 "$APP_DIR/main.py" --ui sdl >>"$LOG" 2>&1' in text
     forbidden = ["--osk", "--keyboard", "--layout", "--keys", ".kb", ".keys"]
     for token in forbidden:
         assert token not in text
@@ -436,8 +436,11 @@ def test_full_copy_includes_expected_files_and_excludes_development_files(
         "core/config.py",
         "tools/archive.py",
         "ui/keyboard.py",
+        "ui/sdl_ui.py",
+        "ui/sdl_views.py",
         "i18n/es.json",
         "data/commands.json",
+        "data/ui_font.bin",
         "data/knulli-rom-agent.png",
         "utils/text.py",
         "scripts/fetch_wheels.py",
@@ -697,7 +700,7 @@ def test_scripts_dir_option_overrides_detection(
     assert not (paths["roms"] / "ports").exists()
 
 
-def test_missing_vaixterm_skips_launcher_and_prints_ssh_fallback(
+def test_launcher_is_installed_without_vaixterm_dependency(
     tmp_path: Path,
     subprocess_env: Mapping[str, str],
     synthetic_project: tuple[Path, Path],
@@ -713,12 +716,11 @@ def test_missing_vaixterm_skips_launcher_and_prints_ssh_fallback(
         env=env,
     )
     assert result.returncode == 0, result.stderr + result.stdout
-    assert not (paths["roms"] / "tools" / "KnulliROM-Agent.sh").exists()
-    assert not (paths["roms"] / "tools" / "gamelist.xml").exists()
-    assert "vaixterm" in result.stdout
-    assert "python3" in result.stdout
-    assert str(paths["target"] / "main.py") in result.stdout
-    assert _read_restart_log(tmp_path / "restart.log") == []
+    launcher = paths["roms"] / "tools" / "KnulliROM-Agent.sh"
+    assert launcher.is_file()
+    assert "vaixterm" not in launcher.read_text(encoding="utf-8")
+    assert (paths["roms"] / "tools" / "gamelist.xml").is_file()
+    assert _read_restart_log(tmp_path / "restart.log") == ["--restart"]
 
 
 def test_dry_run_prints_actions_and_writes_nothing(
@@ -890,7 +892,7 @@ def test_remote_host_prefixes_rsync_and_ssh(
         assert call["argv"][0] == "root@knulli"
     commands = " ".join(" ".join(call["argv"][1:]) for call in ssh_calls)
     assert "main.py" in commands
-    assert "vaixterm" in commands
+    assert "knulli-es-swissknife" in commands
     assert (paths["roms"] / "tools" / "KnulliROM-Agent.sh").is_file()
     assert (paths["roms"] / "tools" / "gamelist.xml").is_file()
     restarts = _read_restart_log(tmp_path / "restart.log")

@@ -1,0 +1,901 @@
+"""Tests for the SDL2 canvas interface, its input mapping and renderer."""
+
+from __future__ import annotations
+
+import json
+from collections import deque
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import main as main_module
+import ui.sdl_ui as sdl_ui_module
+import ui.sdl as sdl_module
+from core.models import DownloadProgress, RomCandidate
+from core.worker import OperationResult
+from i18n import Translator
+from ui.canvas import Canvas
+from ui.input import EOF, Key
+from ui.sdl_ui import SdlKeyReader, SdlUI
+from ui.sdl_views import render_ui
+from ui.terminal_ui import Option, make_option
+
+ROOT = Path(__file__).resolve().parent.parent
+KEYWORDS = json.loads((ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
+COMMANDS = json.loads((ROOT / "data" / "commands.json").read_text(encoding="utf-8"))["commands"]
+
+
+class RecordingCanvas(Canvas):
+    def __init__(self, width: int, height: int):
+        super().__init__(width, height)
+        self.texts: list[str] = []
+
+    def draw_text(self, x, y, text, color, font="normal", tracking=0):
+        self.texts.append(str(text))
+        return super().draw_text(x, y, text, color, font, tracking)
+
+
+class FakeBackend:
+    def __init__(self, actions=()):
+        self.queue = deque(actions)
+        self.presented = 0
+        self.closed = False
+        self.frames: list[bytes] = []
+
+    def present(self, canvas) -> None:
+        self.presented += 1
+        self.frames.append(bytes(canvas.buffer))
+
+    def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if not self.queue:
+            raise AssertionError("scripted backend ran out of actions")
+        return [self.queue.popleft()]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def make_cfg(*, large_file_mb: int = 512):
+    return SimpleNamespace(
+        ui=SimpleNamespace(
+            language="en",
+            max_results=6,
+            large_file_mb=large_file_mb,
+            color="auto",
+        ),
+        input=SimpleNamespace(predictor=True, max_suggestions=4),
+        paths=SimpleNamespace(
+            roms_root="/userdata/roms",
+            state_dir="/userdata/system/knulli-rom-agent",
+        ),
+    )
+
+
+def make_ui(
+    *,
+    lang: str = "en",
+    backend=None,
+    actions=(),
+    cfg=None,
+    recent_titles_fn=None,
+) -> SdlUI:
+    if backend is None:
+        backend = FakeBackend(actions)
+    translator = Translator(lang, keywords=KEYWORDS)
+    ui = SdlUI(
+        translator,
+        cfg or make_cfg(),
+        keywords=KEYWORDS,
+        commands=COMMANDS,
+        recent_titles_fn=recent_titles_fn,
+        backend=backend,
+        clock=lambda: 10.0,
+    )
+    ui.canvas = RecordingCanvas(ui.width, ui.height)
+    return ui
+
+
+def render(ui: SdlUI) -> list[str]:
+    render_ui(ui.canvas, ui, now=10.0)
+    return list(ui.canvas.texts)
+
+
+def sample_options(count: int = 6) -> list[Option]:
+    systems = ["nes", "nes", "snes", "n64", "gba", "snes", "psx", "genesis"]
+    return [
+        Option(
+            index=index,
+            title=f"Super Mario Option {index} (USA)",
+            region="USA",
+            size_bytes=index * 1024 * 1024,
+            source="archive_org",
+            filename=f"game-{index}.snes" if index % 2 else f"game-{index}.nes",
+            system=systems[(index - 1) % len(systems)],
+        )
+        for index in range(1, count + 1)
+    ]
+
+
+# ----------------------------------------------------------------------
+# Input mapping and option metadata
+# ----------------------------------------------------------------------
+
+
+def test_option_carries_system_from_candidates_and_app_format() -> None:
+    from core.app import _format_options
+
+    candidate = RomCandidate(
+        identifier="item-1",
+        system="n64",
+        title="Super Mario 64 (USA)",
+        filename="Super Mario 64 (USA).z64",
+        url="https://archive.org/download/item-1/file.z64",
+        size_bytes=8 * 1024 * 1024,
+        region="USA",
+        regions=["USA"],
+        revision=None,
+        disc=None,
+        provider="archive_org",
+        ia_source="original",
+        md5=None,
+        sha1=None,
+        downloads=10,
+        is_archive=False,
+        is_bundle=False,
+        format="z64",
+        score=1.0,
+    )
+    option = _format_options([candidate], 3, Option)[0]
+    assert option.system == "n64"
+    assert make_option(candidate).system == "n64"
+    assert make_option({"title": "Game", "system": "snes"}).system == "snes"
+    assert Option(index=1, title="T", system="gba").system == "gba"
+
+
+def test_gamepad_and_physical_keyboard_mappings() -> None:
+    assert sdl_module.controller_button_to_action(0) == "south"
+    assert sdl_module.controller_button_to_action(1) == "east"
+    assert sdl_module.controller_button_to_action(2) == "west"
+    assert sdl_module.controller_button_to_action(3) == "north"
+    assert sdl_module.controller_button_to_action(4) == "select"
+    assert sdl_module.controller_button_to_action(6) == "start"
+    assert sdl_module.controller_button_to_action(11) == "up"
+    assert sdl_module.controller_button_to_action(12) == "down"
+    assert sdl_module.controller_button_to_action(13) == "left"
+    assert sdl_module.controller_button_to_action(14) == "right"
+    assert sdl_module.controller_button_to_action(15) is None
+
+    assert sdl_module.joystick_button_to_action(3, "anbernic") == "east"
+    assert sdl_module.joystick_button_to_action(4, "anbernic") == "south"
+    assert sdl_module.joystick_button_to_action(5, "anbernic") == "west"
+    assert sdl_module.joystick_button_to_action(6, "anbernic") == "north"
+    assert sdl_module.joystick_button_to_action(9, "anbernic") == "select"
+    assert sdl_module.joystick_button_to_action(10, "anbernic") == "start"
+    assert sdl_module.joystick_button_to_action(1, "generic") == "east"
+    assert sdl_module.joystick_profile_for_name("Anbernic RG40XX-H") == "anbernic"
+    assert sdl_module.joystick_profile_for_name("Generic pad") == "generic"
+
+    assert sdl_module.hat_to_action(1) == "up"
+    assert sdl_module.hat_to_action(4) == "down"
+    assert sdl_module.hat_to_action(8) == "left"
+    assert sdl_module.hat_to_action(2) == "right"
+    assert sdl_module.hat_to_action(0) is None
+    assert sdl_module.axis_to_action(0, -20000) == "left"
+    assert sdl_module.axis_to_action(0, 20000) == "right"
+    assert sdl_module.axis_to_action(1, -20000) == "up"
+    assert sdl_module.axis_to_action(1, 20000) == "down"
+    assert sdl_module.axis_to_action(4, 20000) == "prev_view"
+    assert sdl_module.axis_to_action(5, 20000, profile="anbernic") is None
+    assert sdl_module.controller_axis_to_action(5, 20000) == "next_view"
+    assert sdl_module.controller_axis_to_action(0, -20000) == "left"
+
+    assert sdl_module.key_to_action(sdl_module.SDLK_UP) == "up"
+    assert sdl_module.key_to_action(sdl_module.SDLK_DOWN) == "down"
+    assert sdl_module.key_to_action(sdl_module.SDLK_LEFT) == "left"
+    assert sdl_module.key_to_action(sdl_module.SDLK_RIGHT) == "right"
+    assert sdl_module.key_to_action(sdl_module.SDLK_RETURN) == "enter"
+    assert sdl_module.key_to_action(sdl_module.SDLK_ESCAPE) == "south"
+    assert sdl_module.key_to_action(sdl_module.SDLK_BACKSPACE) == "south"
+    assert sdl_module.key_to_action(sdl_module.SDLK_TAB) == "west"
+    assert sdl_module.key_to_action(ord("a")) == "char:a"
+    assert sdl_module.key_to_action(ord(" ")) == "char: "
+    assert sdl_module.key_to_action(ord("c"), sdl_module.KMOD_CTRL) == "ctrl_c"
+    assert sdl_module.key_to_action(sdl_module.SDLK_PAGEUP) == "prev_view"
+    assert sdl_module.key_to_action(sdl_module.SDLK_PAGEDOWN) == "next_view"
+
+
+def test_sdl_key_reader_bridges_pad_actions_and_quit() -> None:
+    backend = FakeBackend(["left", "east", "start", "ctrl_c"])
+    ui = make_ui(backend=backend)
+    reader = ui.key_reader
+    assert isinstance(reader, SdlKeyReader)
+    assert reader.poll_key(0.0) is None
+    assert reader.poll_key(0.0) == Key("backspace")
+    assert reader.poll_key(0.0) == Key("tab")
+    assert reader.poll_key(0.0) == Key("ctrl_c")
+    backend.queue.append("quit")
+    assert reader.poll_key(0.0) is EOF
+    assert reader.eof is True
+    assert ui._quit_requested is True
+
+
+# ----------------------------------------------------------------------
+# Keyboard, prompt and home
+# ----------------------------------------------------------------------
+
+
+def test_home_keyboard_types_with_east_north_south_west_and_sends_with_start() -> None:
+    actions = ["east", "right", "east", "north", "east", "south", "west", "east", "start"]
+    backend = FakeBackend(actions)
+    ui = make_ui(backend=backend)
+    submitted = ui.run_prompt()
+    assert submitted == "b á"
+    assert backend.queue == deque()
+    assert ui.keyboard_open is False
+    assert ui.buffer == ""
+    assert ui.transcript == [("user", "b á")]
+    assert backend.presented >= 1
+
+    # Start on an empty prompt opens the keyboard; East types the highlighted key.
+    ui2 = make_ui(actions=["start", "east", "start"])
+    assert ui2.run_prompt() == "a"
+    assert ui2.keyboard_open is False
+
+
+def test_keyboard_layers_commands_and_close_behaviour() -> None:
+    titles = ["Super Mario World (USA)", "Chrono Trigger (USA)"]
+    ui = make_ui(lang="es", recent_titles_fn=lambda: titles)
+    ui.handle_action("east")
+    assert ui.keyboard_open
+    seen = [ui.picker.layer]
+    for _ in range(4):
+        ui.handle_action("west")
+        seen.append(ui.picker.layer)
+    assert tuple(seen) == ("letters", "accents", "symbols", "commands", "close")
+    assert ui.picker.items[0].label == ui.translator.t("keyboard.close")
+
+    # North inserts a space, South deletes it, and South on an empty buffer closes.
+    ui.handle_action("north")
+    assert ui.buffer == " "
+    ui.handle_action("south")
+    assert ui.buffer == ""
+    ui.handle_action("south")
+    assert ui.keyboard_open is False
+
+    # East on the Close cell keeps the text; Cancel clears it.
+    ui.handle_action("east")
+    ui.handle_action("east")
+    first = ui.buffer
+    assert first
+    close_index = next(
+        index for index, item in enumerate(ui.picker.items) if item.kind == "close"
+    )
+    ui.picker.index = close_index
+    ui.handle_action("east")
+    assert ui.keyboard_open is False
+    assert ui.buffer == first
+
+    ui.handle_action("east")
+    ui.picker.set_layer("close")
+    ui.picker.index = next(
+        index for index, item in enumerate(ui.picker.items) if item.kind == "cancel"
+    )
+    ui.handle_action("east")
+    assert ui.keyboard_open is False
+    assert ui.buffer == ""
+
+    # Select jumps straight to the commands layer and selecting a command inserts it.
+    ui.handle_action("select")
+    assert ui.keyboard_open
+    assert ui.picker.layer == "commands"
+    command_index = next(
+        index for index, item in enumerate(ui.picker.items) if item.kind == "command"
+    )
+    ui.picker.index = command_index
+    expected = ui.picker.items[command_index].value
+    ui.handle_action("east")
+    assert ui.keyboard_open is False
+    assert ui.buffer == expected
+    assert ui._submitted_text is None
+
+
+def test_home_physical_text_submit_clear_scroll_and_quit() -> None:
+    ui = make_ui(actions=["char:H", "char:i", "ctrl_c", "quit"])
+    assert ui.run_prompt() is None
+    assert ui.buffer == ""
+
+    ui2 = make_ui(actions=["char:H", "char:i", "start"])
+    assert ui2.run_prompt() == "Hi"
+    assert ui2.transcript == [("user", "Hi")]
+
+    ui3 = make_ui(actions=["enter", "east", "start"])
+    assert ui3.run_prompt() == "a"
+    assert ui3.buffer == ""
+
+    ui4 = make_ui(actions=["quit"])
+    assert ui4.run_prompt() is None
+    assert ui4.key_reader.eof is True
+
+    ui5 = make_ui()
+    ui5.print_transcript("long message " * 20)
+    ui5.handle_action("up")
+    assert ui5.transcript_scroll > 0
+    ui5.handle_action("down")
+    ui5.handle_action("south")
+    assert ui5.transcript
+    ui5.show_help()
+    ui5.handle_action("east")
+    assert ui5.info_panel is None
+
+
+# ----------------------------------------------------------------------
+# Candidate selection, system panel and confirmation
+# ----------------------------------------------------------------------
+
+
+def test_selection_moves_with_dpad_shows_system_panel_and_returns_index() -> None:
+    options = sample_options(6)
+    backend = FakeBackend(["down", "down", "down", "east"])
+    ui = make_ui(backend=backend, cfg=make_cfg())
+    ui.selection_title = "Candidatos"
+    selected = ui.select(options, "Candidatos")
+    assert selected == 4
+    assert ui.selection_active is False
+    assert ui.selection_result == 4
+
+    ui.open_selection(options, "Candidatos")
+    ui.selection_index = 3
+    ui.selection_window_start = 0
+    texts = render(ui)
+    joined = "\n".join(texts)
+    assert "Candidatos" in joined
+    assert "Super Mario Option 4 (USA)" in joined
+    assert "N64" in joined
+    assert "Nintendo 64" in joined
+    assert ui.translator.t("confirm.labels.system") in joined
+    assert ui.translator.t("confirm.labels.region") in joined
+    assert ui.translator.t("confirm.labels.size") in joined
+    assert "/userdata/roms/n64" in joined
+    assert "Cruz" not in joined  # English interface uses D-pad.
+    assert "D-pad" in joined
+    assert "East" in joined and "Download" in joined
+
+    ui.handle_action("down")
+    ui.handle_action("down")
+    assert ui.selection_index == 5
+    render(ui)
+    assert ui.selection_window_start == 1
+    ui.handle_action("down")
+    assert ui.selection_index == 5
+    ui.handle_action("up")
+    assert ui.selection_index == 4
+    ui.handle_action("prev_view")
+    assert ui.selection_index == 0
+    ui.handle_action("next_view")
+    assert ui.selection_index == 5
+
+
+def test_selection_cancel_quit_and_spanish_labels() -> None:
+    ui = make_ui(lang="es", actions=["down", "south"])
+    assert ui.select(sample_options(3), "Candidatos") is None
+    assert ui.selection_result is None
+    assert ui.key_reader.eof is False
+
+    ui2 = make_ui(lang="es", actions=["quit"])
+    assert ui2.select(sample_options(3), "Candidatos") is None
+    assert ui2.key_reader.eof is True
+
+    ui3 = make_ui(lang="es")
+    ui3.open_selection(sample_options(6), "Candidatos")
+    ui3.selection_index = 3
+    texts = render(ui3)
+    joined = "\n".join(texts)
+    assert "Cruz" in joined and "Este" in joined and "Sur" in joined
+    assert "N64" in joined and "Nintendo 64" in joined
+    assert "Sistema" in joined
+    assert "Elegí la versión que querés descargar." in joined
+
+
+def test_selection_empty_and_show_candidates() -> None:
+    ui = make_ui()
+    assert ui.select([], "Candidates") is None
+    result = ui.show_candidates(
+        {
+            "candidates": [
+                {"index": 1, "title": "Game A", "system": "snes", "size_bytes": 10}
+            ]
+        }
+    )
+    assert len(result) == 1
+    assert result[0].system == "snes"
+    assert ui.selection_active is True
+
+
+def test_confirmation_accepts_with_east_or_enter_and_cancels_with_south() -> None:
+    details = {
+        "title": "Super Mario RPG (USA)",
+        "filename": "Super Mario RPG (USA).sfc",
+        "system": "snes",
+        "region": "USA",
+        "size_bytes": 600 * 1024 * 1024,
+        "source": "https://archive.org/download/item/file.sfc",
+        "dest_dir": "/userdata/roms/snes",
+        "space": {"free_bytes": 4 * 1024 * 1024 * 1024},
+        "disk_usage": 95,
+    }
+    ui = make_ui(actions=["east"])
+    assert ui.confirm(details) is True
+    assert ui.confirm_result is True
+    assert ui.confirm_active is False
+
+    ui2 = make_ui(actions=["south"])
+    assert ui2.confirm(details) is False
+
+    ui3 = make_ui(actions=["enter"])
+    assert ui3.confirm(details) is True
+
+    ui4 = make_ui(actions=["start", "east"])
+    assert ui4.confirm(details) is True
+
+    ui5 = make_ui(actions=["quit"])
+    assert ui5.confirm(details) is False
+    assert ui5.key_reader.eof is True
+
+
+def test_confirmation_renders_details_warnings_and_previous_disk_usage() -> None:
+    ui = make_ui(cfg=make_cfg(large_file_mb=256))
+    ui.set_disk_usage(97.5)
+    details = {
+        "title": "Super Mario RPG (USA)",
+        "filename": "Super Mario RPG (USA).sfc",
+        "system": "snes",
+        "region": "USA",
+        "size_bytes": 600 * 1024 * 1024,
+        "source": "https://archive.org/download/item/file.sfc",
+        "dest_dir": "/userdata/roms/snes",
+        "space": {"free_bytes": 4 * 1024 * 1024 * 1024},
+    }
+    ui.open_confirmation(details)
+    assert ui.confirm_active is True
+    assert ui._rendered_warnings
+    joined = " ".join("\n".join(render(ui)).split())
+    assert "Super Mario RPG (USA)" in joined
+    assert "Super Nintendo Entertainment System (snes)" in joined
+    assert "/userdata/roms/snes" in joined
+    assert "4.0 GiB" in joined
+    assert ui.translator.t("confirm.labels.warnings") in joined
+    assert "600.0 MB" in joined
+    assert "95%" in joined or "97.5%" in joined
+    assert ui.translator.t("help.notes.download") in joined
+    assert ui.disk_usage_percent == 97.5
+    assert ui.confirm_result is None
+
+
+# ----------------------------------------------------------------------
+# Busy state, commands and read-only panels
+# ----------------------------------------------------------------------
+
+
+def test_confirmation_localizes_raw_warning_tokens() -> None:
+    ui = make_ui(lang="es", cfg=make_cfg(large_file_mb=512))
+    ui.set_disk_usage(96.1)
+    ui.open_confirmation(
+        {
+            "title": "Super Mario World",
+            "filename": "Super Mario World (USA).sfc",
+            "system": "snes",
+            "size_bytes": 600 * 1024 * 1024,
+            "dest_dir": "/userdata/roms/snes",
+            "warnings": [
+                "disk_usage:96",
+                "large_file:600:512",
+                "bundle",
+                "custom notice",
+            ],
+        }
+    )
+    warnings = ui._rendered_warnings
+    joined = " | ".join(warnings)
+    assert "disk_usage:" not in joined
+    assert "large_file:" not in joined
+    assert "warnings.disk_usage" not in joined
+    assert ui.translator.t("warnings.bundle") in joined
+    assert ui.translator.t("warnings.disk_usage", percent="96.1") in joined
+    assert ui.translator.t("warnings.large_file", size_mb="600.0", limit_mb=512) in joined
+    assert "custom notice" in joined
+    assert not any("disk_usage" in item for item in warnings)
+    rendered = " ".join("\n".join(render(ui)).split())
+    assert "disk_usage:96" not in rendered
+    assert "large_file:600" not in rendered
+
+
+def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
+    calls: list[int] = []
+    ui = make_ui()
+    progress = DownloadProgress(
+        phase="downloading",
+        downloaded_bytes=5 * 1024 * 1024,
+        total_bytes=10 * 1024 * 1024,
+        speed_bps=1024 * 1024,
+        eta_s=5,
+    )
+    ui.set_busy("busy.downloading", progress, cancel_callback=lambda: calls.append(1))
+    assert ui.busy is True
+    assert ui.canvas is not None
+    joined = "\n".join(render(ui))
+    assert "Downloading..." in joined
+    assert "50%" in joined
+    assert "5.0 MiB / 10.0 MiB" in joined
+    assert "1.0 MiB/s" in joined
+    assert "5s" in joined
+    assert "Cancel" in joined
+
+    ui.show_progress(
+        DownloadProgress("downloading", 10 * 1024 * 1024, 10 * 1024 * 1024, 0, 0)
+    )
+    assert "100%" in "\n".join(render(ui))
+    assert ui.refresh(force=True) is True
+
+    ui.handle_key(Key("char", "b"))
+    assert calls == []
+    ui.handle_key(Key("backspace"))
+    assert calls == [1]
+    assert ui.cancel_requested is True
+    ui.handle_action("east")
+    ui.handle_action("south")
+    ui.handle_key(Key("tab"))
+    assert calls == [1]
+    assert "Cancelling..." in "\n".join(render(ui))
+    ui.clear_busy()
+    assert ui.busy is False
+    assert ui.cancel_requested is False
+    assert ui.busy_activity is None
+    ui.show_progress("plain progress message")
+    assert ui.transcript[-1] == ("agent", "plain progress message")
+    ui.show_progress(DownloadProgress("downloading", 512, 1024, 256, 2))
+    assert "50%" in ui.transcript[-1][1]
+
+
+def test_read_only_panels_scroll_and_close() -> None:
+    ui = make_ui()
+    ui.show_help()
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("help.title")
+    row_texts = "\n".join(text for _style, text in ui.info_panel["rows"])
+    assert ui.translator.t("canvas.help.controls_title") in row_texts
+    assert ui.translator.t("canvas.help.line_keyboard") in row_texts
+    assert ui.translator.t("help.notes.download") in row_texts
+    joined = " ".join("\n".join(render(ui)).split())
+    assert ui.translator.t("help.title") in joined
+    assert ui.translator.t("help.header_commands") in joined
+    assert "/help" in joined
+    ui.info_panel["scroll"] = 300
+    scrolled = " ".join("\n".join(render(ui)).split())
+    assert ui.translator.t("canvas.help.controls_title") in scrolled
+    assert ui.translator.t("canvas.help.line_keyboard") in scrolled
+    ui.info_panel["scroll"] = 0
+    ui.handle_action("down")
+    assert ui.info_panel["scroll"] > 0
+    ui.handle_action("up")
+    assert ui.info_panel["scroll"] == 0
+    ui.handle_action("south")
+    assert ui.info_panel is None
+
+    ui.show_systems([{"name": "snes", "folder": "snes", "bios_required": False}])
+    joined = "\n".join(render(ui))
+    assert "snes" in joined
+    assert ui.translator.t("systems.bios_no") in joined
+    ui.handle_action("east")
+    assert ui.info_panel is None
+
+    ui.show_history(
+        [
+            {
+                "title": "Game",
+                "system": "snes",
+                "size_bytes": 1024,
+                "timestamp": "2026-12-20",
+                "path": "/userdata/roms/snes/game.sfc",
+            }
+        ]
+    )
+    joined = "\n".join(render(ui))
+    assert "Game" in joined and "snes" in joined
+    ui.handle_action("south")
+
+    ui.show_space(
+        {
+            "free_bytes": 1000,
+            "required_bytes": 500,
+            "reserve_bytes": 100,
+            "ok": True,
+            "paths": [
+                {
+                    "label": "tmp",
+                    "path": "/userdata/system/tmp",
+                    "free_bytes": 1000,
+                    "required_bytes": 500,
+                    "missing_bytes": 0,
+                    "ok": True,
+                }
+            ],
+        },
+        paths_info={"roms_root": "/userdata/roms"},
+    )
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("space.title") in joined
+    assert "/userdata/roms" in joined
+    ui.handle_action("south")
+    assert ui.info_panel is None
+
+    ui.show_space(None)
+    assert ui.translator.t("space.empty") in "\n".join(render(ui))
+
+
+def test_language_disk_usage_clear_and_reset_behaviour() -> None:
+    ui = make_ui(lang="en")
+    ui.set_disk_usage(97.2)
+    joined = " ".join("\n".join(render(ui)).split())
+    assert "Disk 97%" in joined
+    assert "EN" in joined
+    assert ui.translator.t("canvas.ready_title") in joined
+    assert ui.translator.t("canvas.ready_body") in joined
+
+    ui.set_language("es")
+    joined = " ".join("\n".join(render(ui)).split())
+    assert "Disco 97%" in joined
+    assert "ES" in joined
+    assert "¿Qué juego estás buscando?" in joined
+
+    ui.print_transcript("uno")
+    ui.open_keyboard()
+    ui.buffer = "algo"
+    ui.show_help()
+    assert ui.info_panel is not None
+    ui.reset_session()
+    assert ui.transcript == []
+    assert ui.buffer == ""
+    assert ui.keyboard_open is False
+    assert ui.info_panel is None
+    assert ui.selection_active is False
+    assert ui.confirm_active is False
+
+    ui.print_transcript("x")
+    ui.clear_view()
+    assert ui.transcript == []
+
+
+def test_progress_and_help_spanish_translation_maintenance() -> None:
+    ui = make_ui(lang="es")
+    ui.print_transcript("hola")
+    ui.show_message("app.ready")
+    assert ui.transcript[-1] == ("agent", ui.translator.t("app.ready"))
+    ui.show_message("plain text stays")
+    assert ui.transcript[-1] == ("agent", "plain text stays")
+
+
+def test_frame_dump_writes_ppm_when_enabled(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("KNULLI_ROM_AGENT_FRAME_DIR", str(tmp_path / "frames"))
+    ui = make_ui()
+    ui.refresh(force=True)
+    ui.refresh(force=True)
+    files = sorted((tmp_path / "frames").glob("frame-*.ppm"))
+    assert [path.name for path in files] == ["frame-0001.ppm", "frame-0002.ppm"]
+    raw = files[0].read_bytes()
+    assert raw.startswith(b"P6\n640 480\n255\n")
+    assert len(raw) == len(b"P6\n640 480\n255\n") + 640 * 480 * 3
+
+
+def test_sdl_backend_with_dummy_driver_presents_and_closes(monkeypatch) -> None:
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    try:
+        backend = sdl_module.SdlBackend(640, 480, fullscreen=False, title="test")
+    except RuntimeError as exc:
+        pytest.skip(f"SDL2 dummy driver unavailable: {exc}")
+    try:
+        from ui.canvas import Canvas
+
+        canvas = Canvas(640, 480)
+        canvas.clear((10, 20, 30))
+        backend.present(canvas)
+        assert backend.poll_events(0) == []
+    finally:
+        backend.close()
+
+
+# ----------------------------------------------------------------------
+# CLI selection and full run_app integration
+# ----------------------------------------------------------------------
+
+
+class SyncRunner:
+    def __init__(self) -> None:
+        self.busy = False
+
+    def run(self, kind, work, *, on_event=None, on_tick=None, on_render=None):
+        cancel = SimpleNamespace(is_set=lambda: False, wait=lambda timeout: False)
+
+        def emit(stage, payload=None):
+            if on_event is not None:
+                on_event(SimpleNamespace(op_id="sync", stage=stage, payload=payload or {}))
+
+        try:
+            value = work(emit, cancel)
+        except BaseException as exc:
+            return OperationResult("sync", "error", error=exc)
+        return OperationResult("sync", "ok", value=value)
+
+    def cancel(self):
+        return None
+
+    def wait(self, timeout_s=None):
+        return None
+
+    def close(self, timeout_s=2.0):
+        return True
+
+
+class FakeProvider:
+    def __init__(self, candidates):
+        self.candidates = list(candidates)
+        self.calls = []
+        self.last_warnings = []
+        self.last_cancelled = False
+
+    def search(self, query, system, region, max_results, cfg, cancel=None):
+        self.calls.append((query, system, region, max_results))
+        return list(self.candidates[:max_results])
+
+
+class FakeClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def create_message(self, system, messages, tools, **kwargs):
+        self.calls.append({"messages": json.loads(json.dumps(messages)), "tools": tools})
+        if not self.responses:
+            return {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Done."}],
+                "stop_reason": "end_turn",
+            }
+        return self.responses.pop(0)
+
+
+def _candidate(index: int, system: str, title: str, filename: str, fmt: str) -> RomCandidate:
+    return RomCandidate(
+        identifier=f"item-{index}",
+        system=system,
+        title=title,
+        filename=filename,
+        url=f"https://archive.org/download/item-{index}/{filename}",
+        size_bytes=1024 * index,
+        region="USA",
+        regions=["USA"],
+        revision=None,
+        disc=None,
+        provider="archive_org",
+        ia_source="original",
+        md5=None,
+        sha1=None,
+        downloads=10,
+        is_archive=False,
+        is_bundle=False,
+        format=fmt,
+        score=1.0,
+    )
+
+
+def test_run_app_sdl_mode_failure_reports_error(tmp_path, monkeypatch, capsys) -> None:
+    def broken_ui(*args, **kwargs):
+        raise RuntimeError("no display available")
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", broken_ui)
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Could not open the SDL2 interface" in captured.err
+    assert "no display available" in captured.err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [
+            _candidate(1, "snes", "Super Mario World (USA)", "smw.sfc", "sfc"),
+            _candidate(2, "nes", "Super Mario Bros. (USA)", "smb.nes", "nes"),
+        ]
+    )
+    tool_response = {
+        "role": "assistant",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": "tu_search",
+                "name": "search_roms",
+                "input": {"query": "Super Mario", "system": "snes"},
+            }
+        ],
+        "stop_reason": "tool_use",
+    }
+    final_response = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Found options."}],
+        "stop_reason": "end_turn",
+    }
+    client = FakeClient([tool_response, final_response])
+    query = "download Super Mario"
+    actions = ["char:" + ch for ch in query] + ["start", "down", "east", "east", "quit"]
+    backend = FakeBackend(actions)
+    instances: list[SdlUI] = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backend
+            super().__init__(*args, **kwargs)
+            self.canvas = RecordingCanvas(self.width, self.height)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    deps = {
+        "client": client,
+        "search_provider": provider,
+        "runner": SyncRunner(),
+    }
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        deps=deps,
+    )
+    assert code == 0, capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+    assert len(instances) == 1
+    ui = instances[0]
+    assert backend.queue == deque()
+    assert provider.calls and provider.calls[0][0] == "Super Mario"
+    assert len(client.calls) >= 2
+    assert ui.transcript and ui.transcript[0] == ("user", query)
+    texts = " ".join("\n".join(ui.canvas.texts).split())
+    assert "Super Mario World (USA)" in texts
+    assert "Super Mario Bros. (USA)" in texts
+    assert "NES" in texts
+    assert "Nintendo Entertainment System" in texts
+    assert "Confirm" in texts and "Cancel" in texts
+    chosen = ui.selection_options[1]
+    assert chosen.system in ("nes", "snes")
+    dry_run_messages = [
+        text for kind, text in ui.transcript if kind == "agent" and "Dry run:" in text
+    ]
+    assert dry_run_messages
+    assert f"/{chosen.system}/" in dry_run_messages[0]
+    assert chosen.filename in dry_run_messages[0]
+    assert chosen.title in texts
+    assert "NES" in texts and "SNES" in texts
+    assert "Nintendo Entertainment System" in texts
+    assert "Super Nintendo Entertainment System" in texts

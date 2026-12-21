@@ -405,21 +405,20 @@ else:
 LAUNCHER_TEMPLATE=$(cat <<'EOF'
 #!/bin/bash
 # KnulliROM-Agent launcher. EmulationStation runs it with /bin/bash.
-# No VaixTerm OSK flags: the installed build's on-screen keyboard is unusable.
+# Runs the fullscreen SDL2 canvas interface with the gamepad.
 # Use absolute paths only; the app must work from any CWD.
 APP_DIR=@APP_DIR@
 STATE_DIR=@STATE_DIR@
 LOG="$STATE_DIR/launch.log"
 mkdir -p "$STATE_DIR/tmp"
-if ! command -v vaixterm >/dev/null 2>&1; then
-  echo "vaixterm not found; run from SSH: python3 $APP_DIR/main.py" >>"$LOG"
-  exit 1
-fi
 if [ ! -d "$APP_DIR/vendor/rich" ]; then
   # Pre-seed fallback: bootstrap again if vendor/ is missing or incomplete.
   /bin/bash "$APP_DIR/scripts/bootstrap.sh" >>"$LOG" 2>&1 || exit 1
 fi
-exec vaixterm -e "python3 $APP_DIR/main.py" --no-credit -s 14
+cd "$APP_DIR" || exit 1
+export HOME="${HOME:-/userdata/system}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"
+exec python3 "$APP_DIR/main.py" --ui sdl >>"$LOG" 2>&1
 EOF
 )
 
@@ -452,7 +451,7 @@ ENTRY_NAME = "KnulliROM-Agent"
 ENTRY_IMAGE = "./images/knulli-rom-agent.png"
 ENTRY_DESC = (
     "ROM search, download and file organization assistant for KNULLI, with explicit "
-    "user confirmation, checksum verification and a gamepad-driven on-screen keyboard."
+    "user confirmation, checksum verification and a gamepad-driven canvas interface."
 )
 
 
@@ -698,50 +697,40 @@ else
     detect_scripts_dir
     SCRIPTS_DIR=$DETECTED_SCRIPTS_DIR
     if [ "$DRY_RUN" -eq 1 ]; then
-        if have_command vaixterm; then
-            WOULD_CREATE_LAUNCHER=1
-            if [ ! -f "$ICON_SRC" ]; then
-                die "icon file not found: $ICON_SRC"
-            fi
-            if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/KnulliROM-Agent.sh"; then
-                say_dry "would remove old Ports launcher $ROMS_DIR/ports/KnulliROM-Agent.sh"
-            fi
-            if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/images/$ICON_FILENAME"; then
-                say_dry "would remove old Ports icon $ROMS_DIR/ports/images/$ICON_FILENAME"
-            fi
-            say_dry "would install icon $ICON_SRC to $SCRIPTS_DIR/images/$ICON_FILENAME"
-            say_dry "would create launcher $SCRIPTS_DIR/KnulliROM-Agent.sh"
-            say_dry "would update $SCRIPTS_DIR/gamelist.xml"
-        else
-            printf 'warning: vaixterm was not found in PATH; launcher not created\n'
-            printf 'from SSH run: python3 "%s/main.py"\n' "$TARGET"
+        WOULD_CREATE_LAUNCHER=1
+        if [ ! -f "$ICON_SRC" ]; then
+            die "icon file not found: $ICON_SRC"
         fi
+        if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/KnulliROM-Agent.sh"; then
+            say_dry "would remove old Ports launcher $ROMS_DIR/ports/KnulliROM-Agent.sh"
+        fi
+        if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/images/$ICON_FILENAME"; then
+            say_dry "would remove old Ports icon $ROMS_DIR/ports/images/$ICON_FILENAME"
+        fi
+        say_dry "would install icon $ICON_SRC to $SCRIPTS_DIR/images/$ICON_FILENAME"
+        say_dry "would create launcher $SCRIPTS_DIR/KnulliROM-Agent.sh"
+        say_dry "would update $SCRIPTS_DIR/gamelist.xml"
     else
-        if have_command vaixterm; then
-            if [ ! -f "$ICON_SRC" ]; then
-                die "icon file not found: $ICON_SRC"
-            fi
-            run_on_target mkdir -p "$SCRIPTS_DIR" "$SCRIPTS_DIR/images" || die "could not create scripts directory $SCRIPTS_DIR"
-            if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/KnulliROM-Agent.sh"; then
-                run_on_target rm -f "$ROMS_DIR/ports/KnulliROM-Agent.sh" || die "could not remove old Ports launcher"
-                printf 'removed old Ports launcher: %s\n' "$ROMS_DIR/ports/KnulliROM-Agent.sh"
-            fi
-            if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/images/$ICON_FILENAME"; then
-                run_on_target rm -f "$ROMS_DIR/ports/images/$ICON_FILENAME" || die "could not remove old Ports icon"
-                printf 'removed old Ports icon: %s\n' "$ROMS_DIR/ports/images/$ICON_FILENAME"
-            fi
-            copy_file_atomic "$ICON_SRC" "$SCRIPTS_DIR/images/$ICON_FILENAME" || die "could not install menu icon $SCRIPTS_DIR/images/$ICON_FILENAME"
-            printf 'icon installed: %s/images/%s\n' "$SCRIPTS_DIR" "$ICON_FILENAME"
-            launcher_content=$(render_launcher)
-            write_file_atomic "$SCRIPTS_DIR/KnulliROM-Agent.sh" "$launcher_content" || die "could not write launcher $SCRIPTS_DIR/KnulliROM-Agent.sh"
-            update_gamelist "$SCRIPTS_DIR/gamelist.xml" || die "could not update $SCRIPTS_DIR/gamelist.xml"
-            LAUNCHER_CREATED=1
-            printf 'launcher installed: %s/KnulliROM-Agent.sh\n' "$SCRIPTS_DIR"
-            printf 'open KnulliROM-Agent from %s with East (A) after EmulationStation refreshes\n' "$(basename "$SCRIPTS_DIR")"
-        else
-            printf 'warning: vaixterm was not found in PATH; launcher not created\n'
-            printf 'from SSH run: python3 "%s/main.py"\n' "$TARGET"
+        if [ ! -f "$ICON_SRC" ]; then
+            die "icon file not found: $ICON_SRC"
         fi
+        run_on_target mkdir -p "$SCRIPTS_DIR" "$SCRIPTS_DIR/images" || die "could not create scripts directory $SCRIPTS_DIR"
+        if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/KnulliROM-Agent.sh"; then
+            run_on_target rm -f "$ROMS_DIR/ports/KnulliROM-Agent.sh" || die "could not remove old Ports launcher"
+            printf 'removed old Ports launcher: %s\n' "$ROMS_DIR/ports/KnulliROM-Agent.sh"
+        fi
+        if [ "$(basename "$SCRIPTS_DIR")" = "tools" ] && target_file_exists "$ROMS_DIR/ports/images/$ICON_FILENAME"; then
+            run_on_target rm -f "$ROMS_DIR/ports/images/$ICON_FILENAME" || die "could not remove old Ports icon"
+            printf 'removed old Ports icon: %s\n' "$ROMS_DIR/ports/images/$ICON_FILENAME"
+        fi
+        copy_file_atomic "$ICON_SRC" "$SCRIPTS_DIR/images/$ICON_FILENAME" || die "could not install menu icon $SCRIPTS_DIR/images/$ICON_FILENAME"
+        printf 'icon installed: %s/images/%s\n' "$SCRIPTS_DIR" "$ICON_FILENAME"
+        launcher_content=$(render_launcher)
+        write_file_atomic "$SCRIPTS_DIR/KnulliROM-Agent.sh" "$launcher_content" || die "could not write launcher $SCRIPTS_DIR/KnulliROM-Agent.sh"
+        update_gamelist "$SCRIPTS_DIR/gamelist.xml" || die "could not update $SCRIPTS_DIR/gamelist.xml"
+        LAUNCHER_CREATED=1
+        printf 'launcher installed: %s/KnulliROM-Agent.sh\n' "$SCRIPTS_DIR"
+        printf 'open KnulliROM-Agent from %s with East (A) after EmulationStation refreshes\n' "$(basename "$SCRIPTS_DIR")"
     fi
 fi
 

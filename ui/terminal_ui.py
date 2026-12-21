@@ -191,6 +191,7 @@ class Option:
     size_bytes: int | None = None
     source: str = ""
     filename: str = ""
+    system: str = ""
 
     def __post_init__(self) -> None:
         try:
@@ -203,6 +204,7 @@ class Option:
         self.region = str(self.region or "")
         self.source = str(self.source or "")
         self.filename = str(self.filename or "")
+        self.system = str(self.system or "")
         if self.size_bytes is not None:
             try:
                 self.size_bytes = int(self.size_bytes)
@@ -234,6 +236,7 @@ def make_option(item: Any, index: int | None = None) -> Option:
                 size_bytes=item.size_bytes,
                 source=item.source,
                 filename=item.filename,
+                system=item.system,
             )
         return item
     raw_index = _get_field(item, "index", default=index if index is not None else 1)
@@ -247,6 +250,7 @@ def make_option(item: Any, index: int | None = None) -> Option:
         if isinstance(regions, (list, tuple)) and regions:
             region = regions[0]
     size_bytes = _get_field(item, "size_bytes", "size", default=None)
+    system = _get_field(item, "system", "platform", default="")
     source = _get_field(
         item,
         "source",
@@ -270,6 +274,7 @@ def make_option(item: Any, index: int | None = None) -> Option:
         size_bytes=size_bytes,
         source=str(source or ""),
         filename=str(filename or ""),
+        system=str(system or ""),
     )
 
 

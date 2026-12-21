@@ -187,7 +187,12 @@ def test_spanish_catalog_uses_voseo_and_english_catalog_does_not():
 def test_help_hints_include_positional_and_knulli_labels():
     en = _flatten(_read_json(EN_PATH))
     es = _flatten(_read_json(ES_PATH))
-    es_help = "\n".join(es.values())
+    es_help = "\n".join(
+        value for key, value in es.items() if not key.startswith("canvas.")
+    )
+    en_help = "\n".join(
+        value for key, value in en.items() if not key.startswith("canvas.")
+    )
     assert "Este (A)" in es_help
     assert "Norte (X)" in es_help
     for label in ("Start", "Select"):
@@ -196,7 +201,13 @@ def test_help_hints_include_positional_and_knulli_labels():
     assert "Esc/Select" in es["hints.confirmation"]
     assert "Esc/Select" in en["hints.confirmation"]
     assert "oeste" not in es_help.lower()
-    assert "west" not in "\n".join(en.values()).lower()
+    assert "west" not in en_help.lower()
+    es_sdl = "\n".join(value for key, value in es.items() if key.startswith("canvas."))
+    en_sdl = "\n".join(value for key, value in en.items() if key.startswith("canvas."))
+    assert es["canvas.buttons.west"] == "Oeste"
+    assert en["canvas.buttons.west"] == "West"
+    assert "Este" in es_sdl and "Sur" in es_sdl and "Norte" in es_sdl and "Oeste" in es_sdl
+    assert "East" in en_sdl and "South" in en_sdl and "North" in en_sdl and "West" in en_sdl
 
 
 def test_keyboard_layer_and_action_labels_exist_in_both_languages():

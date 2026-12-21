@@ -1,0 +1,1625 @@
+"""Canvas renderer for the SDL2 interface.
+
+Every view is drawn on a 640x480 software canvas.  The renderer reads plain
+state attributes from ``SdlUI`` and never touches SDL2 directly, so tests and
+previews can render frames without a display.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+from ui.canvas import Canvas, Color
+from ui.theme import Theme, THEME, mix
+from utils.text import human_size, sanitize_untrusted
+
+WIDTH = 640
+HEIGHT = 480
+MARGIN = 14
+HEADER_RULE_Y = 67
+MAIN_Y = 78
+MAIN_BOTTOM = 422
+FOOTER_RULE_Y = 428
+FOOTER_Y = 432
+
+DOCK_Y = 362
+DOCK_H = 56
+TRANSCRIPT_BOTTOM = 356
+
+CARD_HEIGHT = 54
+CARD_GAP = 6
+VISIBLE_CARDS = 5
+
+SELECTION_PANEL_X = 418
+SELECTION_PANEL_W = 208
+SELECTION_PANEL_Y = 76
+SELECTION_PANEL_H = 340
+SELECTION_LIST_W = 390
+
+_SYSTEMS: dict[str, dict[str, Any]] | None = None
+
+
+def _load_systems() -> dict[str, dict[str, Any]]:
+    global _SYSTEMS
+    if _SYSTEMS is None:
+        try:
+            path = Path(__file__).resolve().parent.parent / "data" / "systems.json"
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            systems = raw.get("systems", []) if isinstance(raw, dict) else []
+            _SYSTEMS = {
+                str(item.get("name", "")).lower(): item
+                for item in systems
+                if isinstance(item, dict) and item.get("name")
+            }
+        except (OSError, ValueError, TypeError):
+            _SYSTEMS = {}
+    return _SYSTEMS
+
+
+def system_display_name(system: str) -> str:
+    key = str(system or "").strip().lower()
+    if not key:
+        return ""
+    info = _load_systems().get(key)
+    if not info:
+        return key.upper()
+    aliases = info.get("aliases") or []
+    for alias in aliases:
+        text = str(alias or "").strip()
+        if text and text.casefold() != key.casefold():
+            return text
+    return key.upper()
+
+
+def system_label(system: str) -> str:
+    key = str(system or "").strip().lower()
+    if not key:
+        return "—"
+    name = system_display_name(key)
+    if name.casefold() == key.casefold():
+        return name
+    return f"{name} ({key})"
+
+
+# ---------------------------------------------------------------------------
+# Text and shape helpers
+# ---------------------------------------------------------------------------
+
+
+def fit_text(canvas: Canvas, text: str, font: str, max_width: int) -> str:
+    if max_width <= 0:
+        return ""
+    if canvas.text_width(text, font) <= max_width:
+        return text
+    ellipsis = "…"
+    if canvas.text_width(ellipsis, font) > max_width:
+        return ""
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if canvas.text_width(text[:mid] + ellipsis, font) <= max_width:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low] + ellipsis
+
+
+def wrap_text(
+    canvas: Canvas,
+    text: str,
+    font: str,
+    max_width: int,
+    *,
+    max_lines: int | None = None,
+) -> list[str]:
+    if max_width <= 0:
+        return []
+    lines: list[str] = []
+    current = ""
+    for word in str(text).split():
+        candidate = word if not current else f"{current} {word}"
+        if canvas.text_width(candidate, font) <= max_width:
+            current = candidate
+            continue
+        if current:
+            lines.append(current)
+            current = ""
+        if canvas.text_width(word, font) <= max_width:
+            current = word
+        else:
+            lines.append(fit_text(canvas, word, font, max_width))
+    if current:
+        lines.append(current)
+    if max_lines is not None and len(lines) > max_lines:
+        head = lines[: max(0, max_lines - 1)]
+        tail = " ".join(lines[max(0, max_lines - 1) :])
+        lines = head + [fit_text(canvas, tail, font, max_width)]
+    return lines
+
+
+def fit_tail(canvas: Canvas, text: str, font: str, max_width: int) -> tuple[str, int]:
+    """Return the visible tail of ``text`` and its pixel width."""
+    if max_width <= 0:
+        return "", 0
+    if canvas.text_width(text, font) <= max_width:
+        return text, canvas.text_width(text, font)
+    ellipsis = "…"
+    if canvas.text_width(ellipsis, font) > max_width:
+        return "", 0
+    cut = len(text)
+    while cut > 0 and canvas.text_width(ellipsis + text[cut - 1 :], font) > max_width:
+        cut -= 1
+    visible = ellipsis + text[cut:]
+    return visible, canvas.text_width(visible, font)
+
+
+def center_text(
+    canvas: Canvas, cx: int, y: int, text: str, color: Color, font: str = "small"
+) -> int:
+    width = canvas.text_width(text, font)
+    canvas.draw_text(cx - width // 2, y, text, color, font)
+    return width
+
+
+def right_text(
+    canvas: Canvas, x_right: int, y: int, text: str, color: Color, font: str = "small"
+) -> int:
+    width = canvas.text_width(text, font)
+    canvas.draw_text(x_right - width, y, text, color, font)
+    return width
+
+
+def chamfer_fill(
+    canvas: Canvas, x: int, y: int, w: int, h: int, cut: int, color: Color
+) -> None:
+    if w <= 0 or h <= 0:
+        return
+    cut = max(0, min(cut, w // 2, h // 2))
+    if cut == 0:
+        canvas.fill_rect(x, y, w, h, color)
+        return
+    for i in range(cut):
+        canvas.fill_rect(x, y + i, w - cut + i, 1, color)
+    middle_h = h - 2 * cut
+    if middle_h > 0:
+        canvas.fill_rect(x, y + cut, w, middle_h, color)
+    for i in range(cut):
+        canvas.fill_rect(x + i, y + h - cut + i, w - i, 1, color)
+
+
+def panel(
+    canvas: Canvas,
+    theme: Theme,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    *,
+    accent: Color | None = None,
+    fill: Color | None = None,
+    border: Color | None = None,
+    cut: int = 9,
+    thickness: int = 1,
+) -> None:
+    if w <= 0 or h <= 0:
+        return
+    outer = border if border is not None else theme.border
+    inner = fill if fill is not None else theme.panel
+    chamfer_fill(canvas, x, y, w, h, cut, outer)
+    if w > 2 * thickness and h > 2 * thickness:
+        chamfer_fill(
+            canvas,
+            x + thickness,
+            y + thickness,
+            w - 2 * thickness,
+            h - 2 * thickness,
+            max(1, cut - thickness),
+            inner,
+        )
+    if accent is not None:
+        bar_w = min(54, max(16, w // 5))
+        canvas.fill_rect(x + 10, y, bar_w, max(2, thickness), accent)
+
+
+def chip_width(canvas: Canvas, text: str, font: str = "small", pad: int = 6) -> int:
+    return canvas.text_width(text, font) + 2 * pad
+
+
+def chip(
+    canvas: Canvas,
+    theme: Theme,
+    x: int,
+    y: int,
+    text: str,
+    color: Color | None = None,
+    *,
+    font: str = "small",
+    fill: Color | None = None,
+    pad: int = 6,
+    height: int = 19,
+) -> int:
+    color = theme.cyan if color is None else color
+    fill = theme.panel_deep if fill is None else fill
+    width = chip_width(canvas, text, font, pad)
+    chamfer_fill(canvas, x, y, width, height, 3, mix(theme.bg, color, 0.58))
+    chamfer_fill(
+        canvas,
+        x + 1,
+        y + 1,
+        width - 2,
+        height - 2,
+        2,
+        mix(fill, color, 0.10),
+    )
+    canvas.draw_text(x + pad, y + 1, text, color, font)
+    return width
+
+
+def _draw_background(canvas: Canvas, theme: Theme) -> None:
+    canvas.clear(theme.bg)
+    for x in range(0, canvas.width, 32):
+        canvas.vline(x, 0, canvas.height, theme.bg_grid)
+    for y in range(0, canvas.height, 32):
+        canvas.hline(0, y, canvas.width, theme.bg_grid)
+
+
+# ---------------------------------------------------------------------------
+# Global chrome: header and footer hints
+# ---------------------------------------------------------------------------
+
+
+def _cartridge_icon(canvas: Canvas, theme: Theme, x: int, y: int) -> None:
+    panel(canvas, theme, x, y, 32, 38, border=theme.cyan, fill=theme.panel, cut=5)
+    canvas.fill_rect(x + 6, y + 6, 20, 10, theme.cyan_dim)
+    canvas.fill_rect(x + 8, y + 8, 16, 2, theme.cyan)
+    canvas.fill_rect(x + 8, y + 12, 10, 2, theme.cyan)
+    canvas.fill_rect(x + 6, y + 23, 20, 3, theme.border_hi)
+    canvas.fill_rect(x + 6, y + 29, 20, 3, theme.magenta)
+    canvas.fill_rect(x + 6, y + 34, 8, 2, theme.lime)
+
+
+def draw_header(
+    canvas: Canvas,
+    theme: Theme,
+    translator: Any,
+    disk_usage_percent: float | None,
+) -> None:
+    _cartridge_icon(canvas, theme, MARGIN, 12)
+    brand = sanitize_untrusted(str(translator.t("app.name")), max_len=60)
+    x_brand = MARGIN + 42
+    canvas.draw_text(x_brand + 2, 9, brand, theme.magenta_dim, "title")
+    canvas.draw_text(x_brand, 7, brand, theme.text, "title")
+    tagline = sanitize_untrusted(str(translator.t("canvas.tagline")), max_len=80)
+    canvas.draw_text(x_brand, 35, fit_text(canvas, tagline, "small", 320), theme.muted, "small")
+
+    x_right = WIDTH - MARGIN
+    language = str(getattr(translator, "language", "en")).upper()
+    width = chip_width(canvas, language, "small", 7)
+    x_right -= width
+    chip(
+        canvas,
+        theme,
+        x_right,
+        18,
+        language,
+        theme.violet,
+        font="small",
+        pad=7,
+        height=21,
+    )
+    x_right -= 8
+    if disk_usage_percent is not None:
+        try:
+            percent = float(disk_usage_percent)
+        except (TypeError, ValueError):
+            percent = 0.0
+        percent = max(0.0, min(100.0, percent))
+        label = str(translator.t("canvas.disk", percent=str(int(round(percent)))))
+        color = theme.amber if percent >= 90.0 else theme.cyan
+        label = sanitize_untrusted(label, max_len=32)
+        width = chip_width(canvas, label, "small", 7)
+        x_right -= width
+        chip(
+            canvas,
+            theme,
+            x_right,
+            18,
+            label,
+            color,
+            font="small",
+            pad=7,
+            height=21,
+        )
+
+    # Gradient signal rule under the header.
+    for x in range(0, WIDTH, 2):
+        t = x / max(1, WIDTH - 2)
+        color = mix(theme.bg, mix(theme.cyan, theme.magenta, t), 0.72)
+        canvas.fill_rect(x, HEADER_RULE_Y, 2, 2, color)
+
+
+_BUTTON_COLORS = {
+    "dpad": "row_text",
+    "east": "lime",
+    "south": "magenta",
+    "north": "cyan",
+    "west": "amber",
+    "start": "cyan",
+    "select": "violet",
+}
+
+
+def _button_color(theme: Theme, button: str) -> Color:
+    return getattr(theme, _BUTTON_COLORS.get(button, "row_text"))
+
+
+def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
+    def button(name: str) -> str:
+        return str(translator.t(f"canvas.buttons.{name}"))
+
+    def action(name: str) -> str:
+        return str(translator.t(f"canvas.actions.{name}"))
+
+    if getattr(ui, "busy", False):
+        return [("south", str(translator.t("confirm.cancel")))]
+    if getattr(ui, "selection_active", False):
+        return [
+            ("dpad", action("choose")),
+            ("east", action("download")),
+            ("south", action("back")),
+        ]
+    if getattr(ui, "confirm_active", False):
+        return [
+            ("east", str(translator.t("confirm.confirm"))),
+            ("south", str(translator.t("confirm.cancel"))),
+        ]
+    if getattr(ui, "info_panel", None):
+        return [("dpad", action("scroll")), ("south", action("back"))]
+    if getattr(ui, "keyboard_open", False):
+        items = [
+            ("dpad", action("move")),
+            ("east", action("choose")),
+            ("south", action("delete")),
+            ("north", action("space")),
+            ("west", action("layer")),
+            ("select", action("commands")),
+        ]
+        if str(getattr(ui, "buffer", "")).strip():
+            items.append(("start", action("send")))
+        return items
+    buffer = str(getattr(ui, "buffer", ""))
+    if buffer.strip():
+        return [
+            ("east", action("edit")),
+            ("start", action("send")),
+            ("south", action("clear")),
+            ("select", action("commands")),
+        ]
+    items: list[tuple[str, str]] = []
+    if getattr(ui, "transcript", None):
+        items.append(("dpad", action("scroll")))
+    items.extend([("east", action("type")), ("select", action("commands"))])
+    return items
+
+
+def draw_hints(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    canvas.hline(MARGIN, FOOTER_RULE_Y, WIDTH - 2 * MARGIN, theme.border)
+    pairs = hint_pairs(ui, translator)
+    max_width = WIDTH - 2 * MARGIN
+    layout: list[list[tuple[str, str, int, int, int]]] = []
+    current: list[tuple[str, str, int, int, int]] = []
+    current_width = 0
+    for button, action in pairs:
+        button_text = sanitize_untrusted(
+            str(translator.t(f"canvas.buttons.{button}")), max_len=24
+        )
+        action_text = sanitize_untrusted(action, max_len=40)
+        badge_w = canvas.text_width(button_text, "small") + 10
+        action_w = canvas.text_width(action_text, "small")
+        item_w = badge_w + 5 + action_w
+        if current and current_width + 12 + item_w > max_width:
+            layout.append(current)
+            current = []
+            current_width = 0
+        offset = current_width + (12 if current else 0)
+        current.append((button, button_text, action_text, offset, item_w))
+        current_width = offset + item_w
+    if current:
+        layout.append(current)
+    layout = layout[:2]
+    line_height = 18
+    start_y = FOOTER_Y + max(0, (36 - len(layout) * line_height) // 2)
+    for row_index, row in enumerate(layout):
+        y = start_y + row_index * line_height
+        for button, button_text, action_text, offset, item_w in row:
+            x = MARGIN + offset
+            color = _button_color(theme, button)
+            badge_w = canvas.text_width(button_text, "small") + 10
+            chamfer_fill(canvas, x, y, badge_w, 17, 3, mix(theme.bg, color, 0.62))
+            chamfer_fill(
+                canvas,
+                x + 1,
+                y + 1,
+                badge_w - 2,
+                15,
+                2,
+                mix(theme.panel_deep, color, 0.14),
+            )
+            canvas.draw_text(x + 5, y + 1, button_text, color, "small")
+            canvas.draw_text(x + badge_w + 5, y + 1, action_text, theme.row_text, "small")
+
+
+# ---------------------------------------------------------------------------
+# Home and transcript
+# ---------------------------------------------------------------------------
+
+
+def _input_dock(
+    canvas: Canvas,
+    theme: Theme,
+    translator: Any,
+    buffer: str,
+    *,
+    y: int = DOCK_Y,
+    height: int = DOCK_H,
+) -> None:
+    panel(canvas, theme, MARGIN, y, WIDTH - 2 * MARGIN, height, accent=theme.cyan, cut=9)
+    label = sanitize_untrusted(str(translator.t("canvas.input_label")), max_len=30)
+    canvas.draw_text(MARGIN + 16, y + 5, label, theme.muted, "small")
+    x_text = MARGIN + 16
+    y_text = y + 25
+    max_width = WIDTH - 2 * MARGIN - 40
+    clean = sanitize_untrusted(buffer, max_len=500)
+    cursor_w = 8
+    if not clean:
+        canvas.fill_rect(x_text, y_text + 2, cursor_w, 16, theme.cyan)
+        placeholder = sanitize_untrusted(
+            str(translator.t("canvas.placeholder")), max_len=120
+        )
+        placeholder = fit_text(canvas, placeholder, "normal", max_width - 14)
+        canvas.draw_text(x_text + cursor_w + 4, y_text, placeholder, theme.muted, "normal")
+        return
+    visible, width = fit_tail(canvas, clean, "normal", max_width - cursor_w - 2)
+    canvas.draw_text(x_text, y_text, visible, theme.text, "normal")
+    cursor_x = x_text + width + 2
+    canvas.fill_rect(cursor_x, y_text + 2, cursor_w, 16, theme.cyan)
+
+
+def _transcript_blocks(
+    canvas: Canvas, theme: Theme, translator: Any, entries: Sequence[tuple[str, str]]
+) -> tuple[list[dict[str, Any]], int]:
+    blocks: list[dict[str, Any]] = []
+    text_width = WIDTH - 2 * MARGIN - 28
+    for kind, text in entries:
+        clean = sanitize_untrusted(str(text), max_len=4096)
+        if not clean.strip():
+            continue
+        is_user = kind == "user"
+        label = (
+            sanitize_untrusted(str(translator.t("canvas.you")), max_len=24)
+            if is_user
+            else ""
+        )
+        font = "bold" if is_user else "normal"
+        lines = wrap_text(canvas, clean, font, text_width)
+        if not lines:
+            continue
+        height = 8 + (16 if label else 0) + len(lines) * 20 + 6
+        blocks.append(
+            {
+                "kind": kind,
+                "label": label,
+                "lines": lines,
+                "font": font,
+                "height": height,
+                "accent": theme.magenta if is_user else theme.cyan,
+                "fill": mix(theme.panel, theme.magenta, 0.10) if is_user else theme.panel,
+                "border": theme.magenta_dim if is_user else theme.border,
+            }
+        )
+    return blocks, (8 + 20 * 4)
+
+
+def _draw_transcript(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    entries = list(getattr(ui, "transcript", []) or [])
+    area_top = 82
+    area_bottom = TRANSCRIPT_BOTTOM
+    area_height = area_bottom - area_top
+    blocks, _ = _transcript_blocks(canvas, theme, translator, entries)
+    if not blocks:
+        _draw_ready_panel(canvas, theme, translator)
+        return
+    gap = 6
+    total_height = sum(block["height"] for block in blocks) + gap * (len(blocks) - 1)
+    max_scroll = max(0, total_height - area_height)
+    scroll = getattr(ui, "transcript_scroll", 0)
+    try:
+        scroll = max(0, min(max_scroll, int(scroll)))
+    except (TypeError, ValueError):
+        scroll = 0
+    if hasattr(ui, "transcript_scroll"):
+        ui.transcript_scroll = scroll
+    offset = max_scroll - scroll
+    y = area_top - offset
+    canvas.set_clip(MARGIN, area_top, WIDTH - 2 * MARGIN, area_height)
+    for block in blocks:
+        h = block["height"]
+        if y + h >= area_top and y <= area_bottom:
+            panel(
+                canvas,
+                theme,
+                MARGIN,
+                y,
+                WIDTH - 2 * MARGIN,
+                h,
+                fill=block["fill"],
+                border=block["border"],
+                cut=6,
+            )
+            canvas.fill_rect(MARGIN + 2, y + 2, 3, h - 4, block["accent"])
+            text_x = MARGIN + 14
+            line_y = y + 7
+            if block["label"]:
+                canvas.draw_text(text_x, line_y, block["label"], block["accent"], "small")
+                line_y += 16
+            for line in block["lines"]:
+                canvas.draw_text(
+                    text_x,
+                    line_y,
+                    line,
+                    theme.text if block["kind"] == "user" else theme.row_text,
+                    block["font"],
+                )
+                line_y += 20
+        y += h + gap
+    canvas.reset_clip()
+    if max_scroll > 0:
+        track_x = WIDTH - MARGIN - 4
+        canvas.fill_rect(track_x, area_top + 2, 2, area_height - 4, theme.panel_deep)
+        thumb_h = max(24, int(area_height * area_height / total_height))
+        travel = area_height - 4 - thumb_h
+        thumb_y = area_top + 2 + int(travel * (max_scroll - scroll) / max_scroll)
+        canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+        if scroll < max_scroll:
+            canvas.draw_triangle(
+                WIDTH - MARGIN - 3, area_top + 1, 5, "up", theme.cyan
+            )
+        if scroll > 0:
+            canvas.draw_triangle(
+                WIDTH - MARGIN - 3, area_bottom - 1, 5, "down", theme.cyan
+            )
+
+
+def _draw_ready_panel(canvas: Canvas, theme: Theme, translator: Any) -> None:
+    x = MARGIN
+    y = 122
+    w = WIDTH - 2 * MARGIN
+    h = 150
+    panel(canvas, theme, x, y, w, h, accent=theme.cyan, cut=12)
+    canvas.fill_rect(x + 10, y, 64, 2, theme.magenta)
+    title = sanitize_untrusted(str(translator.t("canvas.ready_title")), max_len=120)
+    canvas.draw_text(x + 22, y + 24, fit_text(canvas, title, "title", 420), theme.cyan, "title")
+    body = sanitize_untrusted(str(translator.t("canvas.ready_body")), max_len=400)
+    body_lines = wrap_text(canvas, body, "normal", 400, max_lines=3)
+    line_y = y + 62
+    for line in body_lines:
+        canvas.draw_text(x + 22, line_y, line, theme.row_text, "normal")
+        line_y += 21
+    # Decorative prompt tile.
+    tile_x = x + w - 90
+    tile_y = y + 34
+    panel(canvas, theme, tile_x, tile_y, 68, 72, border=theme.cyan_dim, fill=theme.panel_deep, cut=8)
+    canvas.line(tile_x + 22, tile_y + 18, tile_x + 42, tile_y + 36, theme.cyan, 4)
+    canvas.line(tile_x + 42, tile_y + 36, tile_x + 22, tile_y + 54, theme.cyan, 4)
+    canvas.fill_rect(tile_x + 48, tile_y + 46, 6, 12, theme.magenta)
+
+
+def draw_home(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    _draw_transcript(canvas, theme, translator, ui)
+    _input_dock(canvas, theme, translator, str(getattr(ui, "buffer", "")))
+
+
+# ---------------------------------------------------------------------------
+# On-screen keyboard
+# ---------------------------------------------------------------------------
+
+_GRID_COLUMNS = {"letters": 6, "accents": 4, "symbols": 6}
+_LAYER_ORDER = ("letters", "accents", "symbols", "commands", "close")
+
+
+def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    picker = getattr(ui, "picker", None)
+    if picker is None:
+        return
+    _input_dock(canvas, theme, translator, str(getattr(ui, "buffer", "")), y=MAIN_Y, height=58)
+
+    layer = getattr(picker, "layer", "letters")
+    items = list(getattr(picker, "items", []) or [])
+    index = int(getattr(picker, "index", 0))
+    tabs_y = MAIN_Y + 66
+    x = MARGIN
+    for name in _LAYER_ORDER:
+        label = sanitize_untrusted(
+            str(translator.t(f"keyboard.layers.{name}")), max_len=24
+        )
+        active = name == layer
+        width = canvas.text_width(label, "small") + 14
+        if active:
+            chamfer_fill(canvas, x, tabs_y, width, 24, 4, theme.cyan)
+            chamfer_fill(canvas, x + 1, tabs_y + 1, width - 2, 22, 3, theme.panel_alt)
+            canvas.draw_text(x + 7, tabs_y + 4, label, theme.cyan, "small")
+            canvas.fill_rect(x + 5, tabs_y + 22, width - 10, 2, theme.lime)
+        else:
+            chamfer_fill(canvas, x, tabs_y, width, 24, 4, theme.border)
+            chamfer_fill(canvas, x + 1, tabs_y + 1, width - 2, 22, 3, theme.panel_deep)
+            canvas.draw_text(x + 7, tabs_y + 4, label, theme.muted, "small")
+        x += width + 8
+
+    area_y = tabs_y + 34
+    area_bottom = MAIN_BOTTOM
+    area_h = area_bottom - area_y
+    area_w = WIDTH - 2 * MARGIN
+    if not items:
+        return
+    if layer in _GRID_COLUMNS:
+        cols = _GRID_COLUMNS[layer]
+        gap = 6
+        key_h = 42
+        cell_w = (area_w - (cols - 1) * gap) // cols
+        rows = (len(items) + cols - 1) // cols
+        grid_h = rows * key_h + max(0, rows - 1) * gap
+        start_x = MARGIN + (area_w - (cols * cell_w + (cols - 1) * gap)) // 2
+        start_y = area_y + max(0, (area_h - grid_h) // 2)
+        for position, item in enumerate(items):
+            row, col = divmod(position, cols)
+            kx = start_x + col * (cell_w + gap)
+            ky = start_y + row * (key_h + gap)
+            selected = position == index
+            border = theme.cyan if selected else theme.border
+            fill = theme.panel_alt if selected else theme.panel
+            panel(
+                canvas,
+                theme,
+                kx,
+                ky,
+                cell_w,
+                key_h,
+                border=border,
+                fill=fill,
+                cut=5,
+                thickness=2 if selected else 1,
+            )
+            if selected:
+                canvas.fill_rect(kx + 8, ky + 1, 14, 2, theme.lime)
+            label = sanitize_untrusted(str(item.label), max_len=24)
+            is_char = getattr(item, "kind", "") == "char"
+            font = "bold" if is_char and selected else "normal"
+            if not is_char:
+                font = "small"
+            text = fit_text(canvas, label, font, cell_w - 10)
+            text_w = canvas.text_width(text, font)
+            line_h = 17 if font == "small" else 20
+            canvas.draw_text(
+                kx + (cell_w - text_w) // 2,
+                ky + (key_h - line_h) // 2 + (1 if font == "small" else 0),
+                text,
+                theme.lime if selected else (theme.muted if not item.enabled else theme.row_text),
+                font,
+            )
+        return
+
+    # Single-column list: commands, recents and close/cancel actions.
+    row_h = 34
+    row_gap = 5
+    visible_rows = min(len(items), 6)
+    list_w = 520
+    start_x = (WIDTH - list_w) // 2
+    total_h = visible_rows * row_h + max(0, visible_rows - 1) * row_gap
+    start_y = area_y + max(0, (area_h - total_h) // 2)
+    first = 0 if index < visible_rows else index - visible_rows + 1
+    first = max(0, min(first, max(0, len(items) - visible_rows)))
+    for slot in range(visible_rows):
+        position = first + slot
+        if position >= len(items):
+            break
+        item = items[position]
+        selected = position == index
+        ry = start_y + slot * (row_h + row_gap)
+        panel(
+            canvas,
+            theme,
+            start_x,
+            ry,
+            list_w,
+            row_h,
+            border=theme.cyan if selected else theme.border,
+            fill=theme.panel_alt if selected else theme.panel,
+            cut=5,
+            thickness=2 if selected else 1,
+        )
+        if selected:
+            canvas.fill_rect(start_x + 8, ry + 1, 14, 2, theme.lime)
+        label = sanitize_untrusted(str(item.label), max_len=120)
+        centered = getattr(item, "kind", "") in ("close", "cancel")
+        if centered:
+            text = fit_text(canvas, label, "normal", list_w - 28)
+            text_w = canvas.text_width(text, "normal")
+            canvas.draw_text(
+                start_x + (list_w - text_w) // 2,
+                ry + (row_h - 20) // 2,
+                text,
+                theme.lime if selected else theme.row_text,
+                "normal",
+            )
+        else:
+            value = sanitize_untrusted(str(getattr(item, "value", "")), max_len=120)
+            right_w = 0
+            if getattr(item, "kind", "") == "command" and value and value != label:
+                right_w = canvas.text_width(value, "small") + 18
+            text = fit_text(canvas, label, "normal", list_w - 32 - right_w)
+            color = theme.faint if not item.enabled else (
+                theme.lime if selected else theme.row_text
+            )
+            canvas.draw_text(start_x + 16, ry + (row_h - 20) // 2, text, color, "normal")
+            if right_w:
+                right_text(
+                    canvas,
+                    start_x + list_w - 14,
+                    ry + (row_h - 17) // 2 + 1,
+                    fit_text(canvas, value, "small", right_w),
+                    theme.muted,
+                    "small",
+                )
+    if len(items) > visible_rows:
+        track_x = start_x + list_w + 8
+        track_y = start_y
+        track_h = total_h
+        canvas.fill_rect(track_x, track_y, 2, track_h, theme.panel_deep)
+        thumb_h = max(20, int(track_h * visible_rows / len(items)))
+        travel = track_h - thumb_h
+        thumb_y = track_y + int(travel * first / max(1, len(items) - visible_rows))
+        canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+        if first > 0:
+            canvas.draw_triangle(track_x + 1, track_y - 6, 5, "up", theme.cyan)
+        if first + visible_rows < len(items):
+            canvas.draw_triangle(
+                track_x + 1, track_y + track_h + 6, 5, "down", theme.cyan
+            )
+        indicator = str(
+            translator.t(
+                "keyboard.page_indicator",
+                pos=index + 1,
+                total=len(items),
+            )
+        )
+        right_text(canvas, WIDTH - MARGIN, tabs_y + 4, indicator, theme.muted, "small")
+
+
+# ---------------------------------------------------------------------------
+# Candidate selection with the system panel on the right
+# ---------------------------------------------------------------------------
+
+
+def _option_value(option: Any, name: str, default: Any = "") -> Any:
+    if isinstance(option, dict):
+        return option.get(name, default)
+    return getattr(option, name, default)
+
+
+def _format_meta(canvas: Canvas, option: Any, translator: Any) -> str:
+    region = sanitize_untrusted(str(_option_value(option, "region", "") or ""), max_len=40)
+    size_bytes = _option_value(option, "size_bytes", None)
+    if size_bytes is not None:
+        try:
+            size_text = human_size(int(size_bytes))
+        except (TypeError, ValueError):
+            size_text = str(translator.t("history.size_unknown"))
+    else:
+        size_text = str(translator.t("history.size_unknown"))
+    filename = str(_option_value(option, "filename", "") or "")
+    extension = ""
+    if filename:
+        base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        if "." in base:
+            extension = "." + base.rsplit(".", 1)[-1].lower()
+    parts = [part for part in (region or "—", size_text, extension) if part]
+    return " · ".join(parts)
+
+
+def draw_selection(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    options = list(getattr(ui, "selection_options", []) or [])
+    if not options:
+        title = sanitize_untrusted(
+            str(getattr(ui, "selection_title", "") or translator.t("selection.title")),
+            max_len=80,
+        )
+        canvas.draw_text(MARGIN, MAIN_Y, fit_text(canvas, title, "title", 300), theme.text, "title")
+        message = sanitize_untrusted(str(translator.t("selection.empty")), max_len=120)
+        canvas.draw_text(MARGIN, MAIN_Y + 42, message, theme.muted, "normal")
+        return
+    index = max(0, min(len(options) - 1, int(getattr(ui, "selection_index", 0))))
+    title = sanitize_untrusted(
+        str(getattr(ui, "selection_title", "") or translator.t("selection.title")),
+        max_len=80,
+    )
+    canvas.draw_text(MARGIN, 76, fit_text(canvas, title, "title", 270), theme.text, "title")
+    subtitle = sanitize_untrusted(str(translator.t("canvas.selection.subtitle")), max_len=120)
+    canvas.draw_text(MARGIN, 100, fit_text(canvas, subtitle, "small", 300), theme.muted, "small")
+    count_text = str(
+        translator.t("canvas.selection.index", pos=index + 1, total=len(options))
+    )
+    right_text(canvas, MARGIN + SELECTION_LIST_W, 83, count_text, theme.cyan, "small")
+
+    list_x = MARGIN
+    list_w = SELECTION_LIST_W
+    top = 122
+    visible = min(VISIBLE_CARDS, len(options))
+    window_start = int(getattr(ui, "selection_window_start", 0) or 0)
+    if index < window_start:
+        window_start = index
+    elif index >= window_start + visible:
+        window_start = index - visible + 1
+    window_start = max(0, min(window_start, max(0, len(options) - visible)))
+    if hasattr(ui, "selection_window_start"):
+        ui.selection_window_start = window_start
+    selected_card_cy = top + CARD_HEIGHT // 2
+    for slot in range(visible):
+        position = window_start + slot
+        if position >= len(options):
+            break
+        option = options[position]
+        cy = top + slot * (CARD_HEIGHT + CARD_GAP)
+        selected = position == index
+        if selected:
+            selected_card_cy = cy + CARD_HEIGHT // 2
+        panel(
+            canvas,
+            theme,
+            list_x,
+            cy,
+            list_w,
+            CARD_HEIGHT,
+            border=theme.cyan if selected else theme.border,
+            fill=theme.panel_alt if selected else theme.panel,
+            cut=7,
+            thickness=2 if selected else 1,
+        )
+        if selected:
+            canvas.fill_rect(list_x + 2, cy + 2, 4, CARD_HEIGHT - 4, theme.cyan)
+            canvas.fill_rect(list_x + 2, cy + 2, 4, 12, theme.lime)
+        badge_x = list_x + 16
+        badge_y = cy + 14
+        badge_fill = theme.lime if selected else theme.panel_deep
+        badge_border = theme.lime if selected else theme.border_hi
+        chamfer_fill(canvas, badge_x, badge_y, 26, 26, 5, badge_border)
+        chamfer_fill(canvas, badge_x + 1, badge_y + 1, 24, 24, 4, badge_fill)
+        number = str(_option_value(option, "index", position + 1))
+        number_w = canvas.text_width(number, "bold")
+        canvas.draw_text(
+            badge_x + (26 - number_w) // 2,
+            badge_y + 3,
+            number,
+            theme.bg if selected else theme.cyan,
+            "bold",
+        )
+        title_text = sanitize_untrusted(
+            str(_option_value(option, "title", "") or ""), max_len=300
+        )
+        title_text = fit_text(canvas, title_text, "bold", list_w - 64)
+        canvas.draw_text(
+            list_x + 52,
+            cy + 6,
+            title_text,
+            theme.text if selected else theme.row_text,
+            "bold",
+        )
+        meta = _format_meta(canvas, option, translator)
+        canvas.draw_text(
+            list_x + 52,
+            cy + 29,
+            fit_text(canvas, meta, "small", list_w - 64),
+            theme.row_text if selected else theme.muted,
+            "small",
+        )
+
+    if len(options) > visible:
+        track_x = list_x + list_w - 8
+        track_y = top + 2
+        track_h = visible * CARD_HEIGHT + (visible - 1) * CARD_GAP - 4
+        canvas.fill_rect(track_x, track_y, 2, track_h, theme.panel_deep)
+        thumb_h = max(22, int(track_h * visible / len(options)))
+        travel = max(1, track_h - thumb_h)
+        thumb_y = track_y + int(
+            travel * window_start / max(1, len(options) - visible)
+        )
+        canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+        if window_start > 0:
+            canvas.draw_triangle(track_x + 1, track_y - 7, 5, "up", theme.cyan)
+        if window_start + visible < len(options):
+            canvas.draw_triangle(
+                track_x + 1, track_y + track_h + 7, 5, "down", theme.cyan
+            )
+
+    # Signal beam from the selected card to the system panel on the right.
+    beam_y = selected_card_cy
+    canvas.fill_rect(list_x + list_w, beam_y - 1, 6, 2, theme.cyan)
+    canvas.fill_rect(list_x + list_w + 6, beam_y - 1, 4, 2, theme.magenta)
+    canvas.fill_rect(list_x + list_w + 10, beam_y - 1, 3, 2, theme.lime)
+    canvas.fill_polygon(
+        [
+            (list_x + list_w + 10, beam_y - 4),
+            (list_x + list_w + 15, beam_y),
+            (list_x + list_w + 10, beam_y + 4),
+        ],
+        theme.cyan,
+    )
+
+    option = options[index]
+    system = sanitize_untrusted(
+        str(_option_value(option, "system", "") or ""), max_len=32
+    ).strip()
+    _draw_system_panel(
+        canvas,
+        theme,
+        translator,
+        ui,
+        option,
+        system,
+        SELECTION_PANEL_X,
+        SELECTION_PANEL_Y,
+        SELECTION_PANEL_W,
+        SELECTION_PANEL_H,
+    )
+
+
+def _draw_system_panel(
+    canvas: Canvas,
+    theme: Theme,
+    translator: Any,
+    ui: Any,
+    option: Any,
+    system: str,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+) -> None:
+    panel(
+        canvas,
+        theme,
+        x,
+        y,
+        w,
+        h,
+        accent=theme.magenta,
+        fill=theme.panel,
+        border=theme.border_hi,
+        cut=10,
+    )
+    inner_x = x + 12
+    inner_w = w - 24
+    canvas.set_clip(x + 2, y + 2, w - 4, h - 4)
+    label = sanitize_untrusted(
+        str(translator.t("confirm.labels.system")), max_len=32
+    )
+    canvas.draw_text(inner_x, y + 10, label, theme.muted, "small")
+    code = sanitize_untrusted(system.upper(), max_len=24) or "—"
+    code_font = "bold"
+    for candidate in ("huge", "title", "bold"):
+        if canvas.text_width(code, candidate) <= inner_w:
+            code_font = candidate
+            break
+    else:
+        code = fit_text(canvas, code, "bold", inner_w)
+    code_y = y + 28
+    canvas.draw_text(inner_x + 2, code_y + 2, code, theme.magenta_dim, code_font)
+    canvas.draw_text(inner_x, code_y, code, theme.cyan, code_font)
+    code_h = {"huge": 40, "title": 25, "bold": 20}[code_font]
+    cursor_y = code_y + code_h
+    canvas.fill_rect(inner_x, cursor_y, 44, 3, theme.lime)
+    canvas.fill_rect(inner_x + 46, cursor_y, 18, 3, theme.magenta)
+    cursor_y += 9
+    if system:
+        display = sanitize_untrusted(system_display_name(system), max_len=120)
+        if display.casefold() != system.casefold():
+            for line in wrap_text(canvas, display, "small", inner_w, max_lines=2):
+                canvas.draw_text(inner_x, cursor_y, line, theme.row_text, "small")
+                cursor_y += 17
+            cursor_y += 4
+    canvas.hline(inner_x, cursor_y, inner_w, theme.border)
+    cursor_y += 9
+
+    region = sanitize_untrusted(
+        str(_option_value(option, "region", "") or ""), max_len=40
+    ) or "—"
+    size_bytes = _option_value(option, "size_bytes", None)
+    if size_bytes is not None:
+        try:
+            size_text = human_size(int(size_bytes))
+        except (TypeError, ValueError):
+            size_text = str(translator.t("history.size_unknown"))
+    else:
+        size_text = str(translator.t("history.size_unknown"))
+
+    col_w = inner_w // 2
+    canvas.draw_text(
+        inner_x,
+        cursor_y,
+        sanitize_untrusted(str(translator.t("confirm.labels.region")), max_len=32),
+        theme.muted,
+        "small",
+    )
+    canvas.draw_text(
+        inner_x + col_w,
+        cursor_y,
+        sanitize_untrusted(str(translator.t("confirm.labels.size")), max_len=32),
+        theme.muted,
+        "small",
+    )
+    cursor_y += 15
+    canvas.draw_text(
+        inner_x,
+        cursor_y,
+        fit_text(canvas, region, "bold", col_w - 6),
+        theme.text,
+        "bold",
+    )
+    canvas.draw_text(
+        inner_x + col_w,
+        cursor_y,
+        fit_text(canvas, size_text, "bold", inner_w - col_w),
+        theme.text,
+        "bold",
+    )
+    cursor_y += 24
+    canvas.hline(inner_x, cursor_y - 4, inner_w, theme.panel_alt)
+    cursor_y += 2
+
+    filename = sanitize_untrusted(
+        str(_option_value(option, "filename", "") or ""), max_len=240
+    )
+    folder = ""
+    if system:
+        paths = getattr(getattr(ui, "cfg", None), "paths", None)
+        roms_root = str(getattr(paths, "roms_root", "/userdata/roms") or "/userdata/roms")
+        folder = roms_root.rstrip("/") + "/" + system.lower()
+    source = sanitize_untrusted(
+        str(_option_value(option, "source", "") or ""), max_len=120
+    )
+
+    def draw_field(label_key: str, value: str, value_font: str = "small") -> None:
+        nonlocal cursor_y
+        if cursor_y + 18 > y + h - 8:
+            return
+        label_text = sanitize_untrusted(str(translator.t(label_key)), max_len=32)
+        canvas.draw_text(inner_x, cursor_y, label_text, theme.muted, "small")
+        cursor_y += 15
+        available = y + h - 8 - cursor_y
+        max_lines = max(1, available // (20 if value_font == "normal" else 17))
+        lines = wrap_text(canvas, value or "—", value_font, inner_w, max_lines=max_lines)
+        for line in lines:
+            if cursor_y + 17 > y + h - 6:
+                break
+            canvas.draw_text(
+                inner_x, cursor_y, line, theme.row_text, value_font
+            )
+            cursor_y += 20 if value_font == "normal" else 17
+        cursor_y += 6
+
+    draw_field("confirm.labels.filename", filename, "small")
+    draw_field("canvas.selection.folder", folder, "small")
+    draw_field("confirm.labels.source", source, "small")
+    canvas.reset_clip()
+
+
+# ---------------------------------------------------------------------------
+# Confirmation
+# ---------------------------------------------------------------------------
+
+
+def draw_confirm(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    details = getattr(ui, "confirmation", None)
+    if details is None:
+        return
+    panel(canvas, theme, MARGIN, 76, WIDTH - 2 * MARGIN, 344, accent=theme.lime, cut=11)
+    inner_x = MARGIN + 16
+    inner_w = WIDTH - 2 * MARGIN - 32
+    kind = str(getattr(details, "kind", "download") or "download")
+    kind_key = "confirm.kind_local_file" if kind == "local_file" else "confirm.kind_download"
+    kind_text = sanitize_untrusted(str(translator.t(kind_key)), max_len=40)
+    kind_w = chip(canvas, theme, inner_x, 88, kind_text, theme.cyan)
+    prompt = sanitize_untrusted(str(translator.t("confirm.prompt")), max_len=120)
+    canvas.draw_text(inner_x + kind_w + 10, 90, prompt, theme.muted, "small")
+
+    title_value = (
+        str(getattr(details, "title", "") or "")
+        or str(getattr(details, "filename", "") or "")
+        or str(translator.t("confirm.title"))
+    )
+    title_text = sanitize_untrusted(title_value, max_len=400)
+    title_lines = wrap_text(canvas, title_text, "title", inner_w - 4, max_lines=2)
+    title_y = 112
+    for line in title_lines:
+        canvas.draw_text(inner_x, title_y, line, theme.text, "title")
+        title_y += 26
+    divider_y = title_y + 2
+    canvas.hline(inner_x, divider_y, inner_w, theme.border)
+    details_top = divider_y + 9
+    col_gap = 18
+    left_x = inner_x
+    left_w = 348
+    right_x = inner_x + left_w + col_gap
+    right_w = inner_w - left_w - col_gap
+    canvas.vline(inner_x + left_w + col_gap // 2, details_top, 168, theme.panel_alt)
+
+    canvas.set_clip(inner_x, details_top, inner_w, 330 - details_top)
+
+    def inline_rows(
+        x: int,
+        width: int,
+        rows: Sequence[tuple[str, str]],
+        start_y: int,
+        value_font: str = "normal",
+        label_w: int = 80,
+    ) -> int:
+        y = start_y
+        for label_key, value in rows:
+            label = sanitize_untrusted(str(translator.t(label_key)), max_len=32)
+            canvas.draw_text(x, y + 2, label, theme.muted, "small")
+            value_x = x + label_w
+            value_w = max(24, width - label_w)
+            lines = wrap_text(canvas, value or "—", value_font, value_w)
+            line_h = 20 if value_font == "normal" else 17
+            for line in lines:
+                canvas.draw_text(x + label_w, y, line, theme.row_text, value_font)
+                y += line_h
+            y += 4
+        return y
+
+    size_bytes = getattr(details, "size_bytes", None)
+    if size_bytes is not None:
+        try:
+            size_text = human_size(int(size_bytes))
+        except (TypeError, ValueError):
+            size_text = str(translator.t("history.size_unknown"))
+    else:
+        size_text = str(translator.t("history.size_unknown"))
+    system = str(getattr(details, "system", "") or "")
+    left_rows = [
+        ("confirm.labels.system", system_label(system) if system else "—"),
+        ("confirm.labels.region", str(getattr(details, "region", "") or "—")),
+        ("confirm.labels.size", size_text),
+        ("confirm.labels.filename", str(getattr(details, "filename", "") or "—")),
+        ("confirm.labels.source", str(getattr(details, "source", "") or "—")),
+    ]
+    left_end = inline_rows(left_x, left_w, left_rows, details_top + 2, "normal", 78)
+
+    space = getattr(details, "space", None)
+
+    def _space_int(name: str) -> int | None:
+        value = None
+        if space is not None:
+            if isinstance(space, dict):
+                value = space.get(name)
+            else:
+                value = getattr(space, name, None)
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    free_bytes = _space_int("free_bytes")
+    dest = str(getattr(details, "dest_dir", "") or "—")
+    right_rows: list[tuple[str, str]] = [
+        ("confirm.labels.destination", dest),
+    ]
+    if free_bytes is not None:
+        right_rows.append(("confirm.labels.free_space", human_size(free_bytes)))
+        consumed = int(size_bytes) if isinstance(size_bytes, int) else 0
+        remaining = max(0, free_bytes - consumed)
+        right_rows.append(("confirm.labels.remaining", human_size(remaining)))
+    right_y = details_top + 2
+    for label_key, value in right_rows:
+        label = sanitize_untrusted(str(translator.t(label_key)), max_len=40)
+        canvas.draw_text(right_x, right_y, label, theme.muted, "small")
+        right_y += 16
+        for line in wrap_text(canvas, value or "—", "small", right_w):
+            canvas.draw_text(right_x, right_y, line, theme.row_text, "small")
+            right_y += 17
+        right_y += 5
+    canvas.reset_clip()
+
+    # Warnings strip.
+    warnings = list(getattr(ui, "_rendered_warnings", []) or [])
+    warn_y = 330
+    warn_h = 58
+    if warnings:
+        panel(
+            canvas,
+            theme,
+            inner_x,
+            warn_y,
+            inner_w,
+            warn_h,
+            border=theme.amber,
+            fill=mix(theme.panel_deep, theme.amber, 0.08),
+            cut=6,
+        )
+        label = sanitize_untrusted(
+            str(translator.t("confirm.labels.warnings")), max_len=32
+        )
+        canvas.draw_text(inner_x + 10, warn_y + 5, label, theme.amber, "small")
+        y = warn_y + 22
+        max_lines = 2
+        shown = 0
+        for warning in warnings:
+            if shown >= max_lines:
+                break
+            clean = sanitize_untrusted(str(warning), max_len=300)
+            for line in wrap_text(canvas, f"- {clean}", "small", inner_w - 20):
+                if shown >= max_lines:
+                    break
+                canvas.draw_text(inner_x + 10, y, line, theme.row_text, "small")
+                y += 16
+                shown += 1
+            if shown >= max_lines and len(warnings) > 1:
+                break
+    else:
+        label = sanitize_untrusted(
+            str(translator.t("confirm.labels.warnings")), max_len=32
+        )
+        canvas.draw_text(
+            inner_x,
+            warn_y + 16,
+            f"{label}: {translator.t('confirm.no_warnings')}",
+            theme.muted,
+            "small",
+        )
+    legal = sanitize_untrusted(str(translator.t("help.notes.download")), max_len=120)
+    canvas.draw_text(
+        inner_x,
+        397,
+        fit_text(canvas, legal, "small", inner_w),
+        theme.muted,
+        "small",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Busy / download progress
+# ---------------------------------------------------------------------------
+
+
+def _progress_values(activity: Any, progress: Any) -> dict[str, Any]:
+    def field(obj: Any, *names: str) -> Any:
+        if obj is None:
+            return None
+        if isinstance(obj, dict):
+            for name in names:
+                if name in obj and obj[name] is not None:
+                    return obj[name]
+            return None
+        for name in names:
+            value = getattr(obj, name, None)
+            if value is not None:
+                return value
+        return None
+
+    def as_int(value: Any) -> int | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    downloaded = as_int(field(progress, "downloaded_bytes", "downloaded")) or 0
+    total = as_int(field(progress, "total_bytes", "total"))
+    if total is not None and total <= 0:
+        total = None
+    speed_raw = field(progress, "speed_bps", "speed")
+    try:
+        speed = float(speed_raw or 0.0)
+    except (TypeError, ValueError):
+        speed = 0.0
+    eta_raw = field(progress, "eta_s", "eta")
+    try:
+        eta = float(eta_raw) if eta_raw is not None else None
+    except (TypeError, ValueError):
+        eta = None
+    percent = field(progress, "percent")
+    try:
+        percent_value = int(percent) if percent is not None else None
+    except (TypeError, ValueError):
+        percent_value = None
+    if percent_value is None and total:
+        percent_value = int(downloaded * 100 / total)
+    if percent_value is not None:
+        percent_value = max(0, min(100, percent_value))
+    return {
+        "downloaded": downloaded,
+        "total": total,
+        "speed": speed,
+        "eta": eta,
+        "percent": percent_value,
+    }
+
+
+def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float) -> None:
+    panel(canvas, theme, MARGIN, 76, WIDTH - 2 * MARGIN, 344, accent=theme.magenta, cut=11)
+    inner_x = MARGIN + 20
+    inner_w = WIDTH - 2 * MARGIN - 40
+    activity = getattr(ui, "busy_activity", None)
+    progress = getattr(ui, "busy_progress", None)
+    cancel_requested = bool(getattr(ui, "cancel_requested", False))
+
+    if cancel_requested:
+        activity_text = str(translator.t("busy.cancelling"))
+    elif isinstance(activity, str) and activity.startswith("busy."):
+        activity_text = str(translator.t(activity))
+    else:
+        activity_text = str(activity or translator.t("busy.working"))
+    activity_text = sanitize_untrusted(activity_text, max_len=120)
+
+    values = _progress_values(activity, progress)
+    percent = values["percent"]
+    if isinstance(progress, str) and progress.strip():
+        activity_text = sanitize_untrusted(progress, max_len=200)
+        percent = None
+
+    title_width = inner_w - (120 if percent is not None else 0)
+    canvas.draw_text(
+        inner_x,
+        112,
+        fit_text(canvas, activity_text, "title", max(120, title_width)),
+        theme.amber if cancel_requested else theme.cyan,
+        "title",
+    )
+    if percent is not None:
+        percent_text = str(translator.t("progress.percent", percent=percent))
+        canvas.draw_text(
+            WIDTH - MARGIN - 20 - canvas.text_width(percent_text, "huge"),
+            100,
+            percent_text,
+            theme.lime,
+            "huge",
+        )
+
+    bar_x = inner_x
+    bar_y = 176
+    bar_w = inner_w
+    bar_h = 32
+    panel(canvas, theme, bar_x, bar_y, bar_w, bar_h, fill=theme.panel_deep, border=theme.border, cut=5)
+    inner_bar_x = bar_x + 6
+    inner_bar_y = bar_y + 6
+    inner_bar_w = bar_w - 12
+    inner_bar_h = bar_h - 12
+    seg_w = 10
+    seg_gap = 3
+    count = max(1, (inner_bar_w + seg_gap) // (seg_w + seg_gap))
+    if cancel_requested:
+        filled = 0
+    elif percent is not None:
+        filled = int(round(count * percent / 100.0))
+    else:
+        filled = 0
+    if percent is not None:
+        for i in range(count):
+            sx = inner_bar_x + i * (seg_w + seg_gap)
+            if sx + seg_w > inner_bar_x + inner_bar_w:
+                break
+            if i < filled:
+                color = mix(theme.cyan, theme.magenta, i / max(1, count - 1))
+                canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, color)
+            else:
+                canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, theme.panel_alt)
+    else:
+        # Indeterminate marquee: a moving block of segments.
+        span = 10
+        lead = int((now * 14.0) % max(1, count + span)) - span
+        for i in range(count):
+            sx = inner_bar_x + i * (seg_w + seg_gap)
+            if sx + seg_w > inner_bar_x + inner_bar_w:
+                break
+            color = theme.panel_alt
+            if lead <= i < lead + span:
+                color = mix(theme.cyan, theme.magenta, (i - lead) / max(1, span - 1))
+            canvas.fill_rect(sx, inner_bar_y, seg_w, inner_bar_h, color)
+
+    # Statistics row.
+    stats: list[tuple[str, str]] = []
+    if values["downloaded"] or values["total"]:
+        if values["total"]:
+            received = (
+                f"{human_size(values['downloaded'])} / {human_size(values['total'])}"
+            )
+        else:
+            received = human_size(values["downloaded"])
+        stats.append((str(translator.t("canvas.progress.received")), received))
+    if values["speed"]:
+        stats.append(
+            (
+                str(translator.t("canvas.progress.speed")),
+                str(
+                    translator.t(
+                        "progress.speed", speed=human_size(int(values["speed"]))
+                    )
+                ),
+            )
+        )
+    if values["eta"] is not None:
+        seconds = int(max(0.0, values["eta"]))
+        eta_text = str(translator.t("progress.eta_seconds", seconds=seconds))
+        stats.append((str(translator.t("canvas.progress.eta")), eta_text))
+    if stats:
+        visible_stats = stats[:3]
+        col_w = inner_w // len(visible_stats)
+        for i, (label, value) in enumerate(visible_stats):
+            sx = inner_x + i * col_w
+            if i:
+                canvas.vline(sx - 8, 242, 54, theme.border)
+            canvas.draw_text(
+                sx,
+                244,
+                fit_text(canvas, sanitize_untrusted(label, max_len=40), "small", col_w - 16),
+                theme.muted,
+                "small",
+            )
+            canvas.draw_text(
+                sx,
+                266,
+                fit_text(canvas, sanitize_untrusted(value, max_len=48), "bold", col_w - 16),
+                theme.text,
+                "bold",
+            )
+    else:
+        message = sanitize_untrusted(str(translator.t("busy.working")), max_len=120)
+        canvas.draw_text(inner_x, 260, message, theme.muted, "normal")
+
+    # Oscilloscope-style data trace along the bottom of the panel.
+    trace_base = 356
+    previous: tuple[int, int] | None = None
+    for offset in range(0, inner_w, 4):
+        wave = int(
+            8.0 * math.sin(offset / 17.0 + now * 1.7)
+            + 3.0 * math.sin(offset / 6.0 - now * 2.4)
+        )
+        px = inner_x + offset
+        py = trace_base + wave
+        if previous is not None:
+            ratio = offset / max(1, inner_w)
+            color = mix(theme.cyan_dim, theme.magenta_dim, ratio)
+            canvas.line(previous[0], previous[1], px, py, color, 1)
+        previous = (px, py)
+    pulse_x = inner_x + int((now * 46.0) % max(1, inner_w))
+    canvas.fill_rect(pulse_x, trace_base - 14, 2, 28, theme.cyan_dim)
+    canvas.fill_rect(pulse_x - 2, trace_base - 2, 6, 4, theme.lime)
+
+
+# ---------------------------------------------------------------------------
+# Scrollable information panels (help, systems, history, space)
+# ---------------------------------------------------------------------------
+
+_INFO_STYLES = {
+    "title": ("title", "text"),
+    "heading": ("bold", "cyan"),
+    "body": ("normal", "row_text"),
+    "muted": ("small", "muted"),
+    "label": ("small", "muted"),
+    "value": ("normal", "text"),
+    "accent": ("bold", "violet"),
+    "warn": ("small", "amber"),
+    "ok": ("small", "lime"),
+    "command": ("normal", "row_text"),
+}
+
+
+def draw_info(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    info = getattr(ui, "info_panel", None)
+    if not info:
+        return
+    panel(canvas, theme, MARGIN, 76, WIDTH - 2 * MARGIN, 344, accent=theme.cyan, cut=11)
+    inner_x = MARGIN + 16
+    inner_w = WIDTH - 2 * MARGIN - 32
+    title = sanitize_untrusted(str(info.get("title", "")), max_len=120)
+    canvas.draw_text(inner_x, 86, fit_text(canvas, title, "title", inner_w), theme.cyan, "title")
+    canvas.hline(inner_x, 114, inner_w, theme.border)
+
+    rows = list(info.get("rows", []) or [])
+    area_top = 122
+    area_bottom = 408
+    area_h = area_bottom - area_top
+    rendered: list[tuple[str, str]] = []
+    for style, text in rows:
+        font, _color_name = _INFO_STYLES.get(style, ("normal", "row_text"))
+        clean = sanitize_untrusted(str(text), max_len=600)
+        if not clean:
+            rendered.append((style, ""))
+            continue
+        for line in wrap_text(canvas, clean, font, inner_w):
+            rendered.append((style, line))
+    line_heights = {"title": 26, "heading": 22, "body": 20, "value": 20, "command": 20, "muted": 17, "label": 17, "accent": 20, "warn": 18, "ok": 18}
+    total_h = sum(line_heights.get(style, 20) + 2 for style, _ in rendered)
+    max_scroll = max(0, total_h - area_h)
+    scroll = int(info.get("scroll", 0) or 0)
+    scroll = max(0, min(max_scroll, scroll))
+    info["scroll"] = scroll
+    offsets: list[int] = []
+    y = 0
+    for style, _line in rendered:
+        offsets.append(y)
+        y += line_heights.get(style, 20) + 2
+    canvas.set_clip(MARGIN + 2, area_top, WIDTH - 2 * MARGIN - 4, area_h)
+    for position, (style, line) in enumerate(rendered):
+        line_y = area_top + offsets[position] - scroll
+        line_h = line_heights.get(style, 20)
+        if line_y + line_h < area_top or line_y > area_bottom:
+            continue
+        if not line:
+            continue
+        font, color_name = _INFO_STYLES.get(style, ("normal", "row_text"))
+        color = getattr(theme, color_name)
+        if style == "label":
+            color = theme.muted
+        elif style == "muted":
+            color = theme.muted
+        canvas.draw_text(inner_x, line_y, line, color, font)
+    canvas.reset_clip()
+    if max_scroll > 0:
+        track_x = WIDTH - MARGIN - 8
+        canvas.fill_rect(track_x, area_top, 2, area_h, theme.panel_deep)
+        thumb_h = max(24, int(area_h * area_h / total_h))
+        travel = area_h - thumb_h
+        thumb_y = area_top + int(travel * scroll / max_scroll)
+        canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+
+
+# ---------------------------------------------------------------------------
+# Frame entry point
+# ---------------------------------------------------------------------------
+
+
+def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
+    theme = THEME
+    translator = ui.translator
+    current = 0.0
+    if now is None:
+        clock = getattr(ui, "clock", None)
+        try:
+            current = float(clock()) if callable(clock) else 0.0
+        except Exception:
+            current = 0.0
+    else:
+        current = float(now)
+    _draw_background(canvas, theme)
+    draw_header(canvas, theme, translator, getattr(ui, "disk_usage_percent", None))
+    if getattr(ui, "busy", False):
+        draw_busy(canvas, theme, translator, ui, current)
+    elif getattr(ui, "confirm_active", False):
+        draw_confirm(canvas, theme, translator, ui)
+    elif getattr(ui, "selection_active", False):
+        draw_selection(canvas, theme, translator, ui)
+    elif getattr(ui, "keyboard_open", False):
+        draw_keyboard(canvas, theme, translator, ui)
+    elif getattr(ui, "info_panel", None):
+        draw_info(canvas, theme, translator, ui)
+    else:
+        draw_home(canvas, theme, translator, ui)
+    draw_hints(canvas, theme, translator, ui)
+    canvas.reset_clip()
+
+
+__all__ = [
+    "HEIGHT",
+    "WIDTH",
+    "fit_text",
+    "render_ui",
+    "system_display_name",
+    "system_label",
+    "wrap_text",
+]
