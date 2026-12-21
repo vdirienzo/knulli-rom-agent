@@ -562,11 +562,35 @@ def _reader_eof(reader: Any) -> bool:
     return bool(getattr(reader, "eof", False))
 
 
+_COMMON_SYSTEMS = (
+    "fbneo",
+    "mame",
+    "nes",
+    "snes",
+    "gb",
+    "gba",
+    "n64",
+    "megadrive",
+    "segacd",
+    "dreamcast",
+    "psx",
+    "psp",
+    "neogeo",
+)
+_SYSTEM_CONFIDENCE_THRESHOLD = 0.5
+
+
 def _close_modals(ui: Any) -> None:
     close_keyboard = getattr(ui, "close_keyboard", None)
     if callable(close_keyboard):
         try:
             close_keyboard()
+        except Exception:
+            pass
+    close_system_dropdown = getattr(ui, "close_system_dropdown", None)
+    if callable(close_system_dropdown) and getattr(ui, "system_dropdown_open", False):
+        try:
+            close_system_dropdown(cancel=True)
         except Exception:
             pass
     if getattr(ui, "confirm_active", False):
@@ -723,7 +747,7 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
 
 
 def _ask_system(ui: Any, translator: Any, systems: Mapping[str, Any], Option: Any) -> str | None:
-    common = ["snes", "megadrive", "psx", "psp", "dreamcast", "segacd", "gba", "nes", "n64", "mame", "fbneo", "neogeo"]
+    common = list(_COMMON_SYSTEMS)
     names = [name for name in common if name in systems and bool(getattr(systems[name], "downloadable", True))]
     if not names:
         names = [name for name in sorted(systems) if bool(getattr(systems[name], "downloadable", True))][:12]
@@ -749,6 +773,241 @@ def _ask_system(ui: Any, translator: Any, systems: Mapping[str, Any], Option: An
     if 0 <= pos < len(names):
         return names[pos]
     return None
+
+
+def _downloadable_system(system: Any, systems: Mapping[str, Any]) -> str | None:
+    if not isinstance(system, str) or not system.strip():
+        return None
+    from core.systems import normalize_system_name
+
+    canonical = normalize_system_name(system, systems)
+    if canonical is None:
+        return None
+    info = systems.get(canonical)
+    if info is None or not bool(getattr(info, "downloadable", True)):
+        return None
+    return canonical
+
+
+def _detected_system_suggestions(detection: Any, systems: Mapping[str, Any]) -> list[str]:
+    ranked: list[tuple[str, float, int]] = []
+    order: dict[str, int] = {}
+
+    def add(name: Any, confidence: Any = 0.0) -> None:
+        canonical = _downloadable_system(name, systems)
+        if canonical is None:
+            return
+        try:
+            value = float(confidence or 0.0)
+        except (TypeError, ValueError):
+            value = 0.0
+        if canonical in order:
+            index = order[canonical]
+            existing_name, existing_confidence, existing_order = ranked[index]
+            if value > existing_confidence:
+                ranked[index] = (existing_name, value, existing_order)
+            return
+        order[canonical] = len(ranked)
+        ranked.append((canonical, value, len(ranked)))
+
+    if detection is not None:
+        add(
+            getattr(detection, "system", None),
+            getattr(detection, "confidence", 0.0),
+        )
+        for alternative in getattr(detection, "alternatives", None) or []:
+            if isinstance(alternative, Mapping):
+                add(
+                    alternative.get("system"),
+                    alternative.get("confidence", 0.0),
+                )
+            else:
+                add(
+                    getattr(alternative, "system", None),
+                    getattr(alternative, "confidence", 0.0),
+                )
+    ranked.sort(key=lambda item: (-item[1], item[2]))
+    suggestions = [name for name, _confidence, _order in ranked]
+    for name in _COMMON_SYSTEMS:
+        canonical = _downloadable_system(name, systems)
+        if canonical is not None and canonical not in suggestions:
+            suggestions.append(canonical)
+    if not suggestions:
+        for name in sorted(systems):
+            canonical = _downloadable_system(name, systems)
+            if canonical is not None and canonical not in suggestions:
+                suggestions.append(canonical)
+            if len(suggestions) >= 12:
+                break
+    return suggestions
+
+
+def _resolve_direct_system(
+    title: str,
+    manual_system: Any,
+    explicit_system: Any,
+    ctx: Any,
+    ui: Any,
+    translator: Any,
+    Option: Any,
+) -> tuple[str | None, bool]:
+    """Resolve the system for a search-first request; return (system, eof)."""
+    from tools.system_detector import detect_system
+
+    systems = ctx.systems
+    if isinstance(manual_system, str) and manual_system.strip():
+        canonical = _downloadable_system(manual_system, systems)
+        if canonical is None:
+            ui.print_transcript(
+                _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+            )
+        return canonical, False
+    if isinstance(explicit_system, str) and explicit_system.strip():
+        canonical = _downloadable_system(explicit_system, systems)
+        if canonical is None:
+            ui.print_transcript(
+                _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+            )
+        return canonical, False
+    detection = detect_system(title, systems)
+    top = _downloadable_system(getattr(detection, "system", None), systems)
+    try:
+        confidence = float(getattr(detection, "confidence", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    if top is not None and confidence >= _SYSTEM_CONFIDENCE_THRESHOLD:
+        return top, False
+    suggestions = _detected_system_suggestions(detection, systems)
+    choose = getattr(ui, "choose_system", None)
+    if callable(choose):
+        try:
+            chosen = choose(
+                suggestions,
+                title=_translator_message(
+                    translator, "canvas.home.system_title", "Choose system"
+                ),
+            )
+        except Exception:
+            chosen = None
+        if not isinstance(chosen, str) or not chosen.strip():
+            return None, _reader_eof(getattr(ui, "key_reader", None))
+        canonical = _downloadable_system(chosen, systems)
+        if canonical is None:
+            ui.print_transcript(
+                _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+            )
+        return canonical, False
+    system = _ask_system(ui, translator, systems, Option)
+    if not system:
+        return None, _reader_eof(getattr(ui, "key_reader", None))
+    canonical = _downloadable_system(system, systems)
+    if canonical is None:
+        ui.print_transcript(
+            _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+        )
+    return canonical, False
+
+
+def _search_direct_title(
+    ctx: Any,
+    registry: Mapping[str, Any],
+    ui: Any,
+    translator: Any,
+    Option: Any,
+    *,
+    title: str,
+    system: str,
+    region: str | None,
+) -> bool:
+    info = ctx.systems.get(system)
+    if info is None or not bool(getattr(info, "downloadable", True)):
+        ui.print_transcript(
+            _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+        )
+        return False
+    ui.print_transcript(
+        _translator_message(
+            translator,
+            "local.searching_title",
+            f"Searching {title} ({system})...",
+            title=title,
+            system=system,
+        )
+    )
+    result = registry["search_roms"](query=title, system=system, region=region)
+    if "error" in result:
+        code = str(result.get("error"))
+        ui.print_transcript(
+            _translator_message(translator, f"errors.tool.{code}", str(result.get("hint") or code))
+        )
+        return False
+    if int(result.get("count", 0)) <= 0:
+        ui.print_transcript(_translator_message(translator, "local.no_results", "No good results found."))
+        return False
+    predictor = getattr(ctx, "predictor", None)
+    if predictor is not None:
+        for candidate in ctx.provenance.get_pending():
+            try:
+                predictor.learn_from_title(getattr(candidate, "title", ""))
+            except Exception:
+                pass
+    return _selection_flow(ctx, registry, ui, translator, Option)
+
+
+def _run_direct_search_flow(
+    text: str,
+    ctx: Any,
+    registry: Mapping[str, Any],
+    ui: Any,
+    translator: Any,
+    Option: Any,
+) -> bool:
+    """Search-first SDL route: plain titles need no verb and bypass the LLM."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    from core.intent import parse_intent
+
+    raw = text.strip()
+    turn_id = getattr(ctx, "turn_id", "")
+    urls = ctx.provenance.get_user_urls(turn_id) if turn_id else []
+    intent = parse_intent(raw, ctx.systems, getattr(ctx, "keywords", {}))
+    action = getattr(intent, "action", None)
+    title = getattr(intent, "title", None)
+    explicit_system = getattr(intent, "system", None) if action in ("search", "download") else None
+    region = getattr(intent, "region", None) if action in ("search", "download") else None
+    manual_system = getattr(ui, "selected_system", None)
+    if urls:
+        url = urls[0]
+        detect_text = title if isinstance(title, str) and title.strip() else url
+        system, eof = _resolve_direct_system(
+            detect_text, manual_system, explicit_system, ctx, ui, translator, Option
+        )
+        if system is None:
+            return eof
+        result = registry["download_rom"](url=url, system=system)
+        _print_tool_result(ui, translator, result)
+        return False
+    if action in ("search", "download") and isinstance(title, str) and title.strip():
+        search_title = title.strip()
+    else:
+        search_title = raw
+        region = None
+        explicit_system = None
+    system, eof = _resolve_direct_system(
+        search_title, manual_system, explicit_system, ctx, ui, translator, Option
+    )
+    if system is None:
+        return eof
+    return _search_direct_title(
+        ctx,
+        registry,
+        ui,
+        translator,
+        Option,
+        title=search_title,
+        system=system,
+        region=region,
+    )
 
 
 def _run_local_flow(
@@ -1020,6 +1279,8 @@ def run_app(
                         keywords=keywords,
                         commands=command_entries(),
                         recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                        history_records_fn=lambda: state_store.load_history(),
+                        systems=systems,
                         input_enabled=True,
                         predictor=predictor,
                         clock=clock if callable(clock) else time.monotonic,
@@ -1270,7 +1531,12 @@ def run_app(
                     _download_candidate(ctx, registry, ui, translator, selected)
                     continue
             handled = False
-            if agent is not None:
+            if getattr(ui, "direct_search", False):
+                eof = _run_direct_search_flow(text, ctx, registry, ui, translator, Option)
+                if eof:
+                    break
+                handled = True
+            if not handled and agent is not None:
                 reply = agent.handle_user_input(text)
                 if reply.status == "ok":
                     if reply.text:

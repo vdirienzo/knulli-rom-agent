@@ -304,6 +304,7 @@
   },
   "local": {
     "understood": "Entendido: {title} ({system}). Buscando...",
+    "searching_title": "Buscando {title} ({system})...",
     "searching": "Buscando...",
     "no_results": "No se encontraron buenos resultados. Podés pegar un enlace directo.",
     "unknown": "No entendí ese pedido. Reformulalo o pegá un enlace directo.",
@@ -333,9 +334,21 @@
     "disk": "Disco {percent}%",
     "you": "Vos",
     "ready_title": "¿Qué juego estás buscando?",
-    "ready_body": "Escribí un título, un sistema o una región. También podés pegar un enlace directo.",
-    "placeholder": "Escribí el nombre de un juego...",
-    "input_label": "Consulta",
+    "ready_body": "Escribí el nombre del juego y presioná Start. Elegí el sistema solo si Auto no lo detecta. También podés pegar un enlace.",
+    "placeholder": "Escribí el nombre del juego...",
+    "input_label": "Nombre del juego",
+    "home": {
+      "system_label": "Sistema",
+      "system_auto": "Auto",
+      "system_auto_hint": "Auto (detectar por título)",
+      "system_title": "Elegir sistema",
+      "system_all": "Todos los sistemas...",
+      "system_group_arcade": "Arcade",
+      "system_group_consoles": "Consolas",
+      "search": "Buscar",
+      "history": "Historial",
+      "exit": "Salir"
+    },
     "selection": {
       "subtitle": "Elegí la versión que querés descargar.",
       "index": "{pos} de {total}",
@@ -374,12 +387,17 @@
       "commands": "Comandos",
       "download": "Descargar",
       "scroll": "Desplazar",
-      "close": "Cerrar"
+      "close": "Cerrar",
+      "search": "Buscar",
+      "system": "Sistema",
+      "history": "Historial",
+      "exit": "Salir",
+      "page": "Página"
     },
     "help": {
-      "overview": "Escribí un pedido con el teclado en pantalla: la cruz mueve, A elige, B borra, X inserta un espacio, Y cambia de capa y Start envía. El agente busca en Internet Archive, muestra versiones candidatas y pide confirmación antes de guardar una ROM.",
+      "overview": "Escribí el nombre del juego con el teclado en pantalla y presioná Start: la app busca en Internet Archive, muestra candidatos y pide confirmación antes de guardar una ROM. Elegí el sistema en el desplegable solo si Auto no lo detecta.",
       "controls_title": "Controles en pantalla",
-      "line_prompt": "Consulta: A abre el teclado, Start envía la consulta si hay texto y Select abre la capa de comandos.",
+      "line_prompt": "Inicio: la cruz mueve entre el campo de búsqueda, el selector de sistema y las acciones; A edita, Start busca, Select abre el desplegable de sistemas e Y cambia de capa en el teclado.",
       "line_keyboard": "Teclado: la cruz mueve, A escribe la tecla resaltada, B borra, X inserta un espacio, Y cambia de capa, Start envía y Select salta a comandos.",
       "line_selection": "Candidatos: la cruz arriba y abajo mueve la selección, A la elige y B vuelve. El panel derecho muestra el sistema de la ROM elegida.",
       "line_confirm": "Confirmación: A confirma la descarga y B la cancela. Toda descarga necesita confirmación explícita.",

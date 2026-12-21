@@ -745,6 +745,25 @@ def test_build_query_adds_system_hints_without_system_only_filter(
     assert "snes" not in no_hints.casefold()
 
 
+def test_build_query_uses_title_identifier_and_arcade_hint_for_numeric_titles(
+    systems: dict[str, SystemInfo],
+) -> None:
+    query = build_query("1943", "fbneo", 256, systems=systems)
+    assert "title:(1943)" in query
+    assert "identifier:(1943)" in query
+    assert "arcade" in query.casefold()
+    assert "text:(1943)" not in query
+    assert len(query) <= 256
+
+    mame_query = build_query("1943", "mame", 256, systems=systems)
+    assert "title:(1943)" in mame_query
+    assert "arcade" in mame_query.casefold()
+
+    no_system = build_query("1943", None, 256, systems=systems)
+    assert "title:(1943)" in no_system
+    assert "arcade" not in no_system.casefold()
+
+
 def test_build_query_truncation_and_safe_ends(systems: dict[str, SystemInfo]) -> None:
     long_query = build_query("a" * 500, "psx", 256, systems=systems)
     assert 0 < len(long_query) <= 256

@@ -91,6 +91,33 @@ def system_label(system: str) -> str:
     return f"{name} ({key})"
 
 
+_SHORT_SYSTEM_LABELS = {
+    "fbneo": "FBNeo",
+    "mame": "MAME",
+    "nes": "NES",
+    "snes": "SNES",
+    "gb": "Game Boy",
+    "gba": "GBA",
+    "n64": "N64",
+    "megadrive": "Mega Drive",
+    "segacd": "Sega CD",
+    "dreamcast": "Dreamcast",
+    "psx": "PlayStation",
+    "psp": "PSP",
+    "neogeo": "Neo Geo",
+}
+
+
+def system_short_name(system: str) -> str:
+    key = str(system or "").strip().lower()
+    if not key:
+        return ""
+    short = _SHORT_SYSTEM_LABELS.get(key)
+    if short:
+        return short
+    return system_display_name(key) or key.upper()
+
+
 # ---------------------------------------------------------------------------
 # Text and shape helpers
 # ---------------------------------------------------------------------------
@@ -373,6 +400,13 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
 
     if getattr(ui, "busy", False):
         return [("south", str(translator.t("confirm.cancel")))]
+    if getattr(ui, "system_dropdown_open", False):
+        return [
+            ("dpad", action("move")),
+            ("east", action("choose")),
+            ("south", action("back")),
+            ("l1r1", action("page")),
+        ]
     if getattr(ui, "selection_active", False):
         return [
             ("dpad", action("choose")),
@@ -399,18 +433,13 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
         if str(getattr(ui, "buffer", "")).strip():
             items.append(("start", action("send")))
         return items
-    buffer = str(getattr(ui, "buffer", ""))
-    if buffer.strip():
-        return [
-            ("east", action("edit")),
-            ("start", action("send")),
-            ("south", action("clear")),
-            ("select", action("commands")),
-        ]
-    items: list[tuple[str, str]] = []
-    if getattr(ui, "transcript", None):
-        items.append(("dpad", action("scroll")))
-    items.extend([("east", action("type")), ("select", action("commands"))])
+    focus = str(getattr(ui, "home_focus", "query") or "query")
+    items = [
+        ("dpad", action("move")),
+        ("east", action("edit") if focus == "query" else action("choose")),
+        ("start", action("search")),
+        ("select", action("system")),
+    ]
     return items
 
 
@@ -474,8 +503,21 @@ def _input_dock(
     *,
     y: int = DOCK_Y,
     height: int = DOCK_H,
+    focused: bool = True,
 ) -> None:
-    panel(canvas, theme, MARGIN, y, WIDTH - 2 * MARGIN, height, accent=theme.cyan, cut=9)
+    panel(
+        canvas,
+        theme,
+        MARGIN,
+        y,
+        WIDTH - 2 * MARGIN,
+        height,
+        accent=theme.cyan if focused else None,
+        border=theme.cyan if focused else theme.border,
+        fill=theme.panel_alt if focused else theme.panel,
+        cut=9,
+        thickness=2 if focused else 1,
+    )
     label = sanitize_untrusted(str(translator.t("canvas.input_label")), max_len=30)
     canvas.draw_text(MARGIN + 16, y + 4, label, theme.muted, "small")
     x_text = MARGIN + 16
@@ -532,14 +574,20 @@ def _transcript_blocks(
     return blocks, (7 + NORMAL_LH * 4)
 
 
-def _draw_transcript(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+def _draw_transcript(
+    canvas: Canvas,
+    theme: Theme,
+    translator: Any,
+    ui: Any,
+    *,
+    area_top: int = 82,
+    area_bottom: int = TRANSCRIPT_BOTTOM,
+) -> None:
     entries = list(getattr(ui, "transcript", []) or [])
-    area_top = 82
-    area_bottom = TRANSCRIPT_BOTTOM
     area_height = area_bottom - area_top
     blocks, _ = _transcript_blocks(canvas, theme, translator, entries)
     if not blocks:
-        _draw_ready_panel(canvas, theme, translator)
+        _draw_ready_panel(canvas, theme, translator, y=area_top + 8)
         return
     gap = 6
     total_height = sum(block["height"] for block in blocks) + gap * (len(blocks) - 1)
@@ -602,11 +650,16 @@ def _draw_transcript(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> 
             )
 
 
-def _draw_ready_panel(canvas: Canvas, theme: Theme, translator: Any) -> None:
+def _draw_ready_panel(
+    canvas: Canvas,
+    theme: Theme,
+    translator: Any,
+    *,
+    y: int = 122,
+    h: int = 150,
+) -> None:
     x = MARGIN
-    y = 122
     w = WIDTH - 2 * MARGIN
-    h = 150
     panel(canvas, theme, x, y, w, h, accent=theme.cyan, cut=12)
     canvas.fill_rect(x + 10, y, 64, 2, theme.magenta)
     title = sanitize_untrusted(str(translator.t("canvas.ready_title")), max_len=120)
@@ -626,9 +679,256 @@ def _draw_ready_panel(canvas: Canvas, theme: Theme, translator: Any) -> None:
     canvas.fill_rect(tile_x + 48, tile_y + 46, 6, 12, theme.magenta)
 
 
+def _draw_home_search_deck(
+    canvas: Canvas, theme: Theme, translator: Any, ui: Any
+) -> None:
+    focus = str(getattr(ui, "home_focus", "query") or "query")
+    buffer = str(getattr(ui, "buffer", "") or "")
+    _input_dock(
+        canvas,
+        theme,
+        translator,
+        buffer,
+        y=82,
+        height=56,
+        focused=focus == "query",
+    )
+
+    row_x = MARGIN
+    row_y = 142
+    row_w = WIDTH - 2 * MARGIN
+    row_h = 32
+    system_focused = focus == "system"
+    panel(
+        canvas,
+        theme,
+        row_x,
+        row_y,
+        row_w,
+        row_h,
+        border=theme.cyan if system_focused else theme.border,
+        fill=theme.panel_alt if system_focused else theme.panel,
+        cut=6,
+        thickness=2 if system_focused else 1,
+    )
+    if system_focused:
+        canvas.fill_rect(row_x + 8, row_y + 1, 14, 2, theme.lime)
+    label = sanitize_untrusted(
+        str(translator.t("canvas.home.system_label")), max_len=24
+    )
+    canvas.draw_text(row_x + 16, row_y + 8, label, theme.muted, "small")
+    label_w = canvas.text_width(label, "small")
+    choice_getter = getattr(ui, "system_choice_label", None)
+    try:
+        if callable(choice_getter):
+            choice_label = str(choice_getter())
+        else:
+            selected = getattr(ui, "selected_system", None)
+            choice_label = (
+                system_short_name(selected)
+                if selected
+                else str(translator.t("canvas.home.system_auto"))
+            )
+    except Exception:
+        choice_label = str(translator.t("canvas.home.system_auto"))
+    value_x = row_x + 16 + label_w + 16
+    value_text = fit_text(
+        canvas,
+        sanitize_untrusted(choice_label, max_len=80),
+        "bold",
+        row_w - (value_x - row_x) - 42,
+    )
+    canvas.draw_text(
+        value_x,
+        row_y + 6,
+        value_text,
+        theme.lime if system_focused else theme.text,
+        "bold",
+    )
+    triangle_x = row_x + row_w - 22
+    canvas.draw_triangle(
+        triangle_x,
+        row_y + row_h // 2,
+        8,
+        "down",
+        theme.cyan if system_focused else theme.muted,
+    )
+
+    actions = (
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+    )
+    gap = 8
+    action_y = 178
+    action_h = 38
+    action_w = (row_w - 2 * gap) // 3
+    for offset, (key, label_key) in enumerate(actions):
+        x = row_x + offset * (action_w + gap)
+        selected = focus == key
+        panel(
+            canvas,
+            theme,
+            x,
+            action_y,
+            action_w,
+            action_h,
+            border=theme.cyan if selected else theme.border,
+            fill=theme.panel_alt if selected else theme.panel,
+            cut=6,
+            thickness=2 if selected else 1,
+        )
+        if selected:
+            canvas.fill_rect(x + 8, action_y + 1, 14, 2, theme.lime)
+        text = fit_text(
+            canvas,
+            sanitize_untrusted(str(translator.t(label_key)), max_len=40),
+            "normal",
+            action_w - 24,
+        )
+        text_w = canvas.text_width(text, "normal")
+        canvas.draw_text(
+            x + (action_w - text_w) // 2,
+            action_y + (action_h - NORMAL_LH) // 2,
+            text,
+            theme.lime if selected else theme.row_text,
+            "normal",
+        )
+
+
 def draw_home(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
-    _draw_transcript(canvas, theme, translator, ui)
-    _input_dock(canvas, theme, translator, str(getattr(ui, "buffer", "")))
+    _draw_home_search_deck(canvas, theme, translator, ui)
+    _draw_transcript(
+        canvas,
+        theme,
+        translator,
+        ui,
+        area_top=224,
+        area_bottom=MAIN_BOTTOM,
+    )
+
+
+def draw_system_dropdown(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    items = list(getattr(ui, "system_dropdown_items", []) or [])
+    index = int(getattr(ui, "system_dropdown_index", 0) or 0)
+    if items:
+        index = max(0, min(index, len(items) - 1))
+    else:
+        index = 0
+    panel(
+        canvas,
+        theme,
+        MARGIN,
+        MAIN_Y,
+        WIDTH - 2 * MARGIN,
+        MAIN_BOTTOM - MAIN_Y,
+        accent=theme.cyan,
+        cut=10,
+    )
+    canvas.fill_rect(MARGIN + 10, MAIN_Y, 64, 2, theme.magenta)
+    title = sanitize_untrusted(
+        str(
+            getattr(ui, "system_dropdown_title", "")
+            or translator.t("canvas.home.system_title")
+        ),
+        max_len=80,
+    )
+    canvas.draw_text(
+        MARGIN + 18,
+        MAIN_Y + 12,
+        fit_text(canvas, title, "title", 360),
+        theme.cyan,
+        "title",
+    )
+    if items:
+        indicator = f"{index + 1}/{len(items)}"
+        right_text(canvas, WIDTH - MARGIN - 18, MAIN_Y + 18, indicator, theme.muted, "small")
+    else:
+        canvas.draw_text(
+            MARGIN + 18,
+            MAIN_Y + 58,
+            str(translator.t("keyboard.empty")),
+            theme.muted,
+            "normal",
+        )
+        return
+
+    list_x = MARGIN + 18
+    list_w = WIDTH - 2 * MARGIN - 52
+    row_h = 34
+    row_gap = 4
+    visible_rows = 7
+    top = MAIN_Y + 48
+    window_start = int(getattr(ui, "system_dropdown_window_start", 0) or 0)
+    if index < window_start:
+        window_start = index
+    elif index >= window_start + visible_rows:
+        window_start = index - visible_rows + 1
+    window_start = max(0, min(window_start, max(0, len(items) - visible_rows)))
+    if hasattr(ui, "system_dropdown_window_start"):
+        ui.system_dropdown_window_start = window_start
+    for slot in range(visible_rows):
+        position = window_start + slot
+        if position >= len(items):
+            break
+        item = items[position]
+        selected = position == index
+        ry = top + slot * (row_h + row_gap)
+        panel(
+            canvas,
+            theme,
+            list_x,
+            ry,
+            list_w,
+            row_h,
+            border=theme.cyan if selected else theme.border,
+            fill=theme.panel_alt if selected else theme.panel,
+            cut=5,
+            thickness=2 if selected else 1,
+        )
+        if selected:
+            canvas.fill_rect(list_x + 8, ry + 1, 14, 2, theme.lime)
+        group = sanitize_untrusted(
+            str(item.get("group", "") or ""), max_len=24
+        )
+        group_w = (canvas.text_width(group, "small") + 18) if group else 0
+        label = sanitize_untrusted(str(item.get("label", "") or ""), max_len=120)
+        font = "bold" if selected or item.get("kind") == "auto" else "normal"
+        text = fit_text(canvas, label, font, list_w - 32 - group_w)
+        line_h = BOLD_LH if font == "bold" else NORMAL_LH
+        canvas.draw_text(
+            list_x + 16,
+            ry + (row_h - line_h) // 2,
+            text,
+            theme.lime if selected else theme.row_text,
+            font,
+        )
+        if group:
+            right_text(
+                canvas,
+                list_x + list_w - 14,
+                ry + (row_h - SMALL_LH) // 2,
+                group,
+                theme.muted,
+                "small",
+            )
+    if len(items) > visible_rows:
+        track_x = WIDTH - MARGIN - 20
+        track_y = top
+        track_h = visible_rows * row_h + (visible_rows - 1) * row_gap
+        canvas.fill_rect(track_x, track_y, 2, track_h, theme.panel_deep)
+        thumb_h = max(22, int(track_h * visible_rows / len(items)))
+        travel = max(1, track_h - thumb_h)
+        thumb_y = track_y + int(
+            travel * window_start / max(1, len(items) - visible_rows)
+        )
+        canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+        if window_start > 0:
+            canvas.draw_triangle(track_x + 1, track_y - 7, 5, "up", theme.cyan)
+        if window_start + visible_rows < len(items):
+            canvas.draw_triangle(
+                track_x + 1, track_y + track_h + 7, 5, "down", theme.cyan
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1737,6 +2037,8 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
         draw_confirm(canvas, theme, translator, ui)
     elif getattr(ui, "selection_active", False):
         draw_selection(canvas, theme, translator, ui)
+    elif getattr(ui, "system_dropdown_open", False):
+        draw_system_dropdown(canvas, theme, translator, ui)
     elif getattr(ui, "keyboard_open", False):
         draw_keyboard(canvas, theme, translator, ui)
     elif getattr(ui, "info_panel", None):
@@ -1750,9 +2052,11 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
 __all__ = [
     "HEIGHT",
     "WIDTH",
+    "draw_system_dropdown",
     "fit_text",
     "render_ui",
     "system_display_name",
     "system_label",
+    "system_short_name",
     "wrap_text",
 ]

@@ -79,6 +79,8 @@ def make_ui(
     actions=(),
     cfg=None,
     recent_titles_fn=None,
+    history_records_fn=None,
+    systems=None,
 ) -> SdlUI:
     if backend is None:
         backend = FakeBackend(actions)
@@ -89,6 +91,8 @@ def make_ui(
         keywords=KEYWORDS,
         commands=COMMANDS,
         recent_titles_fn=recent_titles_fn,
+        history_records_fn=history_records_fn,
+        systems=systems,
         backend=backend,
         clock=lambda: 10.0,
     )
@@ -332,6 +336,8 @@ def test_keyboard_layers_commands_and_close_behaviour() -> None:
     assert ui.buffer == ""
 
     # Select jumps straight to the commands layer and selecting a command inserts it.
+    ui.handle_action("east")
+    assert ui.keyboard_open
     ui.handle_action("select")
     assert ui.keyboard_open
     assert ui.picker.layer == "commands"
@@ -384,14 +390,161 @@ def test_home_physical_text_submit_clear_scroll_and_quit() -> None:
 
     ui5 = make_ui()
     ui5.print_transcript("long message " * 20)
-    ui5.handle_action("up")
-    assert ui5.transcript_scroll > 0
+    assert ui5.home_focus == "query"
     ui5.handle_action("down")
+    assert ui5.home_focus == "system"
+    ui5.handle_action("prev_view")
+    assert ui5.transcript_scroll > 0
+    ui5.handle_action("next_view")
+    ui5.handle_action("up")
+    assert ui5.home_focus == "query"
     ui5.handle_action("south")
     assert ui5.transcript
     ui5.show_help()
     ui5.handle_action("east")
     assert ui5.info_panel is None
+
+
+def test_home_focus_navigation_and_minimal_actions_render() -> None:
+    ui = make_ui(lang="es")
+    assert ui.home_focus == "query"
+    texts = "\n".join(render(ui))
+    assert ui.translator.t("canvas.ready_title") in texts
+    for key in ("system_label", "search", "history", "exit"):
+        assert ui.translator.t(f"canvas.home.{key}") in texts
+    assert ui.translator.t("canvas.home.system_auto") in texts
+
+    ui.handle_action("down")
+    assert ui.home_focus == "system"
+    ui.handle_action("down")
+    assert ui.home_focus == "search"
+    ui.handle_action("right")
+    assert ui.home_focus == "history"
+    ui.handle_action("right")
+    assert ui.home_focus == "exit"
+    ui.handle_action("right")
+    assert ui.home_focus == "exit"
+    ui.handle_action("left")
+    assert ui.home_focus == "history"
+    ui.handle_action("up")
+    assert ui.home_focus == "system"
+    ui.handle_action("char:1")
+    assert ui.home_focus == "query"
+    assert ui.buffer == "1"
+
+
+def test_system_dropdown_common_all_select_and_auto() -> None:
+    ui = make_ui(lang="es")
+    ui.handle_action("select")
+    assert ui.system_dropdown_open is True
+    assert ui.system_dropdown_mode == "common"
+    labels = [item["label"] for item in ui.system_dropdown_items]
+    assert labels[0] == ui.translator.t("canvas.home.system_auto_hint")
+    assert "FBNeo" in labels and "MAME" in labels and "SNES" in labels
+    assert labels[-1] == ui.translator.t("canvas.home.system_all")
+    rendered = "\n".join(render(ui))
+    assert ui.translator.t("canvas.home.system_title") in rendered
+    assert "FBNeo" in rendered
+
+    fbneo_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item.get("value") == "fbneo"
+    )
+    for _ in range(fbneo_index):
+        ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.system_dropdown_open is False
+    assert ui.selected_system == "fbneo"
+    assert ui.system_choice_label() == "FBNeo"
+
+    ui.handle_action("select")
+    assert ui.system_dropdown_index == fbneo_index
+    all_index = len(ui.system_dropdown_items) - 1
+    for _ in range(all_index - fbneo_index):
+        ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.system_dropdown_open is True
+    assert ui.system_dropdown_mode == "all"
+    assert len(ui.system_dropdown_items) > 100
+    assert all(item["kind"] == "system" for item in ui.system_dropdown_items)
+    ui.handle_action("next_view")
+    assert ui.system_dropdown_index == 7
+    render(ui)
+    ui.handle_action("south")
+    assert ui.system_dropdown_mode == "common"
+    assert ui.system_dropdown_open is True
+    ui.handle_action("south")
+    assert ui.system_dropdown_open is False
+
+    ui.handle_action("select")
+    auto_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item["kind"] == "auto"
+    )
+    ui.system_dropdown_index = auto_index
+    ui.handle_action("east")
+    assert ui.selected_system is None
+    assert ui.system_dropdown_open is False
+
+
+def test_choose_system_modal_returns_choice_and_cancel_preserves_buffer() -> None:
+    ui = make_ui(lang="es", actions=["down", "east"])
+    ui.buffer = "1943"
+    chosen = ui.choose_system(["fbneo", "mame"], title="Elegir sistema")
+    assert chosen == "mame"
+    assert ui.selected_system is None
+    assert ui.system_dropdown_open is False
+    assert ui.buffer == "1943"
+
+    ui2 = make_ui(lang="es", actions=["south"])
+    ui2.buffer = "1943"
+    assert ui2.choose_system(["fbneo", "mame"]) is None
+    assert ui2.system_dropdown_open is False
+    assert ui2.buffer == "1943"
+    assert ui2.selected_system is None
+
+
+def test_home_history_and_exit_actions() -> None:
+    records = [
+        {
+            "title": "1943",
+            "system": "fbneo",
+            "size_bytes": 1024,
+            "timestamp": "2026-12-21",
+            "path": "/userdata/roms/fbneo/1943.zip",
+        }
+    ]
+    ui = make_ui(lang="es", history_records_fn=lambda: records)
+    ui.home_focus = "history"
+    ui.handle_action("east")
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("history.title")
+    rows = "\n".join(text for _style, text in ui.info_panel["rows"])
+    assert "1943" in rows and "fbneo" in rows
+    ui.handle_action("south")
+    assert ui.info_panel is None
+
+    ui.home_focus = "exit"
+    ui.handle_action("east")
+    assert ui._quit_requested is True
+    assert ui.key_reader.eof is True
+
+
+def test_run_prompt_selects_manual_system_from_dropdown_before_submit() -> None:
+    actions = [f"char:{char}" for char in "1943"] + [
+        "select",
+        "down",
+        "east",
+        "start",
+    ]
+    backend = FakeBackend(actions)
+    ui = make_ui(backend=backend)
+    assert ui.run_prompt() == "1943"
+    assert ui.selected_system == "fbneo"
+    assert ui.system_choice_label() == "FBNeo"
+    assert backend.queue == deque()
 
 
 # ----------------------------------------------------------------------
@@ -716,6 +869,8 @@ def test_language_disk_usage_clear_and_reset_behaviour() -> None:
     assert "¿Qué juego estás buscando?" in joined
 
     ui.print_transcript("uno")
+    ui.selected_system = "snes"
+    ui.home_focus = "search"
     ui.open_keyboard()
     ui.buffer = "algo"
     ui.show_help()
@@ -723,6 +878,9 @@ def test_language_disk_usage_clear_and_reset_behaviour() -> None:
     ui.reset_session()
     assert ui.transcript == []
     assert ui.buffer == ""
+    assert ui.home_focus == "query"
+    assert ui.selected_system is None
+    assert ui.system_dropdown_open is False
     assert ui.keyboard_open is False
     assert ui.info_panel is None
     assert ui.selection_active is False
@@ -977,7 +1135,7 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
         "stop_reason": "end_turn",
     }
     client = FakeClient([tool_response, final_response])
-    query = "download Super Mario"
+    query = "Super Mario World"
     actions = ["char:" + ch for ch in query] + ["start", "down", "east", "east", "quit"]
     backend = FakeBackend(actions)
     instances: list[SdlUI] = []
@@ -1015,8 +1173,9 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     assert len(instances) == 1
     ui = instances[0]
     assert backend.queue == deque()
-    assert provider.calls and provider.calls[0][0] == "Super Mario"
-    assert len(client.calls) >= 2
+    assert provider.calls and provider.calls[0][0] == "Super Mario World"
+    assert provider.calls[0][1] == "snes"
+    assert client.calls == []
     assert ui.transcript and ui.transcript[0] == ("user", query)
     texts = " ".join("\n".join(ui.canvas.texts).split())
     assert "Super Mario World (USA)" in texts
@@ -1034,3 +1193,169 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     assert chosen.filename in dry_run_messages[0]
     assert chosen.title in texts
     assert "SNES" in texts
+
+
+def _run_sdl_app_for_test(
+    tmp_path,
+    monkeypatch,
+    actions,
+    *,
+    provider,
+    client=None,
+):
+    backend = FakeBackend(actions)
+    instances: list[SdlUI] = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backend
+            super().__init__(*args, **kwargs)
+            self.canvas = RecordingCanvas(self.width, self.height)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    deps = {
+        "search_provider": provider,
+        "runner": SyncRunner(),
+    }
+    if client is not None:
+        deps["client"] = client
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        deps=deps,
+    )
+    assert instances
+    return code, instances[0], backend
+
+
+def test_run_app_sdl_title_only_1943_auto_without_llm(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [_candidate(1, "fbneo", "1943 (World)", "1943.zip", "zip")]
+    )
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "1943"] + [
+        "start",
+        "east",
+        "east",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+    assert backend.queue == deque()
+    assert provider.calls and provider.calls[0][0] == "1943"
+    assert provider.calls[0][1] == "fbneo"
+    assert client.calls == []
+    assert ui.transcript[0] == ("user", "1943")
+    assert any(
+        kind == "agent" and "Searching 1943 (fbneo)" in text
+        for kind, text in ui.transcript
+    )
+    dry_run = [
+        text
+        for kind, text in ui.transcript
+        if kind == "agent" and "Dry run:" in text
+    ]
+    assert dry_run and "/fbneo/" in dry_run[0]
+
+
+def test_run_app_sdl_ambiguous_title_opens_system_dropdown(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [_candidate(1, "nes", "Tetris (World)", "tetris.nes", "nes")]
+    )
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "Tetris"] + [
+        "start",
+        "east",
+        "east",
+        "east",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+    assert backend.queue == deque()
+    assert provider.calls and provider.calls[0][0] == "Tetris"
+    assert provider.calls[0][1] == "nes"
+    assert ui.selected_system is None
+    assert client.calls == []
+    assert "Choose system" in "\n".join(ui.canvas.texts)
+    assert "NES" in "\n".join(ui.canvas.texts)
+
+
+def test_run_app_sdl_manual_system_dropdown_overrides_auto(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [_candidate(1, "mame", "1943 (World)", "1943.zip", "zip")]
+    )
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "1943"] + [
+        "select",
+        "down",
+        "down",
+        "east",
+        "start",
+        "east",
+        "east",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+    assert backend.queue == deque()
+    assert provider.calls and provider.calls[0][0] == "1943"
+    assert provider.calls[0][1] == "mame"
+    assert ui.selected_system == "mame"
+    assert client.calls == []
+
+
+def test_run_app_sdl_pasted_url_uses_selected_system_dry_run(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider([])
+    client = FakeClient([])
+    url = "https://archive.org/download/a/game.sfc"
+    actions = [f"char:{char}" for char in url] + [
+        "select",
+        "down",
+        "down",
+        "down",
+        "down",
+        "east",
+        "start",
+        "east",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+    assert backend.queue == deque()
+    assert provider.calls == []
+    assert client.calls == []
+    assert ui.selected_system == "snes"
+    dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
+    assert dry_run and "/snes/" in dry_run[0]

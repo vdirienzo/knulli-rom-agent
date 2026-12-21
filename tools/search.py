@@ -724,6 +724,8 @@ def _system_hints(
             continue
         seen.add(key)
         hints.append(cleaned)
+    if system in ("fbneo", "mame", "neogeo") and "arcade" not in seen:
+        hints.append("arcade")
     return hints
 
 
@@ -782,7 +784,32 @@ def build_query(
             else:
                 break
         if chosen:
-            clause = f"({clause} OR ({used_escaped} AND ({' OR '.join(chosen)})))"
+            if cleaned.isdigit():
+                # Numeric titles (for example "1943") match years in movies,
+                # books and radio metadata when searched as free text. Keep
+                # the title/identifier match and require a system hint so
+                # actual arcade/console items are not buried by downloads.
+                narrowed = []
+                for hint in chosen:
+                    trial = narrowed + [hint]
+                    candidate = (
+                        f"((title:({used_escaped}) OR identifier:({used_escaped})) "
+                        f"AND ({' OR '.join(trial)}))"
+                    )
+                    if len(candidate) <= limit:
+                        narrowed = trial
+                    else:
+                        break
+                narrowed_query = (
+                    f"((title:({used_escaped}) OR identifier:({used_escaped})) "
+                    f"AND ({' OR '.join(narrowed)}))"
+                )
+                if narrowed and len(narrowed_query) <= limit:
+                    clause = narrowed_query
+                else:
+                    clause = f"({clause} OR ({used_escaped} AND ({' OR '.join(chosen)})))"
+            else:
+                clause = f"({clause} OR ({used_escaped} AND ({' OR '.join(chosen)})))"
     return clause
 
 

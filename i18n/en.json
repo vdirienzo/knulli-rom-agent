@@ -304,6 +304,7 @@
   },
   "local": {
     "understood": "Understood: {title} ({system}). Searching...",
+    "searching_title": "Searching {title} ({system})...",
     "searching": "Searching...",
     "no_results": "No good results found. You can paste a direct link.",
     "unknown": "I did not understand that. Rephrase it or paste a direct link.",
@@ -333,9 +334,21 @@
     "disk": "Disk {percent}%",
     "you": "You",
     "ready_title": "Which game are you looking for?",
-    "ready_body": "Type a title, a system or a region. You can also paste a direct link.",
-    "placeholder": "Type a game title...",
-    "input_label": "Query",
+    "ready_body": "Type the game title and press Start. Choose the system only if Auto cannot detect it. You can also paste a direct link.",
+    "placeholder": "Type the game title...",
+    "input_label": "Game title",
+    "home": {
+      "system_label": "System",
+      "system_auto": "Auto",
+      "system_auto_hint": "Auto (detect from title)",
+      "system_title": "Choose system",
+      "system_all": "All systems...",
+      "system_group_arcade": "Arcade",
+      "system_group_consoles": "Consoles",
+      "search": "Search",
+      "history": "History",
+      "exit": "Exit"
+    },
     "selection": {
       "subtitle": "Choose the version you want to download.",
       "index": "{pos} of {total}",
@@ -374,12 +387,17 @@
       "commands": "Commands",
       "download": "Download",
       "scroll": "Scroll",
-      "close": "Close"
+      "close": "Close",
+      "search": "Search",
+      "system": "System",
+      "history": "History",
+      "exit": "Exit",
+      "page": "Page"
     },
     "help": {
-      "overview": "Type a request with the on-screen keyboard: the D-pad moves, A selects, B deletes, X inserts a space, Y changes layers and Start sends. The agent searches Internet Archive, shows candidate versions and asks for confirmation before saving a ROM.",
+      "overview": "Type the game title with the on-screen keyboard and press Start: the app searches Internet Archive, shows candidates and asks for confirmation before saving a ROM. Choose the system from the dropdown only if Auto does not detect it.",
       "controls_title": "On-screen controls",
-      "line_prompt": "Prompt: A opens the keyboard, Start sends the query when there is text and Select opens the commands layer.",
+      "line_prompt": "Home: D-pad moves between the search field, the system selector and the actions; A edits, Start searches, Select opens the system dropdown and Y cycles keyboard layers.",
       "line_keyboard": "Keyboard: D-pad moves, A types the highlighted key, B deletes, X inserts a space, Y changes layers, Start sends and Select jumps to commands.",
       "line_selection": "Candidates: D-pad up and down moves the selection, A chooses it and B goes back. The right panel shows the system of the selected ROM.",
       "line_confirm": "Confirmation: A confirms the download and B cancels it. Every download needs explicit confirmation.",

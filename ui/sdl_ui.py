@@ -14,11 +14,19 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from core.systems import SystemInfo, load_systems, normalize_system_name
 from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.keyboard import KeyboardPicker
 from ui.sdl import SdlBackend
-from ui.sdl_views import HEIGHT, WIDTH, _progress_values, render_ui
+from ui.sdl_views import (
+    HEIGHT,
+    WIDTH,
+    _progress_values,
+    render_ui,
+    system_label,
+    system_short_name,
+)
 from ui.terminal_ui import Option, make_option, normalize_confirmation
 from utils.text import human_size, sanitize_untrusted
 
@@ -26,6 +34,22 @@ MAX_BUFFER_LENGTH = 500
 MAX_TRANSCRIPT_ENTRIES = 80
 VISIBLE_CARDS = 5
 FRAME_DUMP_ENV = "KNULLI_ROM_AGENT_FRAME_DIR"
+HOME_FOCUS_ORDER = ("query", "system", "search", "history", "exit")
+COMMON_ARCADE_SYSTEMS = ("fbneo", "mame")
+COMMON_CONSOLE_SYSTEMS = (
+    "nes",
+    "snes",
+    "gb",
+    "gba",
+    "n64",
+    "megadrive",
+    "segacd",
+    "dreamcast",
+    "psx",
+    "psp",
+    "neogeo",
+)
+SYSTEM_DROPDOWN_VISIBLE_ROWS = 7
 
 
 def _get_field(obj: Any, *names: str, default: Any = None) -> Any:
@@ -124,6 +148,8 @@ class SdlUI:
         keywords: Mapping[str, Any] | None = None,
         commands: Sequence[Mapping[str, Any]] | None = None,
         recent_titles_fn: Callable[[], Iterable[str]] | None = None,
+        history_records_fn: Callable[[], Any] | None = None,
+        systems: Mapping[str, Any] | None = None,
         input_enabled: bool = True,
         predictor: Any = None,
         clock: Callable[[], float] = time.monotonic,
@@ -137,6 +163,10 @@ class SdlUI:
         self.keywords = dict(keywords or {})
         self.commands = [dict(item) for item in (commands or [])]
         self.recent_titles_fn = recent_titles_fn
+        self.history_records_fn = history_records_fn
+        self._systems_override = systems if isinstance(systems, Mapping) else None
+        self._systems_cache: Mapping[str, Any] | None = None
+        self.direct_search = True
         self.input_enabled = bool(input_enabled)
         self.predictor = predictor
         self._clock = clock
@@ -155,6 +185,21 @@ class SdlUI:
         self._quit_requested = False
         self._dirty = True
         self._submitted_text: str | None = None
+
+        self.home_focus = "query"
+        self.selected_system: str | None = None
+        self.system_dropdown_open = False
+        self.system_dropdown_mode = "common"
+        self.system_dropdown_title = ""
+        self.system_dropdown_items: list[dict[str, Any]] = []
+        self.system_dropdown_index = 0
+        self.system_dropdown_window_start = 0
+        self._system_dropdown_done = False
+        self._system_dropdown_chosen = False
+        self._system_dropdown_result: str | None = None
+        self._system_dropdown_suggestions: list[str] = []
+        self._system_dropdown_modal = False
+        self._system_dropdown_parent_mode: str | None = None
 
         self.transcript: list[tuple[str, str]] = []
         self.transcript_scroll = 0
@@ -196,6 +241,7 @@ class SdlUI:
             self.keyboard_open
             or self.confirm_active
             or self.selection_active
+            or self.system_dropdown_open
             or self.info_panel
         )
 
@@ -252,6 +298,325 @@ class SdlUI:
             return [str(title) for title in titles]
         except Exception:
             return []
+
+    def _history_records(self) -> Any:
+        if not callable(self.history_records_fn):
+            return []
+        try:
+            return self.history_records_fn() or []
+        except Exception:
+            return []
+
+    def _systems_catalog(self) -> Mapping[str, Any]:
+        if self._systems_override is not None:
+            return self._systems_override
+        if self._systems_cache is None:
+            try:
+                self._systems_cache = load_systems()
+            except Exception:
+                self._systems_cache = {}
+        return self._systems_cache
+
+    def _resolve_known_system(self, name: Any) -> str | None:
+        if not isinstance(name, str) or not name.strip():
+            return None
+        catalog = self._systems_catalog()
+        if not catalog:
+            return None
+        canonical = normalize_system_name(name, catalog)
+        if canonical is None:
+            return None
+        info = catalog.get(canonical)
+        if info is None or not bool(getattr(info, "downloadable", True)):
+            return None
+        return canonical
+
+    def system_choice_label(self) -> str:
+        if self.selected_system is None:
+            return self._t("canvas.home.system_auto")
+        return system_short_name(self.selected_system)
+
+    def _build_system_dropdown_items(self, mode: str) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        if mode == "common":
+            if not self._system_dropdown_modal:
+                items.append(
+                    {
+                        "kind": "auto",
+                        "value": None,
+                        "label": self._t("canvas.home.system_auto_hint"),
+                        "group": "",
+                    }
+                )
+            arcade_group = self._t("canvas.home.system_group_arcade")
+            console_group = self._t("canvas.home.system_group_consoles")
+            for name in COMMON_ARCADE_SYSTEMS:
+                canonical = self._resolve_known_system(name)
+                if canonical is None:
+                    continue
+                items.append(
+                    {
+                        "kind": "system",
+                        "value": canonical,
+                        "label": system_short_name(canonical),
+                        "group": arcade_group,
+                    }
+                )
+            for name in COMMON_CONSOLE_SYSTEMS:
+                canonical = self._resolve_known_system(name)
+                if canonical is None:
+                    continue
+                items.append(
+                    {
+                        "kind": "system",
+                        "value": canonical,
+                        "label": system_short_name(canonical),
+                        "group": console_group,
+                    }
+                )
+            items.append(
+                {
+                    "kind": "all",
+                    "value": None,
+                    "label": self._t("canvas.home.system_all"),
+                    "group": "",
+                }
+            )
+            return items
+        if mode == "suggestions":
+            seen: set[str] = set()
+            for name in self._system_dropdown_suggestions:
+                canonical = self._resolve_known_system(name)
+                if canonical is None or canonical in seen:
+                    continue
+                seen.add(canonical)
+                items.append(
+                    {
+                        "kind": "system",
+                        "value": canonical,
+                        "label": system_short_name(canonical),
+                        "group": "",
+                    }
+                )
+            items.append(
+                {
+                    "kind": "all",
+                    "value": None,
+                    "label": self._t("canvas.home.system_all"),
+                    "group": "",
+                }
+            )
+            return items
+        for name, info in self._systems_catalog().items():
+            if not isinstance(name, str) or not name:
+                continue
+            if not bool(getattr(info, "downloadable", True)):
+                continue
+            items.append(
+                {
+                    "kind": "system",
+                    "value": name,
+                    "label": system_label(name),
+                    "group": "",
+                }
+            )
+        return items
+
+    def _set_system_dropdown_mode(self, mode: str) -> None:
+        self.system_dropdown_mode = mode
+        items = self._build_system_dropdown_items(mode)
+        self.system_dropdown_items = items
+        index = 0
+        if mode == "common" and self.selected_system is not None:
+            for position, item in enumerate(items):
+                if item.get("kind") == "system" and item.get("value") == self.selected_system:
+                    index = position
+                    break
+        if items:
+            index = max(0, min(index, len(items) - 1))
+        else:
+            index = 0
+        self.system_dropdown_index = index
+        if index < self.system_dropdown_window_start:
+            self.system_dropdown_window_start = index
+        elif index >= self.system_dropdown_window_start + SYSTEM_DROPDOWN_VISIBLE_ROWS:
+            self.system_dropdown_window_start = max(
+                0, index - SYSTEM_DROPDOWN_VISIBLE_ROWS + 1
+            )
+        self._dirty = True
+
+    def _open_system_dropdown(
+        self,
+        *,
+        mode: str = "common",
+        title: str | None = None,
+        modal: bool = False,
+    ) -> bool:
+        if self.busy:
+            return False
+        if not modal and (self.selection_active or self.confirm_active or self.keyboard_open):
+            return False
+        if modal and (self.selection_active or self.confirm_active or self.keyboard_open):
+            return False
+        if not modal and self.system_dropdown_open:
+            return False
+        self._system_dropdown_modal = bool(modal)
+        self._system_dropdown_parent_mode = None
+        self._system_dropdown_done = False
+        self._system_dropdown_chosen = False
+        self._system_dropdown_result = None
+        self.system_dropdown_title = str(
+            title or self._t("canvas.home.system_title")
+        )
+        self.system_dropdown_window_start = 0
+        self._set_system_dropdown_mode(mode)
+        self.system_dropdown_open = True
+        self._dirty = True
+        return True
+
+    def close_system_dropdown(self, *, cancel: bool = True) -> None:
+        if cancel:
+            self._system_dropdown_chosen = False
+            self._system_dropdown_result = None
+        self.system_dropdown_open = False
+        self.system_dropdown_items = []
+        self.system_dropdown_index = 0
+        self.system_dropdown_window_start = 0
+        self._system_dropdown_parent_mode = None
+        self._system_dropdown_done = True
+        self._dirty = True
+
+    def choose_system(
+        self,
+        suggestions: Sequence[str] | None = None,
+        *,
+        title: str = "",
+    ) -> str | None:
+        if self.busy or self.selection_active or self.confirm_active or self.keyboard_open:
+            return None
+        valid: list[str] = []
+        for raw in suggestions or []:
+            canonical = self._resolve_known_system(raw)
+            if canonical is not None and canonical not in valid:
+                valid.append(canonical)
+        if not valid:
+            for raw in COMMON_ARCADE_SYSTEMS + COMMON_CONSOLE_SYSTEMS:
+                canonical = self._resolve_known_system(raw)
+                if canonical is not None and canonical not in valid:
+                    valid.append(canonical)
+        if not valid:
+            valid = [
+                name
+                for name, info in self._systems_catalog().items()
+                if isinstance(name, str)
+                and bool(getattr(info, "downloadable", True))
+            ][:12]
+        self._system_dropdown_suggestions = valid
+        self._open_system_dropdown(
+            mode="suggestions" if valid else "common",
+            title=title or self._t("canvas.home.system_title"),
+            modal=True,
+        )
+        if not self.system_dropdown_open:
+            return None
+        self._run_modal_loop(lambda: self._system_dropdown_done)
+        result = self._system_dropdown_result if self._system_dropdown_chosen else None
+        self._system_dropdown_modal = False
+        self._system_dropdown_suggestions = []
+        self._system_dropdown_parent_mode = None
+        self.system_dropdown_open = False
+        self.system_dropdown_items = []
+        self.system_dropdown_index = 0
+        self.system_dropdown_window_start = 0
+        self._dirty = True
+        return result
+
+    def _activate_system_dropdown_item(self) -> None:
+        items = self.system_dropdown_items
+        if not items:
+            self.close_system_dropdown(cancel=True)
+            return
+        index = max(0, min(len(items) - 1, self.system_dropdown_index))
+        item = items[index]
+        kind = str(item.get("kind", ""))
+        if kind == "all":
+            self._system_dropdown_parent_mode = self.system_dropdown_mode
+            self._set_system_dropdown_mode("all")
+            return
+        if kind == "auto":
+            self.selected_system = None
+            self._system_dropdown_result = None
+            self._system_dropdown_chosen = True
+            self.close_system_dropdown(cancel=False)
+            return
+        if kind == "system":
+            canonical = self._resolve_known_system(item.get("value"))
+            if canonical is None:
+                return
+            if not self._system_dropdown_modal:
+                self.selected_system = canonical
+            self._system_dropdown_result = canonical
+            self._system_dropdown_chosen = True
+            self.close_system_dropdown(cancel=False)
+            return
+        self.close_system_dropdown(cancel=True)
+
+    def _handle_system_dropdown_action(self, action: str) -> None:
+        items = self.system_dropdown_items
+        if not items:
+            self.close_system_dropdown(cancel=True)
+            return
+        index = max(0, min(len(items) - 1, self.system_dropdown_index))
+        if action == "up":
+            index = max(0, index - 1)
+        elif action == "down":
+            index = min(len(items) - 1, index + 1)
+        elif action == "prev_view":
+            index = max(0, index - SYSTEM_DROPDOWN_VISIBLE_ROWS)
+        elif action == "next_view":
+            index = min(
+                len(items) - 1, index + SYSTEM_DROPDOWN_VISIBLE_ROWS
+            )
+        elif action in ("east", "enter", "start"):
+            self._activate_system_dropdown_item()
+            return
+        elif action in ("south", "ctrl_c"):
+            if self.system_dropdown_mode == "all" and self._system_dropdown_parent_mode:
+                parent = self._system_dropdown_parent_mode
+                self._system_dropdown_parent_mode = None
+                self._set_system_dropdown_mode(parent)
+            else:
+                self.close_system_dropdown(cancel=True)
+            return
+        else:
+            return
+        if index != self.system_dropdown_index:
+            self.system_dropdown_index = index
+            self._dirty = True
+
+    def _move_home_focus(self, direction: str) -> None:
+        old = self.home_focus
+        action_focus = ("search", "history", "exit")
+        if direction in ("left", "right"):
+            if self.home_focus in action_focus:
+                position = action_focus.index(self.home_focus)
+                if direction == "left":
+                    position = max(0, position - 1)
+                else:
+                    position = min(len(action_focus) - 1, position + 1)
+                self.home_focus = action_focus[position]
+        elif direction == "up":
+            if self.home_focus in action_focus:
+                self.home_focus = "system"
+            elif self.home_focus == "system":
+                self.home_focus = "query"
+        elif direction == "down":
+            if self.home_focus == "query":
+                self.home_focus = "system"
+            elif self.home_focus == "system":
+                self.home_focus = "search"
+        if self.home_focus != old:
+            self._dirty = True
 
     def _poll_backend(self, timeout_ms: int = 0) -> list[str]:
         if self._closed:
@@ -416,7 +781,7 @@ class SdlUI:
     def open_keyboard(self, layer: str | None = None) -> bool:
         if self.busy or not self.input_enabled:
             return False
-        if self.selection_active or self.confirm_active:
+        if self.selection_active or self.confirm_active or self.system_dropdown_open:
             return False
         if not self.keyboard_open:
             self.picker.open(self._recent_titles())
@@ -438,6 +803,8 @@ class SdlUI:
         self.key_reader.eof = True
         if self.keyboard_open:
             self.close_keyboard()
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
         if self.selection_active:
             self._cancel_selection()
         if self.confirm_active:
@@ -537,6 +904,8 @@ class SdlUI:
     ) -> list[Option]:
         self.buffer = ""
         self.close_keyboard()
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
         self.info_panel = None
         self.selection_options = self._normalize_options(options)
         self.selection_title = str(title or self._t("selection.title"))
@@ -861,6 +1230,8 @@ class SdlUI:
                 self.disk_usage_percent = percent
         self.buffer = ""
         self.close_keyboard()
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
         self.info_panel = None
         self._dirty = True
         return normalized
@@ -903,6 +1274,8 @@ class SdlUI:
         if self.keyboard_open:
             self.picker.close()
             self.keyboard_open = False
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
         self.info_panel = None
         self._dirty = True
         if not self._closed:
@@ -1029,37 +1402,50 @@ class SdlUI:
 
     def _handle_home_action(self, action: str) -> None:
         if action.startswith("char:"):
+            self.home_focus = "query"
             self._append_text(action[5:])
             return
-        if action == "east":
-            self.open_keyboard()
+        if action in ("up", "down", "left", "right"):
+            self._move_home_focus(action)
             return
         if action == "select":
-            self.open_keyboard(layer="commands")
+            self._open_system_dropdown(mode="common")
+            return
+        if action == "east":
+            focus = self.home_focus
+            if focus == "query":
+                self.open_keyboard()
+                return
+            if focus == "system":
+                self._open_system_dropdown(mode="common")
+                return
+            if focus == "search":
+                if self.buffer.strip():
+                    self._submit_buffer()
+                else:
+                    self.home_focus = "query"
+                    self.open_keyboard()
+                return
+            if focus == "history":
+                self.show_history(self._history_records())
+                return
+            if focus == "exit":
+                self._request_quit()
+                return
             return
         if action in ("start", "enter"):
             if self.buffer.strip():
                 self._submit_buffer()
             else:
+                self.home_focus = "query"
                 self.open_keyboard()
             return
-        if action == "south":
+        if action in ("south", "ctrl_c"):
             if self.buffer:
                 self.buffer = ""
                 self._dirty = True
             return
-        if action == "ctrl_c":
-            if self.buffer:
-                self.buffer = ""
-                self._dirty = True
-            return
-        if action == "up":
-            self.transcript_scroll = max(0, self.transcript_scroll + 36)
-            self._dirty = True
-        elif action == "down":
-            self.transcript_scroll = max(0, self.transcript_scroll - 36)
-            self._dirty = True
-        elif action == "prev_view":
+        if action == "prev_view":
             self.transcript_scroll = max(0, self.transcript_scroll + 200)
             self._dirty = True
         elif action == "next_view":
@@ -1075,6 +1461,9 @@ class SdlUI:
         if self.busy:
             if action in ("south", "east", "select", "start", "enter", "ctrl_c"):
                 self._request_cancel()
+            return
+        if self.system_dropdown_open:
+            self._handle_system_dropdown_action(action)
             return
         if self.selection_active:
             self._handle_selection_action(action)
@@ -1447,6 +1836,10 @@ class SdlUI:
         self.clear_view()
         self.buffer = ""
         self.close_keyboard()
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
+        self.home_focus = "query"
+        self.selected_system = None
         self.selection_active = False
         self.selection_options = []
         self._selection_result = None
