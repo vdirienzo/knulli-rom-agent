@@ -122,6 +122,16 @@ def sample_options(count: int = 6) -> list[Option]:
 # ----------------------------------------------------------------------
 
 
+def test_embedded_fonts_are_large_enough_for_couch_reading() -> None:
+    from ui.font import get_font
+
+    assert get_font("small").px >= 13
+    assert get_font("normal").px >= 16
+    assert get_font("bold").px >= 16
+    assert get_font("title").px >= 22
+    assert get_font("huge").px >= 38
+
+
 def test_option_carries_system_from_candidates_and_app_format() -> None:
     from core.app import _format_options
 
@@ -230,16 +240,16 @@ def test_home_keyboard_types_with_east_north_south_west_and_sends_with_start() -
     backend = FakeBackend(actions)
     ui = make_ui(backend=backend)
     submitted = ui.run_prompt()
-    assert submitted == "b á"
+    assert submitted == "w á"
     assert backend.queue == deque()
     assert ui.keyboard_open is False
     assert ui.buffer == ""
-    assert ui.transcript == [("user", "b á")]
+    assert ui.transcript == [("user", "w á")]
     assert backend.presented >= 1
 
     # Start on an empty prompt opens the keyboard; East types the highlighted key.
     ui2 = make_ui(actions=["start", "east", "start"])
-    assert ui2.run_prompt() == "a"
+    assert ui2.run_prompt() == "q"
     assert ui2.keyboard_open is False
 
 
@@ -310,7 +320,7 @@ def test_home_physical_text_submit_clear_scroll_and_quit() -> None:
     assert ui2.transcript == [("user", "Hi")]
 
     ui3 = make_ui(actions=["enter", "east", "start"])
-    assert ui3.run_prompt() == "a"
+    assert ui3.run_prompt() == "q"
     assert ui3.buffer == ""
 
     ui4 = make_ui(actions=["quit"])

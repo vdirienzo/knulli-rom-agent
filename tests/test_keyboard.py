@@ -63,9 +63,35 @@ def test_start_inserts_character_and_keeps_keyboard_open() -> None:
     picker = _picker()
     outcome = picker.handle_key(Key("enter"))
     assert outcome.action == "insert"
-    assert outcome.text == "a"
+    assert outcome.text == "q"
     assert outcome.item is not None and outcome.item.kind == "char"
     assert picker.is_open
+
+
+def test_letters_use_qwerty_rows_and_navigation() -> None:
+    picker = _picker()
+    rows = picker.layout_rows()
+    assert [
+        [picker.items[index].value for index in row]
+        for row in rows[:3]
+    ] == [
+        list("qwertyuiop"),
+        list("asdfghjkl"),
+        list("zxcvbnm"),
+    ]
+    assert [picker.items[index].kind for index in rows[3]] == ["close"]
+    assert picker.items[0].value == "q"
+    picker.move("right")
+    assert picker.selected_item.value == "w"
+    picker.move("down")
+    assert picker.selected_item.value == "s"
+    picker.move("up")
+    assert picker.selected_item.value == "w"
+    picker.index = 19  # z, first key of the bottom row
+    picker.move("down")
+    assert picker.selected_item.kind == "close"
+    picker.move("up")
+    assert picker.selected_item.value == "v"
 
 
 def test_backspace_space_and_physical_char_outcomes() -> None:

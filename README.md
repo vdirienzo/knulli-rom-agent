@@ -219,7 +219,7 @@ Both interfaces share the same 5-layer on-screen keyboard. On an empty prompt in
 
 - The D-pad moves the highlight over the grid and stops at the edges (it does not wrap).
 - The 5 layers in order are **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. West (Y) cycles them in the canvas UI and Select in the terminal UI; Select jumps directly to Commands/Recents in the canvas UI, and Shift+Tab (physical keyboard) cycles in reverse in the terminal UI.
-- **Letters:** `a` to `z` in lowercase (search is case-insensitive).
+- **Letters:** QWERTY layout in lowercase, with three staggered rows: `q w e r t y u i o p`, `a s d f g h j k l` and `z x c v b n m` (search is case-insensitive). The Close cell sits on its own wide row below the letters.
 - **Accents:** `a-acute e-acute i-acute o-acute u-acute u-diaeresis n-tilde` (the six Spanish accented vowels and vowels with diaeresis plus n with tilde, stored as UTF-8 in `i18n/es.json` and the layer definitions).
 - **Symbols:** digits and useful signs for names, regions and URLs: `0-9 - _ . / : ( ) [ ] + ' "`.
 - **Commands/Recents:** quick commands (`/help`, `/systems`, `/history`, `/cancel`, `/clear`, `/lang`, `/space`, `/exit`; the rendered names follow the active interface language from `data/commands.json`, so Spanish includes `/ayuda`, `/sistemas`, `/historial`, `/cancelar`, `/limpiar`, `/idioma`, `/espacio` and `/salir`) and up to 8 recent titles from download history (`history.json`, newest first, deduplicated by `casefold`). Cells insert their text into the input and do not execute themselves; send them with Start.
