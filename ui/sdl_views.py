@@ -729,7 +729,7 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
         for row in rows:
             if row and all(
                 0 <= item_index < len(items)
-                and getattr(items[item_index], "kind", "") in ("space", "submit", "close", "cancel")
+                and getattr(items[item_index], "kind", "") in ("space", "submit", "close", "quit", "cancel")
                 for item_index in row
             ):
                 action_rows.append(row)
@@ -850,7 +850,7 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
         if selected:
             canvas.fill_rect(start_x + 8, ry + 1, 14, 2, theme.lime)
         label = sanitize_untrusted(str(item.label), max_len=120)
-        centered = getattr(item, "kind", "") in ("close", "cancel")
+        centered = getattr(item, "kind", "") in ("close", "quit", "cancel")
         if centered:
             text = fit_text(canvas, label, "normal", list_w - 28)
             text_w = canvas.text_width(text, "normal")

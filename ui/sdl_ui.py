@@ -433,6 +433,18 @@ class SdlUI:
         self.keyboard_open = False
         self._dirty = True
 
+    def _request_quit(self) -> None:
+        self._quit_requested = True
+        self.key_reader.eof = True
+        if self.keyboard_open:
+            self.close_keyboard()
+        if self.selection_active:
+            self._cancel_selection()
+        if self.confirm_active:
+            self._finish_confirm(False)
+        self.info_panel = None
+        self._dirty = True
+
     def _handle_keyboard_action(self, action: str) -> None:
         if action.startswith("char:"):
             self._append_text(action[5:])
@@ -460,6 +472,8 @@ class SdlUI:
                 self._submit_buffer()
             elif outcome_action == "close":
                 self.close_keyboard()
+            elif outcome_action == "quit":
+                self._request_quit()
             elif outcome_action == "cancel":
                 self.buffer = ""
                 self.close_keyboard()
@@ -1056,13 +1070,7 @@ class SdlUI:
         if not isinstance(action, str) or not action:
             return
         if action == "quit":
-            self._quit_requested = True
-            self.key_reader.eof = True
-            if self.selection_active:
-                self._cancel_selection()
-            if self.confirm_active:
-                self._finish_confirm(False)
-            self._dirty = True
+            self._request_quit()
             return
         if self.busy:
             if action in ("south", "east", "select", "start", "enter", "ctrl_c"):

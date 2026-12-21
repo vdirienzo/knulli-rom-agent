@@ -605,6 +605,7 @@ class TerminalUI:
 
         self.disk_usage_percent: float | None = None
         self._submitted_text: str | None = None
+        self._quit_requested = False
         self._dirty = True
         self._last_refresh_time: float | None = None
         self._live_started = False
@@ -1167,6 +1168,13 @@ class TerminalUI:
                 self._notify_change(plain_snapshot=True)
                 return
         elif action == "close":
+            self.picker.close()
+            self._suggestions_dismissed = False
+            self._update_suggestions(reset_index=True)
+            self._notify_change(plain_snapshot=True)
+            return
+        elif action == "quit":
+            self._quit_requested = True
             self.picker.close()
             self._suggestions_dismissed = False
             self._update_suggestions(reset_index=True)
@@ -1815,6 +1823,7 @@ class TerminalUI:
         if self.key_reader is None:
             return None
         self._submitted_text = None
+        self._quit_requested = False
         if self.mode is RenderMode.PLAIN:
             self._emit_plain_snapshot()
         started_here = self._ensure_live_started()
@@ -1835,6 +1844,8 @@ class TerminalUI:
                 self.handle_key(event)
                 if self.mode is RenderMode.LIVE:
                     self.refresh()
+                if self._quit_requested:
+                    return None
                 if self._submitted_text is not None:
                     result = self._submitted_text
                     self._submitted_text = None

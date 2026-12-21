@@ -717,8 +717,9 @@ def test_keyboard_tab_cycles_five_layers_and_close_cell() -> None:
         seen.append(ui.picker.layer)
     assert tuple(seen) == ("letters", "accents", "symbols", "commands", "close")
     assert ui.picker.items[0].label == ui.translator.t("keyboard.close")
-    assert ui.picker.items[1].label == ui.translator.t("keyboard.cancel")
-    assert len(ui.picker.items) == 2
+    assert ui.picker.items[1].label == ui.translator.t("keyboard.quit")
+    assert ui.picker.items[2].label == ui.translator.t("keyboard.cancel")
+    assert len(ui.picker.items) == 3
     ui.handle_key(Key("enter"))
     assert not ui.keyboard_open
     assert ui.buffer == ""
@@ -727,8 +728,10 @@ def test_keyboard_tab_cycles_five_layers_and_close_cell() -> None:
     ui.handle_key(Key("shift_tab"))
     assert ui.picker.layer == "close"
     ui.handle_key(Key("down"))
+    ui.handle_key(Key("down"))
     ui.handle_key(Key("enter"))
     assert not ui.keyboard_open
+    assert ui._quit_requested is False
 
 
 def test_keyboard_close_cell_keeps_text_and_cancel_clears() -> None:
@@ -752,9 +755,30 @@ def test_keyboard_close_cell_keeps_text_and_cancel_clears() -> None:
     ui.open_keyboard()
     ui.picker.set_layer("close")
     ui.handle_key(Key("down"))
+    ui.handle_key(Key("down"))
     ui.handle_key(Key("enter"))
     assert not ui.keyboard_open
     assert ui.buffer == ""
+
+
+def test_keyboard_quit_cell_requests_exit() -> None:
+    ui, _console = make_ui()
+    ui.open_keyboard()
+    ui.handle_key(Key("shift_tab"))
+    ui.handle_key(Key("down"))
+    assert ui.picker.selected_item is not None
+    assert ui.picker.selected_item.kind == "quit"
+    ui.handle_key(Key("enter"))
+    assert not ui.keyboard_open
+    assert ui._quit_requested is True
+
+    reader = ScriptedKeyReader(
+        [Key("enter"), Key("shift_tab"), Key("down"), Key("enter")]
+    )
+    quitting, _console2 = make_ui(key_reader=reader)
+    assert quitting.run_prompt() is None
+    assert quitting._quit_requested is True
+    assert not quitting.keyboard_open
 
 
 def test_keyboard_recent_titles_from_history_layer_insert_without_execute() -> None:

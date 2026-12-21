@@ -135,7 +135,7 @@
       "storage": "Tenés espacio limitado en la consola; revisá /espacio antes de descargar.",
       "language": "Probá /idioma para cambiar la interfaz sin cambiar el idioma de respuesta del agente.",
       "clear": "Limpiá la sesión con /limpiar; el historial de descargas y el léxico aprendido se conservan.",
-      "exit": "Salí con /salir cuando termines; cierra la app y restaura la terminal.",
+      "exit": "Salí con /salir o desde la pestaña Salir del teclado en pantalla (Salir de la aplicación); cierra la app y restaura la terminal.",
       "confirm": "Cada descarga necesita tu confirmación explícita; el modelo no puede confirmar por vos.",
       "maintenance": "Los comandos se ejecutan localmente, sin modelo ni red."
     }
@@ -257,9 +257,10 @@
       "accents": "Acentos",
       "symbols": "Símbolos",
       "commands": "Comandos",
-      "close": "Cerrar"
+      "close": "Salir"
     },
-    "close": "Cerrar",
+    "close": "Cerrar teclado",
+    "quit": "Salir de la aplicación",
     "cancel": "Cancelar",
     "recent_none": "No hay descargas recientes",
     "recent_header": "Descargas recientes",

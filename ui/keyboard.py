@@ -15,7 +15,7 @@ LETTER_ROWS = (10, 9, 7)
 ACCENTS = tuple(chr(code) for code in (0x00E1, 0x00E9, 0x00ED, 0x00F3, 0x00FA, 0x00FC, 0x00F1))
 SYMBOLS = tuple("0123456789-_./:()[]+'\"")
 _TYPING_LAYERS = ("letters", "accents", "symbols")
-_ACTION_KINDS = ("space", "submit", "close", "cancel")
+_ACTION_KINDS = ("space", "submit", "close", "quit", "cancel")
 _GRID_COLUMNS = {"accents": 4, "symbols": 6}
 
 
@@ -141,6 +141,9 @@ class KeyboardPicker:
     def _close_item(self) -> PickerItem:
         return PickerItem("close", "", self._t("keyboard.close"))
 
+    def _quit_item(self) -> PickerItem:
+        return PickerItem("quit", "", self._t("keyboard.quit"))
+
     def _cancel_item(self) -> PickerItem:
         return PickerItem("cancel", "", self._t("keyboard.cancel"))
 
@@ -188,7 +191,7 @@ class KeyboardPicker:
                 )
             items.append(self._close_item())
         else:
-            items = [self._close_item(), self._cancel_item()]
+            items = [self._close_item(), self._quit_item(), self._cancel_item()]
         self._items = items
         if self.index >= len(items):
             self.index = max(0, len(items) - 1)
@@ -301,6 +304,8 @@ class KeyboardPicker:
             return PickerOutcome("submit", "", item)
         if item.kind == "close":
             return PickerOutcome("close", "", item)
+        if item.kind == "quit":
+            return PickerOutcome("quit", "", item)
         if item.kind == "cancel":
             return PickerOutcome("cancel", "", item)
         if item.kind in ("command", "recent"):

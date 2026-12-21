@@ -135,7 +135,7 @@
       "storage": "You have limited space on the console; check /space before downloading.",
       "language": "Try /language to change the interface without changing the agent reply language.",
       "clear": "Clear the session with /clear; download history and the learned lexicon are kept.",
-      "exit": "Use /exit when you are done; it closes the app and restores the terminal.",
+      "exit": "Use /exit or the Exit tab of the on-screen keyboard (Exit app) when you are done; it closes the app and restores the terminal.",
       "confirm": "Every download needs your explicit confirmation; the model cannot confirm for you.",
       "maintenance": "Commands run locally without the model or network."
     }
@@ -257,9 +257,10 @@
       "accents": "Accents",
       "symbols": "Symbols",
       "commands": "Commands",
-      "close": "Close"
+      "close": "Exit"
     },
-    "close": "Close",
+    "close": "Close keyboard",
+    "quit": "Exit app",
     "cancel": "Cancel",
     "recent_none": "No recent downloads",
     "recent_header": "Recent downloads",

@@ -125,15 +125,18 @@ def test_backspace_space_and_physical_char_outcomes() -> None:
     assert picker.handle_key(Key("ctrl_c")).action == "cancel"
 
 
-def test_close_layer_has_exactly_close_and_cancel() -> None:
+def test_close_layer_has_close_quit_and_cancel() -> None:
     picker = _picker()
     picker.set_layer("close")
     items = picker.items
-    assert len(items) == 2
+    assert len(items) == 3
     assert items[0].kind == "close"
-    assert items[1].kind == "cancel"
+    assert items[1].kind == "quit"
+    assert items[2].kind == "cancel"
     assert picker.index == 0
     assert picker.handle_key(Key("enter")).action == "close"
+    picker.move("down")
+    assert picker.handle_key(Key("enter")).action == "quit"
     picker.move("down")
     assert picker.handle_key(Key("enter")).action == "cancel"
 
@@ -166,7 +169,8 @@ def test_labels_change_with_language() -> None:
     es.set_layer("close")
     assert en.items[0].label != es.items[0].label
     assert es.items[0].label == es.translator.t("keyboard.close")
-    assert es.items[1].label == es.translator.t("keyboard.cancel")
+    assert es.items[1].label == es.translator.t("keyboard.quit")
+    assert es.items[2].label == es.translator.t("keyboard.cancel")
 
 
 def test_render_fits_width_and_rows() -> None:

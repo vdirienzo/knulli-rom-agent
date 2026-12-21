@@ -237,10 +237,15 @@ def test_keyboard_layer_and_action_labels_exist_in_both_languages():
     for flat in (en, es):
         layers = [flat[key] for key in layer_keys]
         assert len(set(layers)) == 5
-        assert flat["keyboard.close"] == flat["keyboard.layers.close"]
+        assert flat["keyboard.close"]
+        assert flat["keyboard.quit"]
         assert flat["keyboard.cancel"]
+        assert flat["keyboard.close"] != flat["keyboard.layers.close"]
+        assert flat["keyboard.quit"] != flat["keyboard.layers.close"]
         assert flat["keyboard.close"] != flat["keyboard.cancel"]
+        assert flat["keyboard.quit"] != flat["keyboard.cancel"]
     assert es["keyboard.close"] != en["keyboard.close"]
+    assert es["keyboard.quit"] != en["keyboard.quit"]
     assert es["keyboard.cancel"] != en["keyboard.cancel"]
     assert es["keyboard.recent_none"] != en["keyboard.recent_none"]
     assert es["confirm.confirm"] != en["confirm.confirm"]

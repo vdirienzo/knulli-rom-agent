@@ -345,6 +345,25 @@ def test_keyboard_layers_commands_and_close_behaviour() -> None:
     assert ui.buffer == expected
     assert ui._submitted_text is None
 
+    close_ui = make_keyboard_ui(lang="es")
+    close_ui.picker.set_layer("close")
+    close_ui._dirty = True
+    texts = "\n".join(render(close_ui))
+    assert close_ui.translator.t("keyboard.layers.close") in texts
+    assert close_ui.picker.items[0].label == close_ui.translator.t("keyboard.close")
+    assert close_ui.picker.items[1].label == close_ui.translator.t("keyboard.quit")
+    assert close_ui.picker.items[2].label == close_ui.translator.t("keyboard.cancel")
+    assert close_ui.picker.items[1].label in texts
+
+
+def test_keyboard_exit_app_cell_quits_prompt() -> None:
+    backend = FakeBackend(["east", "prev_view", "down", "east"])
+    ui = make_ui(backend=backend)
+    assert ui.run_prompt() is None
+    assert ui._quit_requested is True
+    assert ui.key_reader.eof is True
+    assert ui.keyboard_open is False
+
 
 def test_home_physical_text_submit_clear_scroll_and_quit() -> None:
     ui = make_ui(actions=["char:H", "char:i", "ctrl_c", "quit"])
