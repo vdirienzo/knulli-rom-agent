@@ -722,28 +722,51 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
     if not items:
         return
 
-    if layer == "letters":
+    if layer in ("letters", "accents", "symbols"):
         rows = picker.layout_rows() if hasattr(picker, "layout_rows") else []
-        letter_rows = rows[:3]
-        action_rows = rows[3:]
-        if not letter_rows:
+        char_rows: list[list[int]] = []
+        action_rows: list[list[int]] = []
+        for row in rows:
+            if row and all(
+                0 <= item_index < len(items)
+                and getattr(items[item_index], "kind", "") in ("space", "submit", "close", "cancel")
+                for item_index in row
+            ):
+                action_rows.append(row)
+            else:
+                char_rows.append(row)
+        if not char_rows:
             return
-        gap_x = 6
-        cell_w = (area_w - 9 * gap_x) // 10
-        key_h = 46
-        letter_gap = 7
-        letters_h = len(letter_rows) * key_h + max(0, len(letter_rows) - 1) * letter_gap
         action_h = 40
         action_gap = 10
-        actions_h = 0
+        action_block = 0
         if action_rows:
-            actions_h = action_gap + len(action_rows) * action_h + max(0, len(action_rows) - 1) * 8
-        total_h = letters_h + actions_h
+            action_block = (
+                action_gap
+                + len(action_rows) * action_h
+                + max(0, len(action_rows) - 1) * 8
+            )
+        if layer == "letters":
+            gap_x = 6
+            cell_w = (area_w - 9 * gap_x) // 10
+            key_h = 46
+            row_gap = 7
+        else:
+            cols = _GRID_COLUMNS[layer]
+            gap_x = 6
+            cell_w = (area_w - (cols - 1) * gap_x) // cols
+            row_count = len(char_rows)
+            available = area_h - action_block - max(0, row_count - 1) * gap_x
+            max_key_h = 58 if layer == "accents" else 43
+            key_h = min(max_key_h, max(36, available // max(1, row_count)))
+            row_gap = gap_x
+        grid_h = len(char_rows) * key_h + max(0, len(char_rows) - 1) * row_gap
+        total_h = grid_h + action_block
         y0 = area_y + max(0, (area_h - total_h) // 2)
-        for row_index, row in enumerate(letter_rows):
+        for row_index, row in enumerate(char_rows):
             row_w = len(row) * cell_w + (len(row) - 1) * gap_x
             row_x = MARGIN + (area_w - row_w) // 2
-            row_y = y0 + row_index * (key_h + letter_gap)
+            row_y = y0 + row_index * (key_h + row_gap)
             for col, item_index in enumerate(row):
                 if not (0 <= item_index < len(items)):
                     continue
@@ -763,19 +786,26 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
                 )
         for action_index, row in enumerate(action_rows):
             count = max(1, len(row))
-            total_w = 500 if count > 1 else 250
+            if count >= 3:
+                widths = [244, 148, 128] + [128] * (count - 3)
+            elif count == 2:
+                widths = [245, 245]
+            else:
+                widths = [250]
             button_gap = 12
-            button_w = (total_w - (count - 1) * button_gap) // count
-            row_x = (WIDTH - (count * button_w + (count - 1) * button_gap)) // 2
-            row_y = y0 + letters_h + action_gap + action_index * (action_h + 8)
+            total_w = sum(widths[:count]) + (count - 1) * button_gap
+            row_x = (WIDTH - total_w) // 2
+            row_y = y0 + grid_h + action_gap + action_index * (action_h + 8)
+            current_x = row_x
             for button_col, item_index in enumerate(row):
                 if not (0 <= item_index < len(items)):
                     continue
                 item = items[item_index]
+                button_w = widths[min(button_col, len(widths) - 1)]
                 _key_button(
                     canvas,
                     theme,
-                    row_x + button_col * (button_w + button_gap),
+                    current_x,
                     row_y,
                     button_w,
                     action_h,
@@ -785,44 +815,7 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
                     is_char=False,
                     enabled=bool(getattr(item, "enabled", True)),
                 )
-        return
-
-    if layer in _GRID_COLUMNS:
-        cols = _GRID_COLUMNS[layer]
-        gap = 6
-        rows_count = (len(items) + cols - 1) // cols
-        cell_w = (area_w - (cols - 1) * gap) // cols
-        max_key_h = 58 if cols == 4 else 44
-        key_h = min(
-            max_key_h,
-            max(38, (area_h - (rows_count - 1) * gap) // rows_count),
-        )
-        grid_h = rows_count * key_h + max(0, rows_count - 1) * gap
-        start_x = MARGIN + (area_w - (cols * cell_w + (cols - 1) * gap)) // 2
-        start_y = area_y + max(0, (area_h - grid_h) // 2)
-        for row in range(rows_count):
-            start_position = row * cols
-            row_items = items[start_position : start_position + cols]
-            if not row_items:
-                continue
-            row_w = len(row_items) * cell_w + (len(row_items) - 1) * gap
-            row_x = MARGIN + (area_w - row_w) // 2
-            for col, item in enumerate(row_items):
-                position = start_position + col
-                is_char = getattr(item, "kind", "") == "char"
-                _key_button(
-                    canvas,
-                    theme,
-                    row_x + col * (cell_w + gap),
-                    start_y + row * (key_h + gap),
-                    cell_w,
-                    key_h,
-                    str(item.label),
-                    selected=position == index,
-                    font="bold" if is_char else "normal",
-                    is_char=is_char,
-                    enabled=bool(getattr(item, "enabled", True)),
-                )
+                current_x += button_w + button_gap
         return
 
     # Single-column list: commands, recents and close/cancel actions.

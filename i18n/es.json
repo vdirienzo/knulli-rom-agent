@@ -251,6 +251,7 @@
   "keyboard": {
     "title": "Teclado",
     "enter": "Enter",
+    "space": "Espacio",
     "layers": {
       "letters": "Letras",
       "accents": "Acentos",
@@ -350,10 +351,10 @@
     },
     "buttons": {
       "dpad": "Cruz",
-      "east": "Este",
-      "south": "Sur",
-      "north": "Norte",
-      "west": "Oeste",
+      "east": "A",
+      "south": "B",
+      "north": "X",
+      "west": "Y",
       "l1r1": "L1/R1",
       "start": "Start",
       "select": "Select"
@@ -375,13 +376,13 @@
       "close": "Cerrar"
     },
     "help": {
-      "overview": "Escribí un pedido con el teclado en pantalla: la cruz mueve, Este elige, Sur borra, Norte inserta un espacio, Oeste cambia de capa y Start envía. El agente busca en Internet Archive, muestra versiones candidatas y pide confirmación antes de guardar una ROM.",
+      "overview": "Escribí un pedido con el teclado en pantalla: la cruz mueve, A elige, B borra, X inserta un espacio, Y cambia de capa y Start envía. El agente busca en Internet Archive, muestra versiones candidatas y pide confirmación antes de guardar una ROM.",
       "controls_title": "Controles en pantalla",
-      "line_prompt": "Consulta: Este abre el teclado, Start envía la consulta si hay texto y Select abre la capa de comandos.",
-      "line_keyboard": "Teclado: la cruz mueve, Este escribe la tecla resaltada, Sur borra, Norte inserta un espacio, Oeste cambia de capa, Start envía y Select salta a comandos.",
-      "line_selection": "Candidatos: la cruz arriba y abajo elige una versión, Este la descarga y Sur vuelve. El panel derecho muestra el sistema de la ROM elegida.",
-      "line_confirm": "Confirmación: Este confirma la descarga y Sur la cancela. Toda descarga necesita confirmación explícita.",
-      "line_busy": "Mientras hay una operación en curso, Sur o Este la cancelan."
+      "line_prompt": "Consulta: A abre el teclado, Start envía la consulta si hay texto y Select abre la capa de comandos.",
+      "line_keyboard": "Teclado: la cruz mueve, A escribe la tecla resaltada, B borra, X inserta un espacio, Y cambia de capa, Start envía y Select salta a comandos.",
+      "line_selection": "Candidatos: la cruz arriba y abajo mueve la selección, A la elige y B vuelve. El panel derecho muestra el sistema de la ROM elegida.",
+      "line_confirm": "Confirmación: A confirma la descarga y B la cancela. Toda descarga necesita confirmación explícita.",
+      "line_busy": "Mientras hay una operación en curso, B o A la cancelan."
     },
     "errors": {
       "no_display": "No se pudo abrir la interfaz SDL2: {message}. Por SSH usá --ui tui."

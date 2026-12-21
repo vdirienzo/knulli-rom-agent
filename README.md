@@ -175,7 +175,7 @@ That command exits with 0 and creates neither `$TMP/roms` nor `$TMP/state` nor a
 
 ### Canvas UI controls (console default)
 
-The canvas UI opens fullscreen from **EmulationStation → Tools** (`--ui sdl`) and reads the gamepad directly through SDL2, so it does not depend on VaixTerm key translation or VaixTerm's on-screen keyboard. It has its own 5-layer on-screen keyboard (Letters, Accents, Symbols, Commands/Recents and Close) driven with the face buttons:
+The canvas UI opens fullscreen from **EmulationStation → Tools** (`--ui sdl`) and reads the gamepad directly through SDL2, so it does not depend on VaixTerm key translation or VaixTerm's on-screen keyboard. On-screen button badges and help descriptions use the printed KNULLI letters: **A** (East), **B** (South), **X** (North) and **Y** (West); the table below keeps both names. The canvas UI has its own 5-layer on-screen keyboard (Letters, Accents, Symbols, Commands/Recents and Close) driven with the face buttons:
 
 | Control | Action in the canvas UI |
 |---|---|
@@ -219,7 +219,7 @@ Both interfaces share the same 5-layer on-screen keyboard. On an empty prompt in
 
 - The D-pad moves the highlight over the grid and stops at the edges (it does not wrap).
 - The 5 layers in order are **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. West (Y) cycles them in the canvas UI and Select in the terminal UI; Select jumps directly to Commands/Recents in the canvas UI, and Shift+Tab (physical keyboard) cycles in reverse in the terminal UI.
-- **Enter:** the Letters, Accents and Symbols layers include an on-screen **Enter** cell next to **Close**; selecting it sends the typed text and closes the keyboard exactly like Start (with empty text it does nothing and keeps the keyboard open). In the letters layer, Enter and Close share a wide action row below the three letter rows.
+- **Enter and Space:** the Letters, Accents and Symbols layers include a wide on-screen **Space** bar next to **Enter** and **Close**; Enter sends the typed text and closes the keyboard exactly like Start (with empty text it does nothing and keeps the keyboard open), Space inserts a space and keeps the keyboard open, and North (X) also inserts a space. In the letters layer, Space, Enter and Close share a wide action row below the three letter rows.
 
 - **Letters:** QWERTY layout in lowercase, with three staggered rows: `q w e r t y u i o p`, `a s d f g h j k l` and `z x c v b n m` (search is case-insensitive).
 - **Accents:** `a-acute e-acute i-acute o-acute u-acute u-diaeresis n-tilde` (the six Spanish accented vowels and vowels with diaeresis plus n with tilde, stored as UTF-8 in `i18n/es.json` and the layer definitions).

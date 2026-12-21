@@ -14,6 +14,8 @@ LETTERS = tuple("qwertyuiopasdfghjklzxcvbnm")
 LETTER_ROWS = (10, 9, 7)
 ACCENTS = tuple(chr(code) for code in (0x00E1, 0x00E9, 0x00ED, 0x00F3, 0x00FA, 0x00FC, 0x00F1))
 SYMBOLS = tuple("0123456789-_./:()[]+'\"")
+_TYPING_LAYERS = ("letters", "accents", "symbols")
+_ACTION_KINDS = ("space", "submit", "close", "cancel")
 _GRID_COLUMNS = {"accents": 4, "symbols": 6}
 
 
@@ -130,6 +132,9 @@ class KeyboardPicker:
     def close(self) -> None:
         self.is_open = False
 
+    def _space_item(self) -> PickerItem:
+        return PickerItem("space", "", self._t("keyboard.space"))
+
     def _submit_item(self) -> PickerItem:
         return PickerItem("submit", "", self._t("keyboard.enter"))
 
@@ -142,13 +147,14 @@ class KeyboardPicker:
     def _rebuild(self) -> None:
         layer = self.layer
         items: list[PickerItem] = []
-        if layer in ("letters", "accents", "symbols"):
-            rows_items = [PickerItem("char", ch, ch) for ch in LETTERS]
+        if layer in _TYPING_LAYERS:
+            chars = [PickerItem("char", ch, ch) for ch in LETTERS]
             if layer == "accents":
-                rows_items = [PickerItem("char", ch, ch) for ch in ACCENTS]
+                chars = [PickerItem("char", ch, ch) for ch in ACCENTS]
             elif layer == "symbols":
-                rows_items = [PickerItem("char", ch, ch) for ch in SYMBOLS]
-            items = rows_items
+                chars = [PickerItem("char", ch, ch) for ch in SYMBOLS]
+            items = chars
+            items.append(self._space_item())
             items.append(self._submit_item())
             items.append(self._close_item())
         elif layer == "commands":
@@ -197,24 +203,31 @@ class KeyboardPicker:
     def layout_rows(self) -> list[list[int]]:
         """Return item indices grouped by visual rows for the current layer."""
         total = len(self._items)
-        if self.layer == "letters":
+        if self.layer in _TYPING_LAYERS:
+            chars = [
+                index for index, item in enumerate(self._items) if item.kind == "char"
+            ]
+            actions = [
+                index for index, item in enumerate(self._items) if item.kind != "char"
+            ]
             rows: list[list[int]] = []
-            position = 0
-            for size in LETTER_ROWS:
-                if position >= total:
-                    break
-                rows.append(list(range(position, min(total, position + size))))
-                position += size
-            if position < total:
-                rows.append(list(range(position, total)))
+            if self.layer == "letters":
+                position = 0
+                for size in LETTER_ROWS:
+                    if position >= len(chars):
+                        break
+                    rows.append(chars[position : position + size])
+                    position += size
+                if position < len(chars):
+                    rows.append(chars[position:])
+            else:
+                columns = _GRID_COLUMNS[self.layer]
+                for start in range(0, len(chars), columns):
+                    rows.append(chars[start : start + columns])
+            if actions:
+                rows.append(actions)
             return rows
-        columns = _GRID_COLUMNS.get(self.layer, 1)
-        if columns <= 1:
-            return [[index] for index in range(total)]
-        return [
-            list(range(start, min(total, start + columns)))
-            for start in range(0, total, columns)
-        ]
+        return [[index] for index in range(total)]
 
     def move(self, direction: str) -> bool:
         if not self._items:
@@ -223,7 +236,7 @@ class KeyboardPicker:
             return False
         total = len(self._items)
         old = self.index
-        if self.layer == "letters":
+        if self.layer in _TYPING_LAYERS:
             rows = self.layout_rows()
             current_row_index = 0
             current_col = 0
@@ -251,34 +264,11 @@ class KeyboardPicker:
                         target_col = int(round(ratio * (len(target_row) - 1)))
                     self.index = target_row[target_col]
             return self.index != old
-        columns = self._columns()
-        if columns <= 1:
-            if direction == "up":
-                self.index = max(0, self.index - 1)
-            elif direction == "down":
-                self.index = min(total - 1, self.index + 1)
-            # Horizontal directions are no-ops on single-column lists.
-        else:
-            row, col = divmod(self.index, columns)
-            max_row = (total - 1) // columns
-            if direction == "left":
-                if col > 0:
-                    self.index -= 1
-            elif direction == "right":
-                if self.index + 1 < total and col + 1 < columns:
-                    self.index += 1
-            elif direction == "up":
-                if row > 0:
-                    target = (row - 1) * columns + col
-                    if target >= total:
-                        target = total - 1
-                    self.index = target
-            elif direction == "down":
-                if row < max_row:
-                    target = (row + 1) * columns + col
-                    if target >= total:
-                        target = total - 1
-                    self.index = target
+        if direction == "up":
+            self.index = max(0, self.index - 1)
+        elif direction == "down":
+            self.index = min(total - 1, self.index + 1)
+        # Horizontal directions are no-ops on single-column lists.
         return self.index != old
 
     def next_layer(self, step: int = 1) -> str:
@@ -305,6 +295,8 @@ class KeyboardPicker:
             return PickerOutcome("noop", item=item)
         if item.kind == "char":
             return PickerOutcome("insert", item.value, item)
+        if item.kind == "space":
+            return PickerOutcome("space", "", item)
         if item.kind == "submit":
             return PickerOutcome("submit", "", item)
         if item.kind == "close":
@@ -410,11 +402,11 @@ class KeyboardPicker:
             header_key = "keyboard.commands_header"
         if header_key:
             lines.append(_fit(self._t(header_key), width))
-        if self.layer == "letters":
-            letter_rows = self.layout_rows()
-            total_rows = len(letter_rows)
+        if self.layer in _TYPING_LAYERS:
+            layout = self.layout_rows()
+            total_rows = len(layout)
             current_row_index = 0
-            for row_index, row in enumerate(letter_rows):
+            for row_index, row in enumerate(layout):
                 if self.index in row:
                     current_row_index = row_index
                     break
@@ -428,22 +420,25 @@ class KeyboardPicker:
                         total_rows - visible_rows,
                     ),
                 )
-            for row_index, row in enumerate(letter_rows[start_row : start_row + visible_rows]):
-                action_row = row and all(
-                    self._items[index].kind in ("submit", "close", "cancel")
-                    for index in row
+            char_rows = [
+                row
+                for row in layout
+                if row and self._items[row[0]].kind == "char"
+            ]
+            max_len = max((len(row) for row in char_rows), default=1)
+            for row in layout[start_row : start_row + visible_rows]:
+                action_row = bool(row) and all(
+                    self._items[index].kind in _ACTION_KINDS for index in row
                 )
                 if action_row:
                     cells = []
                     for idx in row:
                         label = self._items[idx].label
                         text = f"[{label}]" if idx == self.index else f" {label} "
-                        cells.append(
-                            _fit(text, max(3, width // max(1, len(row))))
-                        )
-                    lines.append(_fit("   " + " ".join(cells), width))
+                        cells.append(text)
+                    lines.append(_fit("  " + " ".join(cells), width))
                     continue
-                indent = {10: 0, 9: 1, 7: 2}.get(len(row), 1)
+                indent = max(0, max_len - len(row))
                 cells = []
                 for idx in row:
                     label = self._items[idx].label
@@ -455,40 +450,18 @@ class KeyboardPicker:
             if not visible:
                 lines.append(_fit(self._t("keyboard.empty"), width))
                 return lines[: max(1, rows + 2)]
-            if self.layer in _GRID_COLUMNS:
-                columns = _GRID_COLUMNS[self.layer]
-                rows_count = (len(visible) + columns - 1) // columns
-                for r in range(rows_count):
-                    cells = []
-                    for c in range(columns):
-                        pos = r * columns + c
-                        if pos >= len(visible):
-                            break
-                        idx, item = visible[pos]
-                        label = item.label
-                        if item.kind == "char":
-                            text = f" {label} "
-                        else:
-                            text = f" {label} "
-                        if idx == self.index:
-                            text = f"[{label}]"
-                        text = _fit(text, 3 if item.kind == "char" else max(3, width // max(1, columns)))
-                        cells.append(text.ljust(3) if item.kind == "char" else text)
-                    line = " ".join(cells).rstrip()
-                    lines.append(_fit(line, width))
-            else:
-                for idx, item in visible:
-                    marker = ">" if idx == self.index else " "
-                    label = item.label
-                    alias = self._command_alias(item)
-                    text = f"{marker} {label}"
-                    if alias:
-                        candidate = f"{text} ({alias})"
-                        if _cell_width(candidate) <= width:
-                            text = candidate
-                    if not item.enabled:
-                        text = f"  {label}"
-                    lines.append(_fit(text, width))
+            for idx, item in visible:
+                marker = ">" if idx == self.index else " "
+                label = item.label
+                alias = self._command_alias(item)
+                text = f"{marker} {label}"
+                if alias:
+                    candidate = f"{text} ({alias})"
+                    if _cell_width(candidate) <= width:
+                        text = candidate
+                if not item.enabled:
+                    text = f"  {label}"
+                lines.append(_fit(text, width))
         if len(self._items) > max(1, rows) or self.layer in ("commands", "close"):
             indicator = self._t(
                 "keyboard.page_indicator",

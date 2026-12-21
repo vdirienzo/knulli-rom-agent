@@ -253,14 +253,19 @@ def test_home_keyboard_types_with_east_north_south_west_and_sends_with_start() -
     assert ui2.keyboard_open is False
 
 
-def test_keyboard_enter_cell_and_l1_r1_cycle_layers() -> None:
-    # Open keyboard, type the initial key (q), move down to the Enter cell
-    # and activate it: it submits the query and closes the keyboard like Start.
-    ui = make_ui(actions=["east", "east", "down", "down", "down", "east"])
-    assert ui.run_prompt() == "q"
+def test_keyboard_space_and_enter_cells_submit_and_cycle_layers() -> None:
+    # Open keyboard, type q, move down three rows to the wide Space bar,
+    # insert a space, move right to Enter and submit like Start.
+    ui = make_ui(actions=["east", "east", "down", "down", "down", "east", "right", "east"])
+    assert ui.run_prompt() == "q "
     assert ui.keyboard_open is False
     assert ui.buffer == ""
-    assert ui.transcript == [("user", "q")]
+    assert ui.transcript == [("user", "q ")]
+
+    # Direct Enter cell activation also submits and closes like Start.
+    ui_enter = make_ui(actions=["east", "east", "down", "down", "down", "right", "east"])
+    assert ui_enter.run_prompt() == "q"
+    assert ui_enter.keyboard_open is False
 
     ui2 = make_ui(lang="es")
     ui2.handle_action("east")
@@ -270,9 +275,11 @@ def test_keyboard_enter_cell_and_l1_r1_cycle_layers() -> None:
         assert ui2.picker.layer == expected
     ui2.handle_action("prev_view")
     assert ui2.picker.layer == "close"
-    texts = "\n".join(render(ui2))
-    assert "Enter" in "\n".join(render(make_keyboard_ui(lang="es")))
-    assert "L1/R1" in texts or "Cerrar" in texts
+    keyboard_texts = "\n".join(render(make_keyboard_ui(lang="es")))
+    assert "Espacio" in keyboard_texts
+    assert "Enter" in keyboard_texts
+    assert "L1/R1" in keyboard_texts
+    assert "Cerrar" in keyboard_texts
 
 
 def make_keyboard_ui(lang: str = "es") -> SdlUI:
@@ -396,9 +403,10 @@ def test_selection_moves_with_dpad_shows_system_panel_and_returns_index() -> Non
     assert ui.translator.t("confirm.labels.region") in joined
     assert ui.translator.t("confirm.labels.size") in joined
     assert "/userdata/roms/n64" in joined
-    assert "Cruz" not in joined  # English interface uses D-pad.
-    assert "D-pad" in joined
-    assert "East" in joined and "Download" in joined
+    assert "Cruz" not in texts  # English interface uses D-pad.
+    assert "D-pad" in texts
+    assert "A" in texts and "B" in texts and "Download" in texts
+    assert "East" not in texts and "South" not in texts
 
     ui.handle_action("down")
     ui.handle_action("down")
@@ -430,7 +438,8 @@ def test_selection_cancel_quit_and_spanish_labels() -> None:
     ui3.selection_index = 3
     texts = render(ui3)
     joined = "\n".join(texts)
-    assert "Cruz" in joined and "Este" in joined and "Sur" in joined
+    assert "Cruz" in texts and "A" in texts and "B" in texts
+    assert "Este" not in texts and "Sur" not in texts
     assert "N64" in joined and "Nintendo 64" in joined
     assert "Sistema" in joined
     assert "Elegí la versión que querés descargar." in joined

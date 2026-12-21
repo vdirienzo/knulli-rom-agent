@@ -79,7 +79,11 @@ def test_letters_use_qwerty_rows_and_navigation() -> None:
         list("asdfghjkl"),
         list("zxcvbnm"),
     ]
-    assert [picker.items[index].kind for index in rows[3]] == ["submit", "close"]
+    assert [picker.items[index].kind for index in rows[3]] == [
+        "space",
+        "submit",
+        "close",
+    ]
     assert picker.items[0].value == "q"
     picker.move("right")
     assert picker.selected_item.value == "w"
@@ -89,11 +93,19 @@ def test_letters_use_qwerty_rows_and_navigation() -> None:
     assert picker.selected_item.value == "w"
     picker.index = 19  # z, first key of the bottom row
     picker.move("down")
+    assert picker.selected_item.kind == "space"
+    picker.move("right")
     assert picker.selected_item.kind == "submit"
     picker.move("right")
     assert picker.selected_item.kind == "close"
     picker.move("up")
     assert picker.selected_item.value == "m"
+    space_index = next(
+        index for index, item in enumerate(picker.items) if item.kind == "space"
+    )
+    picker.index = space_index
+    space_outcome = picker.handle_key(Key("enter"))
+    assert space_outcome.action == "space"
     submit_index = next(
         index for index, item in enumerate(picker.items) if item.kind == "submit"
     )

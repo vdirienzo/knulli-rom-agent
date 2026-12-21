@@ -202,12 +202,26 @@ def test_help_hints_include_positional_and_knulli_labels():
     assert "Esc/Select" in en["hints.confirmation"]
     assert "oeste" not in es_help.lower()
     assert "west" not in en_help.lower()
-    es_sdl = "\n".join(value for key, value in es.items() if key.startswith("canvas."))
-    en_sdl = "\n".join(value for key, value in en.items() if key.startswith("canvas."))
-    assert es["canvas.buttons.west"] == "Oeste"
-    assert en["canvas.buttons.west"] == "West"
-    assert "Este" in es_sdl and "Sur" in es_sdl and "Norte" in es_sdl and "Oeste" in es_sdl
-    assert "East" in en_sdl and "South" in en_sdl and "North" in en_sdl and "West" in en_sdl
+    expected_buttons = {"east": "A", "south": "B", "west": "Y", "north": "X"}
+    for name, label in expected_buttons.items():
+        assert es[f"canvas.buttons.{name}"] == label
+        assert en[f"canvas.buttons.{name}"] == label
+    for key in (
+        "overview",
+        "line_prompt",
+        "line_keyboard",
+        "line_selection",
+        "line_confirm",
+        "line_busy",
+    ):
+        es_text = es[f"canvas.help.{key}"]
+        en_text = en[f"canvas.help.{key}"]
+        for word in ("Este", "Sur", "Norte", "Oeste"):
+            assert word not in es_text, (key, word)
+        for word in ("East", "South", "North", "West"):
+            assert word not in en_text, (key, word)
+    es_layers = es["keyboard.layers.letters"]
+    assert es_layers == "Letras"
 
 
 def test_keyboard_layer_and_action_labels_exist_in_both_languages():
