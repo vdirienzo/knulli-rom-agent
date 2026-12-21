@@ -253,6 +253,35 @@ def test_home_keyboard_types_with_east_north_south_west_and_sends_with_start() -
     assert ui2.keyboard_open is False
 
 
+def test_keyboard_enter_cell_and_l1_r1_cycle_layers() -> None:
+    # Open keyboard, type the initial key (q), move down to the Enter cell
+    # and activate it: it submits the query and closes the keyboard like Start.
+    ui = make_ui(actions=["east", "east", "down", "down", "down", "east"])
+    assert ui.run_prompt() == "q"
+    assert ui.keyboard_open is False
+    assert ui.buffer == ""
+    assert ui.transcript == [("user", "q")]
+
+    ui2 = make_ui(lang="es")
+    ui2.handle_action("east")
+    assert ui2.picker.layer == "letters"
+    for expected in ("accents", "symbols", "commands", "close", "letters"):
+        ui2.handle_action("next_view")
+        assert ui2.picker.layer == expected
+    ui2.handle_action("prev_view")
+    assert ui2.picker.layer == "close"
+    texts = "\n".join(render(ui2))
+    assert "Enter" in "\n".join(render(make_keyboard_ui(lang="es")))
+    assert "L1/R1" in texts or "Cerrar" in texts
+
+
+def make_keyboard_ui(lang: str = "es") -> SdlUI:
+    ui = make_ui(lang=lang)
+    ui.open_keyboard()
+    render(ui)
+    return ui
+
+
 def test_keyboard_layers_commands_and_close_behaviour() -> None:
     titles = ["Super Mario World (USA)", "Chrono Trigger (USA)"]
     ui = make_ui(lang="es", recent_titles_fn=lambda: titles)

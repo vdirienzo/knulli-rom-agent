@@ -130,6 +130,9 @@ class KeyboardPicker:
     def close(self) -> None:
         self.is_open = False
 
+    def _submit_item(self) -> PickerItem:
+        return PickerItem("submit", "", self._t("keyboard.enter"))
+
     def _close_item(self) -> PickerItem:
         return PickerItem("close", "", self._t("keyboard.close"))
 
@@ -139,14 +142,14 @@ class KeyboardPicker:
     def _rebuild(self) -> None:
         layer = self.layer
         items: list[PickerItem] = []
-        if layer == "letters":
-            items = [PickerItem("char", ch, ch) for ch in LETTERS]
-            items.append(self._close_item())
-        elif layer == "accents":
-            items = [PickerItem("char", ch, ch) for ch in ACCENTS]
-            items.append(self._close_item())
-        elif layer == "symbols":
-            items = [PickerItem("char", ch, ch) for ch in SYMBOLS]
+        if layer in ("letters", "accents", "symbols"):
+            rows_items = [PickerItem("char", ch, ch) for ch in LETTERS]
+            if layer == "accents":
+                rows_items = [PickerItem("char", ch, ch) for ch in ACCENTS]
+            elif layer == "symbols":
+                rows_items = [PickerItem("char", ch, ch) for ch in SYMBOLS]
+            items = rows_items
+            items.append(self._submit_item())
             items.append(self._close_item())
         elif layer == "commands":
             for command in self.commands:
@@ -197,14 +200,13 @@ class KeyboardPicker:
         if self.layer == "letters":
             rows: list[list[int]] = []
             position = 0
-            for size in (*LETTER_ROWS, 1):
+            for size in LETTER_ROWS:
                 if position >= total:
                     break
                 rows.append(list(range(position, min(total, position + size))))
                 position += size
-            while position < total:
-                rows.append([position])
-                position += 1
+            if position < total:
+                rows.append(list(range(position, total)))
             return rows
         columns = _GRID_COLUMNS.get(self.layer, 1)
         if columns <= 1:
@@ -303,6 +305,8 @@ class KeyboardPicker:
             return PickerOutcome("noop", item=item)
         if item.kind == "char":
             return PickerOutcome("insert", item.value, item)
+        if item.kind == "submit":
+            return PickerOutcome("submit", "", item)
         if item.kind == "close":
             return PickerOutcome("close", "", item)
         if item.kind == "cancel":
@@ -424,14 +428,23 @@ class KeyboardPicker:
                         total_rows - visible_rows,
                     ),
                 )
-            for row in letter_rows[start_row : start_row + visible_rows]:
-                if len(row) == 1 and self._items[row[0]].kind in ("close", "cancel"):
-                    label = self._items[row[0]].label
-                    text = f"[{label}]" if row[0] == self.index else f" {label} "
-                    lines.append(_fit("   " + text, width))
+            for row_index, row in enumerate(letter_rows[start_row : start_row + visible_rows]):
+                action_row = row and all(
+                    self._items[index].kind in ("submit", "close", "cancel")
+                    for index in row
+                )
+                if action_row:
+                    cells = []
+                    for idx in row:
+                        label = self._items[idx].label
+                        text = f"[{label}]" if idx == self.index else f" {label} "
+                        cells.append(
+                            _fit(text, max(3, width // max(1, len(row))))
+                        )
+                    lines.append(_fit("   " + " ".join(cells), width))
                     continue
                 indent = {10: 0, 9: 1, 7: 2}.get(len(row), 1)
-                cells: list[str] = []
+                cells = []
                 for idx in row:
                     label = self._items[idx].label
                     text = f"[{label}]" if idx == self.index else f" {label} "

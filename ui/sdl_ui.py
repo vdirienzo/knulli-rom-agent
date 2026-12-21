@@ -456,11 +456,17 @@ class SdlUI:
                 self._append_text(" ")
             elif outcome_action == "delete":
                 self._delete_last()
+            elif outcome_action == "submit":
+                self._submit_buffer()
             elif outcome_action == "close":
                 self.close_keyboard()
             elif outcome_action == "cancel":
                 self.buffer = ""
                 self.close_keyboard()
+            self._dirty = True
+            return
+        if action in ("prev_view", "next_view"):
+            self.picker.next_layer(-1 if action == "prev_view" else 1)
             self._dirty = True
             return
         if action in ("up", "down", "left", "right"):

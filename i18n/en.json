@@ -250,6 +250,7 @@
   },
   "keyboard": {
     "title": "Keyboard",
+    "enter": "Enter",
     "layers": {
       "letters": "Letters",
       "accents": "Accents",
@@ -353,6 +354,7 @@
       "south": "South",
       "north": "North",
       "west": "West",
+      "l1r1": "L1/R1",
       "start": "Start",
       "select": "Select"
     },

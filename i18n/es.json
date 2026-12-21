@@ -250,6 +250,7 @@
   },
   "keyboard": {
     "title": "Teclado",
+    "enter": "Enter",
     "layers": {
       "letters": "Letras",
       "accents": "Acentos",
@@ -353,6 +354,7 @@
       "south": "Sur",
       "north": "Norte",
       "west": "Oeste",
+      "l1r1": "L1/R1",
       "start": "Start",
       "select": "Select"
     },

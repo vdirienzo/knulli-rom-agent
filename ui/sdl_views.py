@@ -354,6 +354,7 @@ _BUTTON_COLORS = {
     "south": "magenta",
     "north": "cyan",
     "west": "amber",
+    "l1r1": "violet",
     "start": "cyan",
     "select": "violet",
 }
@@ -392,6 +393,7 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
             ("south", action("delete")),
             ("north", action("space")),
             ("west", action("layer")),
+            ("l1r1", action("layer")),
             ("select", action("commands")),
         ]
         if str(getattr(ui, "buffer", "")).strip():
@@ -722,8 +724,8 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
 
     if layer == "letters":
         rows = picker.layout_rows() if hasattr(picker, "layout_rows") else []
-        letter_rows = [row for row in rows if len(row) > 1]
-        action_rows = [row for row in rows if len(row) == 1]
+        letter_rows = rows[:3]
+        action_rows = rows[3:]
         if not letter_rows:
             return
         gap_x = 6
@@ -733,7 +735,10 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
         letters_h = len(letter_rows) * key_h + max(0, len(letter_rows) - 1) * letter_gap
         action_h = 40
         action_gap = 10
-        total_h = letters_h + (action_gap + action_h if action_rows else 0)
+        actions_h = 0
+        if action_rows:
+            actions_h = action_gap + len(action_rows) * action_h + max(0, len(action_rows) - 1) * 8
+        total_h = letters_h + actions_h
         y0 = area_y + max(0, (area_h - total_h) // 2)
         for row_index, row in enumerate(letter_rows):
             row_w = len(row) * cell_w + (len(row) - 1) * gap_x
@@ -756,19 +761,23 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
                     is_char=getattr(item, "kind", "") == "char",
                     enabled=bool(getattr(item, "enabled", True)),
                 )
-        if action_rows:
-            bar_w = 250
-            for action_index, row in enumerate(action_rows):
-                item_index = row[0]
+        for action_index, row in enumerate(action_rows):
+            count = max(1, len(row))
+            total_w = 500 if count > 1 else 250
+            button_gap = 12
+            button_w = (total_w - (count - 1) * button_gap) // count
+            row_x = (WIDTH - (count * button_w + (count - 1) * button_gap)) // 2
+            row_y = y0 + letters_h + action_gap + action_index * (action_h + 8)
+            for button_col, item_index in enumerate(row):
                 if not (0 <= item_index < len(items)):
                     continue
                 item = items[item_index]
                 _key_button(
                     canvas,
                     theme,
-                    (WIDTH - bar_w) // 2,
-                    y0 + letters_h + action_gap + action_index * (action_h + 8),
-                    bar_w,
+                    row_x + button_col * (button_w + button_gap),
+                    row_y,
+                    button_w,
                     action_h,
                     str(item.label),
                     selected=item_index == index,
@@ -791,22 +800,29 @@ def draw_keyboard(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
         grid_h = rows_count * key_h + max(0, rows_count - 1) * gap
         start_x = MARGIN + (area_w - (cols * cell_w + (cols - 1) * gap)) // 2
         start_y = area_y + max(0, (area_h - grid_h) // 2)
-        for position, item in enumerate(items):
-            row, col = divmod(position, cols)
-            is_char = getattr(item, "kind", "") == "char"
-            _key_button(
-                canvas,
-                theme,
-                start_x + col * (cell_w + gap),
-                start_y + row * (key_h + gap),
-                cell_w,
-                key_h,
-                str(item.label),
-                selected=position == index,
-                font="bold" if is_char else "normal",
-                is_char=is_char,
-                enabled=bool(getattr(item, "enabled", True)),
-            )
+        for row in range(rows_count):
+            start_position = row * cols
+            row_items = items[start_position : start_position + cols]
+            if not row_items:
+                continue
+            row_w = len(row_items) * cell_w + (len(row_items) - 1) * gap
+            row_x = MARGIN + (area_w - row_w) // 2
+            for col, item in enumerate(row_items):
+                position = start_position + col
+                is_char = getattr(item, "kind", "") == "char"
+                _key_button(
+                    canvas,
+                    theme,
+                    row_x + col * (cell_w + gap),
+                    start_y + row * (key_h + gap),
+                    cell_w,
+                    key_h,
+                    str(item.label),
+                    selected=position == index,
+                    font="bold" if is_char else "normal",
+                    is_char=is_char,
+                    enabled=bool(getattr(item, "enabled", True)),
+                )
         return
 
     # Single-column list: commands, recents and close/cancel actions.

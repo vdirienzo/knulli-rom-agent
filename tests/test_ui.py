@@ -779,6 +779,21 @@ def test_keyboard_recent_titles_from_history_layer_insert_without_execute() -> N
     assert ui._submitted_text is None
 
 
+def test_keyboard_enter_cell_submits_and_closes_like_start() -> None:
+    ui, _console = make_ui()
+    ui.open_keyboard()
+    ui.handle_key(Key("enter"))  # types q
+    assert ui.buffer == "q"
+    submit_index = next(
+        index for index, item in enumerate(ui.picker.items) if item.kind == "submit"
+    )
+    ui.picker.index = submit_index
+    ui.handle_key(Key("enter"))
+    assert not ui.keyboard_open
+    assert ui.buffer == ""
+    assert ui._submitted_text == "q"
+
+
 def test_keyboard_commands_layer_inserts_and_closes() -> None:
     ui, _console = make_ui()
     ui.open_keyboard()

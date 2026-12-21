@@ -1160,6 +1160,12 @@ class TerminalUI:
             self._insert_space()
         elif action == "delete":
             self._delete_before_cursor()
+        elif action == "submit":
+            if self.buffer.strip():
+                self.picker.close()
+                self._submit_buffer()
+                self._notify_change(plain_snapshot=True)
+                return
         elif action == "close":
             self.picker.close()
             self._suggestions_dismissed = False
