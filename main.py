@@ -33,6 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="interface backend: auto (SDL when a display is available), sdl or tui",
     )
+    parser.add_argument(
+        "--windowed",
+        action="store_true",
+        help="open the SDL2 canvas interface in a 640x480 window instead of fullscreen",
+    )
     parser.add_argument("--dry-run", action="store_true", help="run the full flow without downloading or writing files")
     parser.add_argument("--no-predictor", action="store_true", help="disable autocomplete suggestions")
     parser.add_argument("--version", action="store_true", help="print the version and exit")
@@ -149,6 +154,7 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
                 dry_run=bool(args.dry_run),
                 config_path=config_arg,
                 ui_mode=args.ui,
+                windowed=bool(args.windowed),
             )
         )
     except Exception as exc:

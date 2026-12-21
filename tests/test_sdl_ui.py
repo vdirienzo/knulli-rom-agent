@@ -813,6 +813,76 @@ def test_run_app_sdl_mode_failure_reports_error(tmp_path, monkeypatch, capsys) -
     assert list(tmp_path.iterdir()) == []
 
 
+def test_windowed_flag_opens_sdl_window_instead_of_fullscreen(tmp_path, monkeypatch) -> None:
+    captured: dict = {}
+
+    class CapturingSdlUI:
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+            raise RuntimeError("stop after capturing SDL options")
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", CapturingSdlUI)
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ]
+    )
+    assert code == 1
+    assert captured["fullscreen"] is True
+
+    captured.clear()
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--windowed",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ]
+    )
+    assert code == 1
+    assert captured["fullscreen"] is False
+
+
+def test_windowed_flag_selects_sdl_under_auto_when_display_exists(tmp_path, monkeypatch) -> None:
+    captured: dict = {}
+
+    class CapturingSdlUI:
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+            raise RuntimeError("stop after capturing SDL options")
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", CapturingSdlUI)
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--windowed",
+            "--roms-root",
+            str(tmp_path / "roms"),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ]
+    )
+    assert code == 1
+    assert captured["fullscreen"] is False
+
+
 def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     tmp_path, monkeypatch, capsys
 ) -> None:

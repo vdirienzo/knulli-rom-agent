@@ -866,6 +866,7 @@ def run_app(
     dry_run: bool | None = None,
     config_path: str | os.PathLike[str] | None = None,
     ui_mode: str = "auto",
+    windowed: bool = False,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
     from agent import Agent
@@ -888,6 +889,9 @@ def run_app(
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
     if ui_mode not in ("auto", "sdl", "tui"):
         ui_mode = "auto"
+    windowed = bool(_dep(deps, "windowed", windowed)) or os.environ.get(
+        "KNULLI_ROM_AGENT_WINDOWED", ""
+    ).strip().lower() in ("1", "true", "yes")
 
     dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
     clock = _dep(deps, "clock", time.monotonic)
@@ -1005,15 +1009,10 @@ def run_app(
                     or os.environ.get("SDL_VIDEODRIVER")
                 )
                 interactive_input = is_tty(stdin)
-                use_sdl = clean_deps and display_available and interactive_input
+                use_sdl = clean_deps and display_available and (interactive_input or windowed)
             if use_sdl:
                 from ui.sdl_ui import SdlUI
 
-                windowed = os.environ.get("KNULLI_ROM_AGENT_WINDOWED", "").strip().lower() in (
-                    "1",
-                    "true",
-                    "yes",
-                )
                 try:
                     ui = SdlUI(
                         translator,
