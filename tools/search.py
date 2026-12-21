@@ -956,6 +956,184 @@ def _strip_title_tags(title: str) -> str:
     return " ".join(text.split())
 
 
+_PLATFORM_STOP_TOKENS = frozenset(
+    {
+        "and",
+        "arts",
+        "atari",
+        "bandai",
+        "bally",
+        "capcom",
+        "casio",
+        "classic",
+        "coleco",
+        "commodore",
+        "computer",
+        "computers",
+        "console",
+        "consoles",
+        "data",
+        "east",
+        "electronic",
+        "emulation",
+        "emulator",
+        "emulators",
+        "entertainment",
+        "epoch",
+        "factory",
+        "family",
+        "for",
+        "funtech",
+        "game",
+        "gamepark",
+        "games",
+        "home",
+        "idea",
+        "konami",
+        "leapfrog",
+        "library",
+        "libraries",
+        "magnavox",
+        "mattel",
+        "midway",
+        "microsoft",
+        "namco",
+        "nec",
+        "nintendo",
+        "nokia",
+        "panasonic",
+        "philips",
+        "sammy",
+        "sega",
+        "sharp",
+        "siemens",
+        "sinclair",
+        "snk",
+        "software",
+        "softwarelibrary",
+        "sony",
+        "super",
+        "system",
+        "systems",
+        "taito",
+        "technos",
+        "the",
+        "tiger",
+        "tose",
+        "ubisoft",
+        "video",
+        "vintage",
+        "vtech",
+        "watara",
+        "williams",
+        "with",
+    }
+)
+
+_EXTRA_PLATFORM_MARKERS: dict[str, frozenset[str]] = {
+    "amiga": frozenset({"amiga"}),
+    "amiga500": frozenset({"amiga"}),
+    "amiga1200": frozenset({"amiga"}),
+    "amigacd32": frozenset({"amiga", "cd32"}),
+    "amigacdtv": frozenset({"amiga", "cdtv"}),
+    "apple2": frozenset({"apple", "apple2", "appleii"}),
+    "c64": frozenset({"c64", "cbm", "commodore64"}),
+    "dos": frozenset({"dos", "msdos", "windows", "classicpcgames"}),
+    "fbneo": frozenset(
+        {"arcade", "internetarcade", "fbneo", "finalburn", "finalburnneo", "mame"}
+    ),
+    "flash": frozenset({"flash", "swf", "miniclip"}),
+    "mame": frozenset(
+        {"arcade", "internetarcade", "fbneo", "finalburn", "mame"}
+    ),
+    "msx": frozenset({"msx"}),
+    "msx1": frozenset({"msx"}),
+    "msx2": frozenset({"msx", "msx2"}),
+    "msx2+": frozenset({"msx", "msx2"}),
+    "neogeo": frozenset({"arcade", "internetarcade", "neogeo"}),
+    "zxspectrum": frozenset({"zx", "zxspectrum", "spectrum"}),
+}
+
+_AMBIGUOUS_PLATFORM_EXTENSIONS = frozenset(
+    {
+        "7z",
+        "bin",
+        "ccd",
+        "cdi",
+        "chd",
+        "cso",
+        "cue",
+        "dsk",
+        "gdi",
+        "img",
+        "iso",
+        "m3u",
+        "mdf",
+        "nrg",
+        "pbp",
+        "rar",
+        "toc",
+        "zip",
+    }
+)
+
+
+def _system_platform_markers(
+    systems: Mapping[str, Any] | None,
+) -> dict[str, set[str]]:
+    source: Mapping[str, Any] = systems if isinstance(systems, Mapping) and systems else _cached_systems()
+    result: dict[str, set[str]] = {}
+    for name, info in source.items():
+        if not isinstance(name, str) or not name:
+            continue
+        if not bool(getattr(info, "downloadable", True)):
+            continue
+        markers: set[str] = set()
+        names: list[Any] = [name]
+        aliases = getattr(info, "aliases", ()) or ()
+        if isinstance(aliases, (list, tuple, set, frozenset)):
+            names.extend(alias for alias in aliases if isinstance(alias, str))
+        for text in names:
+            if not isinstance(text, str):
+                continue
+            for token in tokenize(text):
+                if len(token) >= 3 and token not in _PLATFORM_STOP_TOKENS:
+                    markers.add(token)
+        markers.update(_EXTRA_PLATFORM_MARKERS.get(name, ()))
+        if markers:
+            result[name] = markers
+    return result
+
+
+def _doc_platform_systems(
+    doc: Mapping[str, Any], markers_by_system: Mapping[str, set[str]]
+) -> set[str]:
+    if not isinstance(doc, Mapping) or not markers_by_system:
+        return set()
+    tokens = _doc_field_tokens(doc, "subject") | _doc_field_tokens(doc, "collection")
+    if not tokens:
+        return set()
+    return {
+        system
+        for system, markers in markers_by_system.items()
+        if markers & tokens
+    }
+
+
+def _platform_allows_candidate(
+    system: str | None,
+    doc_systems: set[str],
+    markers_by_system: Mapping[str, set[str]],
+) -> bool:
+    if not isinstance(system, str) or not system:
+        return True
+    if not doc_systems:
+        return True
+    if not markers_by_system.get(system):
+        return True
+    return system in doc_systems
+
+
 def _system_hint_tokens(
     system: str | None, systems: Mapping[str, Any] | None
 ) -> set[str]:
@@ -1179,7 +1357,10 @@ def _preselect_docs(
         return []
     query_tokens = set(_query_token_list(query, system, systems=systems))
     normalized_query = normalize(query) if isinstance(query, str) else ""
+    markers_by_system = _system_platform_markers(systems)
     hint_tokens = _system_hint_tokens(system, systems)
+    if isinstance(system, str):
+        hint_tokens = hint_tokens | markers_by_system.get(system, set())
     ranked: list[tuple[float, str, int, dict[str, Any]]] = []
     for index, doc in enumerate(docs):
         identifier = _doc_identifier(doc) or ""
@@ -1202,8 +1383,17 @@ def _preselect_docs(
             exact_bonus = 0.0
             extra_tokens = set()
         extra_penalty = min(2.0, 0.25 * len(extra_tokens))
-        hint_matches = hint_tokens & (title_tokens | identifier_tokens | subject_tokens)
+        hint_matches = hint_tokens & (
+            title_tokens | identifier_tokens | subject_tokens | collection_tokens
+        )
         hint_bonus = min(1.5, 0.5 * len(hint_matches))
+        doc_platforms = _doc_platform_systems(doc, markers_by_system)
+        platform_penalty = 0.0
+        if isinstance(system, str) and doc_platforms:
+            if system in doc_platforms:
+                hint_bonus = min(2.5, hint_bonus + 1.0)
+            else:
+                platform_penalty = 3.0
         bundle_penalty = 2.0 if is_bundle_candidate(title, identifier) else 0.0
         mediatype = doc.get("mediatype")
         if isinstance(mediatype, list):
@@ -1220,6 +1410,7 @@ def _preselect_docs(
             + exact_bonus
             - extra_penalty
             + hint_bonus
+            - platform_penalty
             - bundle_penalty
             - non_software_penalty
             + download_tie
@@ -1901,11 +2092,13 @@ class ArchiveOrgProvider:
                 fetched.append((doc, results.get(index, [])))
 
         candidates: list[RomCandidate] = []
+        platform_markers = _system_platform_markers(systems)
         for doc, files in fetched:
             if _is_cancelled(cancel):
                 self._mark_cancelled()
                 return []
             ident = _doc_identifier(doc) or ""
+            doc_platforms = _doc_platform_systems(doc, platform_markers)
             raw_title = _doc_title(doc)
             doc_title = sanitize_untrusted(raw_title, max_len=300) if raw_title else ""
             downloads = _parse_downloads(doc.get("downloads"))
@@ -1930,6 +2123,13 @@ class ArchiveOrgProvider:
                 else:
                     candidate_system = system
                     candidate_info = system_info
+                if (
+                    ext in _AMBIGUOUS_PLATFORM_EXTENSIONS
+                    and not _platform_allows_candidate(
+                        candidate_system, doc_platforms, platform_markers
+                    )
+                ):
+                    continue
                 raw_region, regions, revision = extract_region(name)
                 disc = extract_disc(name)
                 fallback_title = _filename_stem(name)

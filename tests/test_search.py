@@ -2799,3 +2799,134 @@ def test_provider_concurrent_cache_access_and_warning_dedup(
     assert all(item == [] for item in failed)
     assert len(failing_provider.last_warnings) == 1
     assert "metadata_error" in failing_provider.last_warnings[0]
+
+
+def _platform_doc(
+    identifier: str,
+    title: str,
+    *,
+    downloads: int = 100,
+    subject: Any = None,
+    collection: Any = None,
+) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "identifier": identifier,
+        "title": title,
+        "mediatype": "software",
+        "downloads": downloads,
+        "format": ["ZIP"],
+    }
+    if subject is not None:
+        doc["subject"] = subject
+    if collection is not None:
+        doc["collection"] = collection
+    return doc
+
+
+def _platform_metadata(name: str, fmt: str = "ZIP", size: int = 1024) -> dict[str, Any]:
+    return {
+        "files": [
+            {
+                "name": name,
+                "source": "original",
+                "format": fmt,
+                "size": size,
+                "md5": "0" * 32,
+                "sha1": "0" * 40,
+            }
+        ]
+    }
+
+
+def _commando_platform_docs() -> list[dict[str, Any]]:
+    return [
+        _platform_doc(
+            "arcade_commsega",
+            "Commando",
+            downloads=5000,
+            collection=["internetarcade", "stream_only", "emulation"],
+        ),
+        _platform_doc(
+            "Commando_2004",
+            "Commando (2004)",
+            downloads=9000,
+            subject=["Windows games", "Vintage computer games", "Action games"],
+            collection=["classicpcgames"],
+        ),
+        _platform_doc(
+            "Commando4amCrack",
+            "Commando (4am crack)",
+            downloads=8000,
+            subject=["apple2", "4am", "crack"],
+            collection=["apple_ii_library_4am", "softwarelibrary_apple"],
+        ),
+        _platform_doc(
+            "Commando_1985_Elite",
+            "Commando",
+            downloads=50,
+            collection=["softwarelibrary_c64_games", "softwarelibrary_c64"],
+        ),
+        _platform_doc(
+            "Commando_1989_Amiga",
+            "Commando (1989)(Elite)",
+            downloads=6000,
+            collection=["softwarelibrary_amiga_games", "softwarelibrary_amiga"],
+        ),
+    ]
+
+
+def test_preselect_uses_collection_platform_hint_for_c64(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = _commando_platform_docs()
+    selected = search_module._preselect_docs(
+        docs, "commando", "c64", 1, systems=systems
+    )
+    assert [doc["identifier"] for doc in selected] == ["Commando_1985_Elite"]
+
+
+def test_provider_filters_cross_platform_zip_candidates(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = _commando_platform_docs()
+    metadata = {
+        "arcade_commsega": _platform_metadata("commsega.zip"),
+        "Commando_2004": _platform_metadata("commando04.zip", size=9452201),
+        "Commando4amCrack": _platform_metadata("Commando (4am crack).zip"),
+        "Commando_1985_Elite": _platform_metadata("Commando.d64", "Commodore 64 Disk"),
+        "Commando_1989_Amiga": _platform_metadata("Commando.adf", "Amiga Disk File"),
+    }
+    response = {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+    fake = ArchiveFake(search_responses={1: response}, metadata=metadata)
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+
+    fbneo = provider.search("commando", "fbneo", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in fbneo] == [
+        ("arcade_commsega", "commsega.zip")
+    ]
+
+    c64 = provider.search("commando", "c64", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in c64] == [
+        ("Commando_1985_Elite", "Commando.d64")
+    ]
+    assert all(item.system == "c64" for item in c64)
+
+
+def test_provider_accepts_unmarked_ambiguous_item_when_no_platform_metadata(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [_platform_doc("plain-commando", "Commando", downloads=10)]
+    metadata = {"plain-commando": _platform_metadata("Commando.zip")}
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": 1}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=4)
+    candidates = provider.search("commando", "c64", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("plain-commando", "Commando.zip")
+    ]
