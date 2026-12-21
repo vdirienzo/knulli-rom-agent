@@ -943,11 +943,20 @@ class TerminalUI:
         title: str = "",
         *,
         resolve_text: Callable[[str], int | None] | None = None,
+        initial_index: int = 0,
     ) -> list[Option]:
         self._clear_buffer()
         self.selection_options = self._normalize_options(options)
         self.selection_title = str(title or self._t("selection.title"))
-        self.selection_index = 0
+        try:
+            position = int(initial_index)
+        except (TypeError, ValueError):
+            position = 0
+        if self.selection_options:
+            position = max(0, min(len(self.selection_options) - 1, position))
+        else:
+            position = 0
+        self.selection_index = position
         self.selection_window_start = 0
         self._resolve_text = resolve_text
         self._selection_result = None
@@ -1611,8 +1620,14 @@ class TerminalUI:
         title: str = "",
         *,
         resolve_text: Callable[[str], int | None] | None = None,
+        initial_index: int = 0,
     ) -> int | None:
-        self.open_selection(options, title, resolve_text=resolve_text)
+        self.open_selection(
+            options,
+            title,
+            resolve_text=resolve_text,
+            initial_index=initial_index,
+        )
         if not self.selection_active:
             return None
         if self.key_reader is None:

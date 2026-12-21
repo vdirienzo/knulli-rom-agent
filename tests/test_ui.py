@@ -959,6 +959,18 @@ def test_selection_local_fallback_without_resolve_text() -> None:
     assert ui.selection_result == 4
 
 
+def test_open_selection_initial_index_is_clamped() -> None:
+    ui, _console = make_ui()
+    ui.open_selection(options(5), "Candidates", initial_index=3)
+    assert ui.selection_index == 3
+    ui.open_selection(options(5), "Candidates", initial_index=99)
+    assert ui.selection_index == 4
+    ui.open_selection(options(5), "Candidates", initial_index=-2)
+    assert ui.selection_index == 0
+    ui.open_selection(options(5), "Candidates", initial_index="invalid")
+    assert ui.selection_index == 0
+
+
 def test_selection_clamps_and_paginates_and_hides_compact_columns() -> None:
     ui, _console = make_ui(width=64, height=28)
     ui.open_selection(options(5), "Candidates")

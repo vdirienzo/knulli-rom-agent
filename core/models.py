@@ -661,6 +661,12 @@ class ProvenanceRegistry:
     def is_rejected(self, fingerprint: str, turn_id: str) -> bool:
         return fingerprint in self._rejected.get(turn_id, set())
 
+    def clear_rejections(self, turn_id: str | None = None) -> None:
+        if turn_id is None:
+            self._rejected.clear()
+            return
+        self._rejected.pop(turn_id, None)
+
     def clear_turn(self, turn_id: str) -> None:
         self._user_urls.pop(turn_id, None)
         for token, entry in list(self._local_files.items()):

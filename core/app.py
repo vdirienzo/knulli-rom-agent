@@ -731,9 +731,22 @@ def _print_tool_result(ui: Any, translator: Any, result: Mapping[str, Any]) -> N
         return
 
 
-def _download_candidate(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: Any, index: int) -> Mapping[str, Any]:
+def _download_candidate(
+    ctx: Any,
+    registry: Mapping[str, Any],
+    ui: Any,
+    translator: Any,
+    index: int,
+    *,
+    quiet_confirmation_cancel: bool = False,
+) -> Mapping[str, Any]:
     result = registry["download_rom"](candidate_index=index)
-    _print_tool_result(ui, translator, result)
+    if not (
+        quiet_confirmation_cancel
+        and isinstance(result, Mapping)
+        and result.get("error") == "confirmation_cancelled"
+    ):
+        _print_tool_result(ui, translator, result)
     return result
 
 
@@ -750,15 +763,39 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
     def resolve_text(text: str) -> int | None:
         return select_from_text(text, pending, keywords)
 
-    selected = ui.select(options, _translator_message(translator, "selection.title", "Candidates"), resolve_text=resolve_text)
-    if selected is None:
-        return _reader_eof(getattr(ui, "key_reader", None))
-    try:
-        index = int(selected)
-    except (TypeError, ValueError):
+    title = _translator_message(translator, "selection.title", "Candidates")
+    position = 0
+    while True:
+        selected = ui.select(
+            options,
+            title,
+            resolve_text=resolve_text,
+            initial_index=position,
+        )
+        if selected is None:
+            return _reader_eof(getattr(ui, "key_reader", None))
+        try:
+            index = int(selected)
+        except (TypeError, ValueError):
+            return False
+        position = max(0, min(len(options) - 1, index - 1))
+        result = _download_candidate(
+            ctx,
+            registry,
+            ui,
+            translator,
+            index,
+            quiet_confirmation_cancel=True,
+        )
+        if isinstance(result, Mapping) and result.get("error") == "confirmation_cancelled":
+            clear = getattr(ctx.provenance, "clear_rejections", None)
+            if callable(clear):
+                try:
+                    clear(getattr(ctx, "turn_id", ""))
+                except Exception:
+                    pass
+            continue
         return False
-    _download_candidate(ctx, registry, ui, translator, index)
-    return False
 
 
 def _ask_system(ui: Any, translator: Any, systems: Mapping[str, Any], Option: Any) -> str | None:

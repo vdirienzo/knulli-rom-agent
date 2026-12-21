@@ -21,7 +21,6 @@ from ui.sdl_views import (
     HEIGHT,
     WIDTH,
     _progress_values,
-    draw_header_rule,
     draw_startup_animation,
     render_ui,
     system_label,
@@ -767,16 +766,10 @@ class SdlUI:
     def _render_animation_tick(self) -> bool:
         if self._closed:
             return False
-        if self.startup_stage is not None or self.busy or self._frame_cache is None:
+        if self.startup_stage is not None or self.busy:
             self._render()
             return True
-        current = self._clock()
-        self._last_render_at = current
-        self.canvas.copy_from(self._frame_cache)
-        draw_header_rule(self.canvas, THEME, current, busy=False)
-        self.backend.present(self.canvas)
-        self._dump_frame()
-        return True
+        return False
 
     def _dump_frame(self) -> None:
         directory = os.environ.get(FRAME_DUMP_ENV)
@@ -1023,6 +1016,7 @@ class SdlUI:
         title: str = "",
         *,
         resolve_text: Callable[[str], int | None] | None = None,
+        initial_index: int = 0,
     ) -> list[Option]:
         self.buffer = ""
         self.close_keyboard()
@@ -1031,7 +1025,15 @@ class SdlUI:
         self.info_panel = None
         self.selection_options = self._normalize_options(options)
         self.selection_title = str(title or self._t("selection.title"))
-        self.selection_index = 0
+        try:
+            position = int(initial_index)
+        except (TypeError, ValueError):
+            position = 0
+        if self.selection_options:
+            position = max(0, min(len(self.selection_options) - 1, position))
+        else:
+            position = 0
+        self.selection_index = position
         self.selection_window_start = 0
         self._selection_result = None
         self._selection_done = False
@@ -1092,8 +1094,14 @@ class SdlUI:
         title: str = "",
         *,
         resolve_text: Callable[[str], int | None] | None = None,
+        initial_index: int = 0,
     ) -> int | None:
-        self.open_selection(options, title, resolve_text=resolve_text)
+        self.open_selection(
+            options,
+            title,
+            resolve_text=resolve_text,
+            initial_index=initial_index,
+        )
         if not self.selection_active:
             return None
         self._run_modal_loop(lambda: self._selection_done)

@@ -21,11 +21,6 @@ WIDTH = 640
 HEIGHT = 480
 MARGIN = 14
 HEADER_RULE_Y = 67
-ECG_BASELINE_Y = HEADER_RULE_Y + 1
-ECG_BEAT_PX = 96.0
-ECG_AMPLITUDE = 6.4
-ECG_IDLE_HZ = 0.75
-ECG_BUSY_HZ = 1.12
 MAIN_Y = 78
 MAIN_BOTTOM = 422
 FOOTER_RULE_Y = 428
@@ -360,110 +355,36 @@ def _header_palette(theme: Theme) -> tuple:
 
 
 def _draw_header_rule(canvas: Canvas, theme: Theme, now: float, busy: bool) -> None:
-    """Gradient divider carrying a live ECG sweep across the full width."""
+    """Draw the static gradient divider under the header."""
     width = canvas.width
     height = canvas.height
     if width <= 0 or height <= 0:
         return
-    stride = width * 3
-    buf = canvas.buffer
+    y = min(max(0, HEADER_RULE_Y), height - 1)
     palette = _header_palette(theme)
     count = min(len(palette), (width + 1) // 2)
-
-    # Erase the waveform band (keeping the background grid) so cached frames
-    # do not leave a ghost of the previous ECG trace.
-    band_top = max(0, ECG_BASELINE_Y - 10)
-    band_bottom = min(height, ECG_BASELINE_Y + 7)
-    if band_top < band_bottom:
-        canvas.fill_rect(0, band_top, width, band_bottom - band_top, theme.bg)
-        for gx in range(0, width, 32):
-            canvas.vline(gx, band_top, band_bottom - band_top, theme.bg_grid)
-        for gy in range(0, height, 32):
-            if band_top <= gy < band_bottom:
-                canvas.hline(0, gy, width, theme.bg_grid)
-        buf = canvas.buffer
-
-    if 0 <= ECG_BASELINE_Y < height:
-        row_start = ECG_BASELINE_Y * stride
-        for index in range(count):
-            x = index * 2
-            cols = 2 if x + 2 <= width else width - x
-            if cols <= 0:
-                break
-            offset = row_start + x * 3
-            buf[offset : offset + cols * 3] = palette[index][3] * cols
-
-    hz = ECG_BUSY_HZ if busy else ECG_IDLE_HZ
-    phase_shift = float(now) * hz
-    amplitude = ECG_AMPLITUDE * (1.08 if busy else 1.0)
-    inv_beat = 1.0 / ECG_BEAT_PX
-    points: list[tuple[int, int, float]] = []
+    stride = width * 3
+    buf = canvas.buffer
     for index in range(count):
         x = index * 2
-        phase = (x * inv_beat - phase_shift) % 1.0
-        value = _ECG_TABLE[int(phase * _ECG_TABLE_SIZE) & (_ECG_TABLE_SIZE - 1)]
-        y = int(round(ECG_BASELINE_Y - value * amplitude))
-        energy = -value if value < 0.0 else value
-        if energy > 1.0:
-            energy = 1.0
-        points.append((x, y, energy))
-
-    for index in range(1, len(points)):
-        x0, y0, e0 = points[index - 1]
-        _x1, y1, e1 = points[index]
-        energy = e0 if e0 > e1 else e1
-        if energy <= 0.20:
-            continue
-        grad = palette[index][0]
-        glow = bytes(mix(theme.bg, grad, 0.28 + 0.34 * energy))
-        top = (y0 if y0 < y1 else y1) - 1
-        bottom = (y0 if y0 > y1 else y1) + 1
-        if top < 0:
-            top = 0
-        if bottom >= height:
-            bottom = height - 1
-        start_x = x0 - 1
-        if start_x < 0:
-            start_x = 0
-        cols = 4
-        if start_x + cols > width:
-            cols = width - start_x
-        if cols <= 0:
-            continue
-        row_bytes = glow * cols
-        row_len = cols * 3
-        for yy in range(top, bottom + 1):
-            offset = yy * stride + start_x * 3
-            buf[offset : offset + row_len] = row_bytes
-
-    previous_y: int | None = None
-    for index, (x, y, energy) in enumerate(points):
-        _gradient, dim, hot, _base = palette[index]
-        blend = energy * 1.15
-        if blend > 1.0:
-            blend = 1.0
-        color = bytes(mix(dim, hot, blend))
         cols = 2 if x + 2 <= width else width - x
         if cols <= 0:
-            continue
-        row_bytes = color * cols
+            break
+        gradient = palette[index][0]
+        top = bytes(mix(theme.bg, gradient, 0.46)) * cols
+        bottom = bytes(mix(theme.bg, gradient, 0.22)) * cols
         row_len = cols * 3
-        if previous_y is None:
-            offset = y * stride + x * 3
-            buf[offset : offset + row_len] = row_bytes
-        else:
-            top = previous_y if previous_y < y else y
-            bottom = y if previous_y < y else previous_y
-            for yy in range(top, bottom + 1):
-                offset = yy * stride + x * 3
-                buf[offset : offset + row_len] = row_bytes
-        previous_y = y
+        offset = y * stride + x * 3
+        buf[offset : offset + row_len] = top
+        if y + 1 < height:
+            offset += stride
+            buf[offset : offset + row_len] = bottom
 
 
 def draw_header_rule(
     canvas: Canvas, theme: Theme, now: float, busy: bool = False
 ) -> None:
-    """Public entry point for lightweight header-only animation frames."""
+    """Public entry point for the static header divider."""
     _draw_header_rule(canvas, theme, now, busy)
 
 
@@ -1140,7 +1061,6 @@ def draw_startup_animation(canvas: Canvas, theme: Theme, now: float) -> None:
     """Redraw only the moving parts of the cached startup screen."""
     x = MARGIN + 22
     w = WIDTH - 2 * MARGIN - 44
-    _draw_header_rule(canvas, theme, now, False)
     _draw_startup_signal_inner(canvas, theme, x, 162, w, 118, now)
     spin_cx = x + 11
     spin_cy = 294 + 10

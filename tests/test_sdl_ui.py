@@ -657,6 +657,18 @@ def test_selection_moves_with_dpad_shows_system_panel_and_returns_index() -> Non
     assert ui.selection_index == 5
 
 
+def test_open_selection_initial_index_is_clamped() -> None:
+    ui = make_ui()
+    ui.open_selection(sample_options(6), "Candidates", initial_index=3)
+    assert ui.selection_index == 3
+    ui.open_selection(sample_options(6), "Candidates", initial_index=99)
+    assert ui.selection_index == 5
+    ui.open_selection(sample_options(6), "Candidates", initial_index=-1)
+    assert ui.selection_index == 0
+    ui.open_selection(sample_options(6), "Candidates", initial_index="bad")
+    assert ui.selection_index == 0
+
+
 def test_selection_cancel_quit_and_spanish_labels() -> None:
     ui = make_ui(lang="es", actions=["down", "south"])
     assert ui.select(sample_options(3), "Candidatos") is None
@@ -946,13 +958,13 @@ def test_busy_frames_follow_the_ui_clock() -> None:
     assert bytes(ui.canvas.buffer) != first
 
 
-def test_header_ecg_rule_animates_without_touching_content() -> None:
+def test_header_rule_is_static_and_does_not_animate() -> None:
     ui = make_ui()
     c1 = Canvas(ui.width, ui.height)
     c2 = Canvas(ui.width, ui.height)
     render_ui(c1, ui, now=10.0)
     render_ui(c2, ui, now=10.3)
-    assert _canvas_region(c1, 0, 58, 640, 75) != _canvas_region(c2, 0, 58, 640, 75)
+    assert _canvas_region(c1, 0, 58, 640, 75) == _canvas_region(c2, 0, 58, 640, 75)
     row = c1.width * 3
     assert bytes(c1.buffer[78 * row :]) == bytes(c2.buffer[78 * row :])
 
@@ -988,7 +1000,7 @@ def test_busy_progress_bar_and_trace_animate_for_search_and_download() -> None:
         assert trace(c1) != trace(c2)
 
 
-def test_idle_prompt_renders_header_animation_frames() -> None:
+def test_idle_prompt_does_not_redraw_without_input() -> None:
     now = [10.0]
 
     class TickingBackend:
@@ -1014,8 +1026,8 @@ def test_idle_prompt_renders_header_animation_frames() -> None:
     ui = make_ui(backend=backend, clock=lambda: now[0])
     assert ui.run_prompt() is None
     assert backend.polls >= 2
-    assert len(backend.frames) >= 2
-    assert backend.frames[0] != backend.frames[1]
+    assert backend.frames
+    assert all(frame == backend.frames[0] for frame in backend.frames[1:])
 
 
 def test_startup_splash_renders_stages_and_animates() -> None:
@@ -1570,6 +1582,48 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     assert chosen.filename in dry_run_messages[0]
     assert chosen.title in texts
     assert "SNES" in texts
+
+
+def test_sdl_confirmation_back_returns_to_candidates_without_researching(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [
+            _candidate(1, "snes", "Game One (USA)", "game1.sfc", "sfc"),
+            _candidate(2, "snes", "Game Two (USA)", "game2.sfc", "sfc"),
+            _candidate(3, "snes", "Game Three (USA)", "game3.sfc", "sfc"),
+        ]
+    )
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "Super Mario World"] + [
+        "start",
+        "down",
+        "east",
+        "south",
+        "east",
+        "east",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert backend.queue == deque()
+    assert len(provider.calls) == 1
+    assert provider.calls[0][0] == "Super Mario World"
+    assert client.calls == []
+    dry_runs = [
+        text
+        for kind, text in ui.transcript
+        if kind == "agent" and "Dry run:" in text
+    ]
+    assert len(dry_runs) == 1
+    expected_selected = ui.selection_options[1].filename
+    assert expected_selected in dry_runs[0]
+    assert not any(
+        "confirmation was cancelled" in text.casefold()
+        for _kind, text in ui.transcript
+    )
 
 
 def _run_sdl_app_for_test(
