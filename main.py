@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import sys
 from dataclasses import replace
@@ -12,7 +11,6 @@ from typing import Any
 
 from core import PROJECT_ROOT, __version__
 from core.config import ConfigError, ConfigOverrides, load_config
-from core.preflight import exit_code, format_report, run_check
 from utils.text import reconfigure_utf8_stdio
 
 _CONTROL_CHARS = set(range(0x00, 0x20)) | {0x7F}
@@ -165,6 +163,8 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
     else:
         config_arg = None
     if args.check:
+        from core.preflight import exit_code, format_report, run_check
+
         net_probe = _deps_value(deps, "net_probe")
         report = run_check(
             config_path=config_arg,

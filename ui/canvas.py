@@ -22,6 +22,7 @@ class Canvas:
         self.buffer = bytearray(bytes(background) * (width * height))
         self._clip = (0, 0, width, height)
         self._full_clip = True
+        self._text_blend_cache: dict[Color, list[tuple[int, int, int, int]]] = {}
 
     def set_clip(self, x: int, y: int, w: int, h: int) -> None:
         x0 = max(0, x)
@@ -185,23 +186,31 @@ class Canvas:
         buf = self.buffer
         clx0, cly0, clx1, cly1 = self._clip
         r, g, b = color
+        table = self._text_blend_cache.get(color)
+        if table is None:
+            table = [
+                (r * alpha, g * alpha, b * alpha, 255 - alpha)
+                for alpha in range(256)
+            ]
+            self._text_blend_cache[color] = table
         for ch in text:
             glyph = f.glyph(ch)
             ox = pen + glyph.xoff
             oy = y + glyph.yoff
             if ox >= clx0 and oy >= cly0 and ox + glyph.width <= clx1 and oy + glyph.height <= cly1:
                 base = (oy * width + ox) * 3
-                for offset, alpha in glyph.offsets(width):
+                solid, soft = glyph.layers(width)
+                for offset in solid:
                     idx = base + offset
-                    if alpha >= 255:
-                        buf[idx] = r
-                        buf[idx + 1] = g
-                        buf[idx + 2] = b
-                    elif alpha:
-                        inv = 255 - alpha
-                        buf[idx] = (r * alpha + buf[idx] * inv) // 255
-                        buf[idx + 1] = (g * alpha + buf[idx + 1] * inv) // 255
-                        buf[idx + 2] = (b * alpha + buf[idx + 2] * inv) // 255
+                    buf[idx] = r
+                    buf[idx + 1] = g
+                    buf[idx + 2] = b
+                for offset, alpha in soft:
+                    ra, ga, ba, inv = table[alpha]
+                    idx = base + offset
+                    buf[idx] = (ra + buf[idx] * inv) // 255
+                    buf[idx + 1] = (ga + buf[idx + 1] * inv) // 255
+                    buf[idx + 2] = (ba + buf[idx + 2] * inv) // 255
             else:
                 for px, py, alpha in glyph.pixels:
                     gx = ox + px

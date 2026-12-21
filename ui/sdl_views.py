@@ -323,6 +323,7 @@ def _cartridge_icon(canvas: Canvas, theme: Theme, x: int, y: int) -> None:
 _ECG_TABLE_SIZE = 512
 _HEADER_XS = tuple(range(0, WIDTH, 2))
 _HEADER_PALETTE_CACHE: dict[Theme, tuple] = {}
+_STARTUP_PALETTE_CACHE: dict[tuple[Theme, int], tuple] = {}
 
 
 def _ecg_wave(phase: float) -> float:
@@ -368,6 +369,19 @@ def _draw_header_rule(canvas: Canvas, theme: Theme, now: float, busy: bool) -> N
     buf = canvas.buffer
     palette = _header_palette(theme)
     count = min(len(palette), (width + 1) // 2)
+
+    # Erase the waveform band (keeping the background grid) so cached frames
+    # do not leave a ghost of the previous ECG trace.
+    band_top = max(0, ECG_BASELINE_Y - 10)
+    band_bottom = min(height, ECG_BASELINE_Y + 7)
+    if band_top < band_bottom:
+        canvas.fill_rect(0, band_top, width, band_bottom - band_top, theme.bg)
+        for gx in range(0, width, 32):
+            canvas.vline(gx, band_top, band_bottom - band_top, theme.bg_grid)
+        for gy in range(0, height, 32):
+            if band_top <= gy < band_bottom:
+                canvas.hline(0, gy, width, theme.bg_grid)
+        buf = canvas.buffer
 
     if 0 <= ECG_BASELINE_Y < height:
         row_start = ECG_BASELINE_Y * stride
@@ -840,6 +854,139 @@ def _startup_stage_text(translator: Any, stage_key: Any) -> str:
     return sanitize_untrusted(text, max_len=96)
 
 
+def _startup_palette(theme: Theme, inner_w: int) -> tuple:
+    key = (theme, inner_w)
+    cached = _STARTUP_PALETTE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    palette = []
+    for offset in range(0, inner_w, 2):
+        gradient = mix(theme.cyan, theme.magenta, offset / max(1, inner_w - 1))
+        dim = mix(theme.panel_deep, gradient, 0.55)
+        hot = mix(gradient, theme.text, 0.48)
+        palette.append((gradient, dim, hot))
+    cached = tuple(palette)
+    _STARTUP_PALETTE_CACHE[key] = cached
+    return cached
+
+
+def _draw_startup_signal_inner(
+    canvas: Canvas,
+    theme: Theme,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    now: float,
+) -> None:
+    inner_x = x + 10
+    inner_y = y + 10
+    inner_w = w - 20
+    inner_h = h - 20
+    if inner_w <= 0 or inner_h <= 0:
+        return
+    canvas.fill_rect(inner_x, inner_y, inner_w, inner_h, theme.panel_deep)
+    grid_x = mix(theme.panel_deep, theme.border, 0.42)
+    grid_y = mix(theme.panel_deep, theme.border, 0.32)
+    for gx in range(inner_x, inner_x + inner_w, 28):
+        canvas.vline(gx, inner_y, inner_h, grid_x)
+    for gy in range(inner_y, inner_y + inner_h, 16):
+        canvas.hline(inner_x, gy, inner_w, grid_y)
+
+    baseline = y + h // 2
+    beat_px = 160.0
+    shift = float(now) * 0.95
+    amplitude = min(34.0, max(8.0, (h - 36) / 2.0))
+    palette = _startup_palette(theme, inner_w)
+    width = canvas.width
+    height = canvas.height
+    stride = width * 3
+    buf = canvas.buffer
+    points: list[tuple[int, int, float]] = []
+    for index, offset in enumerate(range(0, inner_w, 2)):
+        px = inner_x + offset
+        if px >= width:
+            break
+        phase = (offset / beat_px - shift) % 1.0
+        value = _ecg_sample(phase)
+        py = int(round(baseline - value * amplitude))
+        if py < inner_y + 1:
+            py = inner_y + 1
+        elif py > inner_y + inner_h - 2:
+            py = inner_y + inner_h - 2
+        energy = -value if value < 0.0 else value
+        if energy > 1.0:
+            energy = 1.0
+        points.append((px, py, energy))
+
+    max_x = min(width, inner_x + inner_w)
+    for index in range(1, len(points)):
+        x0, y0, e0 = points[index - 1]
+        _x1, y1, e1 = points[index]
+        energy = e0 if e0 > e1 else e1
+        if energy <= 0.12:
+            continue
+        gradient = palette[index - 1][0]
+        glow = bytes(
+            mix(theme.panel_deep, gradient, 0.30 + 0.34 * energy)
+        )
+        top = (y0 if y0 < y1 else y1) - 1
+        bottom = (y0 if y0 > y1 else y1) + 1
+        if top < inner_y:
+            top = inner_y
+        if bottom >= inner_y + inner_h:
+            bottom = inner_y + inner_h - 1
+        start_x = x0 - 1
+        if start_x < inner_x:
+            start_x = inner_x
+        cols = 3
+        if start_x + cols > max_x:
+            cols = max_x - start_x
+        if cols <= 0:
+            continue
+        row_bytes = glow * cols
+        row_len = cols * 3
+        for yy in range(top, bottom + 1):
+            if yy >= height:
+                break
+            off = yy * stride + start_x * 3
+            buf[off : off + row_len] = row_bytes
+
+    sweep_x = inner_x + int((float(now) * 140.0) % max(1, inner_w))
+    if sweep_x < width:
+        canvas.fill_rect(
+            sweep_x, inner_y, 1, inner_h, mix(theme.panel_deep, theme.cyan, 0.55)
+        )
+        canvas.fill_rect(sweep_x - 1, inner_y, 3, 2, theme.cyan)
+        canvas.fill_rect(
+            sweep_x - 1, inner_y + inner_h - 2, 3, 2, theme.cyan
+        )
+
+    previous_y: int | None = None
+    for index, (px, py, energy) in enumerate(points):
+        _gradient, dim, hot = palette[index]
+        blend = energy * 1.15
+        if blend > 1.0:
+            blend = 1.0
+        color = bytes(mix(dim, hot, blend))
+        cols = 2 if px + 2 <= max_x else max_x - px
+        if cols <= 0:
+            continue
+        row_bytes = color * cols
+        row_len = cols * 3
+        if previous_y is None:
+            off = py * stride + px * 3
+            off = max(0, min(len(buf) - row_len, off))
+            buf[off : off + row_len] = row_bytes
+        else:
+            top = previous_y if previous_y < py else py
+            bottom = py if previous_y < py else previous_y
+            for yy in range(top, bottom + 1):
+                off = yy * stride + px * 3
+                buf[off : off + row_len] = row_bytes
+        previous_y = py
+
+
 def _draw_startup_signal(
     canvas: Canvas,
     theme: Theme,
@@ -861,53 +1008,57 @@ def _draw_startup_signal(
         cut=7,
     )
     canvas.fill_rect(x + 10, y, 42, 2, theme.lime)
-    inner_x = x + 10
-    inner_y = y + 10
-    inner_w = w - 20
-    inner_h = h - 20
-    if inner_w <= 0 or inner_h <= 0:
-        return
-    grid_x = mix(theme.panel_deep, theme.border, 0.42)
-    grid_y = mix(theme.panel_deep, theme.border, 0.32)
-    for gx in range(inner_x, inner_x + inner_w, 28):
-        canvas.vline(gx, inner_y, inner_h, grid_x)
-    for gy in range(inner_y, inner_y + inner_h, 16):
-        canvas.hline(inner_x, gy, inner_w, grid_y)
+    _draw_startup_signal_inner(canvas, theme, x, y, w, h, now)
 
-    baseline = y + h // 2
-    beat_px = 160.0
-    shift = float(now) * 0.95
-    amplitude = min(34.0, max(8.0, (h - 36) / 2.0))
-    points: list[tuple[int, int, Color, float]] = []
-    for offset in range(0, inner_w, 2):
-        phase = (offset / beat_px - shift) % 1.0
-        value = _ecg_sample(phase)
-        py = int(round(baseline - value * amplitude))
-        py = max(inner_y + 1, min(inner_y + inner_h - 2, py))
-        gradient = mix(theme.cyan, theme.magenta, offset / max(1, inner_w - 1))
-        points.append((inner_x + offset, py, gradient, min(1.0, abs(value))))
 
-    for index in range(1, len(points)):
-        x0, y0, _g0, e0 = points[index - 1]
-        x1, y1, g1, e1 = points[index]
-        energy = max(e0, e1)
-        if energy > 0.06:
-            glow = mix(theme.panel_deep, g1, 0.30 + 0.34 * energy)
-            canvas.line(x0, y0 - 1, x1, y1 - 1, glow, 3)
+def _draw_startup_spinner(
+    canvas: Canvas, theme: Theme, cx: int, cy: int, now: float
+) -> None:
+    for index in range(8):
+        angle = float(now) * 4.2 + index * (math.tau / 8.0)
+        sx = int(round(cx + math.cos(angle) * 8.0)) - 1
+        sy = int(round(cy + math.sin(angle) * 8.0)) - 1
+        color = mix(theme.faint, theme.lime, index / 7.0)
+        canvas.fill_rect(sx, sy, 3, 3, color)
 
-    sweep_x = inner_x + int((float(now) * 140.0) % max(1, inner_w))
-    canvas.fill_rect(sweep_x, inner_y, 1, inner_h, mix(theme.panel_deep, theme.cyan, 0.55))
-    canvas.fill_rect(sweep_x - 1, inner_y, 3, 2, theme.cyan)
-    canvas.fill_rect(sweep_x - 1, inner_y + inner_h - 2, 3, 2, theme.cyan)
 
-    previous: tuple[int, int] | None = None
-    for px, py, gradient, energy in points:
-        dim = mix(theme.panel_deep, gradient, 0.55)
-        hot = mix(gradient, theme.text, 0.48)
-        color = mix(dim, hot, min(1.0, energy * 1.15))
-        if previous is not None:
-            canvas.line(previous[0], previous[1], px, py, color, 1)
-        previous = (px, py)
+def _draw_startup_bar(
+    canvas: Canvas,
+    theme: Theme,
+    bar_x: int,
+    bar_y: int,
+    bar_w: int,
+    bar_h: int,
+    now: float,
+) -> None:
+    inner_x = bar_x + 6
+    inner_y = bar_y + 6
+    inner_w = bar_w - 12
+    inner_h = bar_h - 12
+    seg_w = 10
+    seg_gap = 3
+    count = max(1, (inner_w + seg_gap) // (seg_w + seg_gap))
+    span = 13
+    lead = int((float(now) * 19.0) % max(1, count + span)) - span
+    for index in range(count):
+        sx = inner_x + index * (seg_w + seg_gap)
+        if sx + seg_w > inner_x + inner_w:
+            break
+        offset = index - lead
+        if 0 <= offset < span:
+            ratio = offset / max(1, span - 1)
+            color = mix(
+                theme.bg,
+                mix(theme.cyan, theme.magenta, ratio),
+                0.35 + 0.65 * (ratio ** 1.5),
+            )
+            if offset == span - 1:
+                color = mix(color, theme.lime, 0.55)
+            elif offset == span - 2:
+                color = mix(color, theme.text, 0.30)
+        else:
+            color = theme.panel_alt
+        canvas.fill_rect(sx, inner_y, seg_w, inner_h, color)
 
 
 def draw_startup(
@@ -951,12 +1102,7 @@ def draw_startup(
     stage_y = 294
     spin_cx = x + 11
     spin_cy = stage_y + 10
-    for index in range(8):
-        angle = float(now) * 4.2 + index * (math.tau / 8.0)
-        sx = int(round(spin_cx + math.cos(angle) * 8.0)) - 1
-        sy = int(round(spin_cy + math.sin(angle) * 8.0)) - 1
-        color = mix(theme.faint, theme.lime, index / 7.0)
-        canvas.fill_rect(sx, sy, 3, 3, color)
+    _draw_startup_spinner(canvas, theme, spin_cx, spin_cy, now)
     canvas.draw_text(
         x + 28,
         stage_y,
@@ -980,34 +1126,7 @@ def draw_startup(
         border=theme.border,
         cut=5,
     )
-    inner_x = bar_x + 6
-    inner_y = bar_y + 6
-    inner_w = bar_w - 12
-    inner_h = bar_h - 12
-    seg_w = 10
-    seg_gap = 3
-    count = max(1, (inner_w + seg_gap) // (seg_w + seg_gap))
-    span = 13
-    lead = int((float(now) * 19.0) % max(1, count + span)) - span
-    for index in range(count):
-        sx = inner_x + index * (seg_w + seg_gap)
-        if sx + seg_w > inner_x + inner_w:
-            break
-        offset = index - lead
-        if 0 <= offset < span:
-            ratio = offset / max(1, span - 1)
-            color = mix(
-                theme.bg,
-                mix(theme.cyan, theme.magenta, ratio),
-                0.35 + 0.65 * (ratio ** 1.5),
-            )
-            if offset == span - 1:
-                color = mix(color, theme.lime, 0.55)
-            elif offset == span - 2:
-                color = mix(color, theme.text, 0.30)
-        else:
-            color = theme.panel_alt
-        canvas.fill_rect(sx, inner_y, seg_w, inner_h, color)
+    _draw_startup_bar(canvas, theme, bar_x, bar_y, bar_w, bar_h, now)
 
     hint = sanitize_untrusted(str(translator.t("startup.hint")), max_len=160)
     if not hint or hint == "startup.hint":
@@ -1015,6 +1134,19 @@ def draw_startup(
     canvas.draw_text(
         x, 372, fit_text(canvas, hint, "small", w), theme.muted, "small"
     )
+
+
+def draw_startup_animation(canvas: Canvas, theme: Theme, now: float) -> None:
+    """Redraw only the moving parts of the cached startup screen."""
+    x = MARGIN + 22
+    w = WIDTH - 2 * MARGIN - 44
+    _draw_header_rule(canvas, theme, now, False)
+    _draw_startup_signal_inner(canvas, theme, x, 162, w, 118, now)
+    spin_cx = x + 11
+    spin_cy = 294 + 10
+    canvas.fill_rect(spin_cx - 11, spin_cy - 11, 23, 23, theme.panel)
+    _draw_startup_spinner(canvas, theme, spin_cx, spin_cy, now)
+    _draw_startup_bar(canvas, theme, x, 328, w, 28, now)
 
 
 def _draw_home_search_deck(

@@ -906,6 +906,17 @@ def test_startup_splash_renders_stages_and_animates() -> None:
     assert ui.translator.t("startup.title") not in home_texts
 
 
+def test_startup_animation_tick_redraws_dynamic_regions() -> None:
+    backend = FakeBackend([])
+    ui = make_ui(lang="es", backend=backend, startup=True)
+    ui.start()
+    first = bytes(ui.canvas.buffer)
+    assert ui.refresh_startup_animation(now=10.4) is True
+    second = bytes(ui.canvas.buffer)
+    assert second != first
+    assert ui.startup_stage == "startup.stage.ui"
+
+
 def test_sdl_ui_imports_without_rich(no_rich) -> None:
     proc = no_rich.run(
         [sys.executable, "-c", "import ui.sdl_ui, ui.options; print('ok')"],

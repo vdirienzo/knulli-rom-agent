@@ -354,6 +354,8 @@ def _load_lib():
 def _configure(lib) -> None:
     lib.SDL_Init.argtypes = [ctypes.c_uint32]
     lib.SDL_Init.restype = ctypes.c_int
+    lib.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
+    lib.SDL_InitSubSystem.restype = ctypes.c_int
     lib.SDL_Quit.argtypes = []
     lib.SDL_Quit.restype = None
     lib.SDL_GetError.argtypes = []
@@ -438,13 +440,11 @@ class SdlBackend:
         self.lib = _load_lib()
         self.width = width
         self.height = height
-        flags = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER
-        if self.lib.SDL_Init(flags) != 0:
+        # Open the window with video only so the splash can appear sooner;
+        # joystick/game-controller input is initialized after the first frame.
+        if self.lib.SDL_Init(SDL_INIT_VIDEO) != 0:
             raise RuntimeError(f"SDL_Init: {_error(self.lib)}")
-        # Both streams stay enabled so device-added notifications arrive; the
-        # events themselves are filtered by input_source in poll_events().
-        self.lib.SDL_JoystickEventState(1)
-        self.lib.SDL_GameControllerEventState(1)
+        self._input_ready = False
         self._closed = False
         if fullscreen:
             flag_options = (
@@ -480,6 +480,19 @@ class SdlBackend:
         self._axis_last: dict[tuple, str | None] = {}
         self._last_emit: dict[tuple, tuple[str | None, float]] = {}
         self._clock = time.monotonic
+
+    def start_input(self) -> None:
+        """Initialize joystick/game-controller input after the first frame."""
+        if self._input_ready or self._closed:
+            return
+        self._input_ready = True
+        flags = SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER
+        if self.lib.SDL_InitSubSystem(flags) != 0:
+            return
+        # Both streams stay enabled so device-added notifications arrive; the
+        # events themselves are filtered by input_source in poll_events().
+        self.lib.SDL_JoystickEventState(1)
+        self.lib.SDL_GameControllerEventState(1)
         self._open_controller()
 
     def _open_controller(self) -> None:
@@ -543,6 +556,8 @@ class SdlBackend:
         return action == previous and now - previous_at < REPEAT_GUARD_S
 
     def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if not self._input_ready:
+            self.start_input()
         actions: list[str] = []
         event = SDL_Event()
         if timeout_ms > 0:

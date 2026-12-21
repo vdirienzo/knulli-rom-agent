@@ -1237,7 +1237,6 @@ def run_app(
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
     from i18n import Translator
-    from ui.input import is_tty
     from ui.options import Option
 
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
@@ -1262,6 +1261,8 @@ def run_app(
         if ui_mode == "sdl":
             use_sdl = True
         elif ui_mode == "auto":
+            from ui.input import is_tty
+
             clean_deps = (
                 _dep(deps, "console", None) is None
                 and _dep(deps, "key_reader", None) is None
@@ -1294,12 +1295,295 @@ def run_app(
     probe_spec = _startup_probe_spec(deps)
     probe_state: dict[str, Any] = {"online": True}
     probe_thread: threading.Thread | None = None
-    lock: InstanceLock | None = None
-    logger: Any = None
+    state_ref: dict[str, Any] = {
+        "ui": injected_ui,
+        "lock": None,
+        "logger": None,
+        "session": session,
+        "runner_obj": None,
+        "proxy": None,
+    }
     ui: Any = injected_ui
-    runner_obj: Any = None
-    proxy: AppRunnerProxy | None = None
     exit_code = 0
+
+    def _initialize_runtime(stage_cb: Any) -> dict[str, Any]:
+        stage_cb("startup.stage.data")
+        from core.commands import CommandRegistry, command_entries, recent_titles
+        from core.state import StateStore
+        from core.systems import load_systems
+        from core.worker import OperationRunner
+
+        ui_local = state_ref["ui"]
+        session_local = state_ref["session"]
+        reader_local = reader
+        console_local = console
+
+        systems_local = load_systems()
+
+        if not dry_run:
+            lock_local = InstanceLock(cfg.paths.state_dir, clock=real_clock)
+            state_ref["lock"] = lock_local
+            try:
+                lock_local.acquire()
+            except InstanceLockError as exc:
+                reason = str(exc)
+                if "Another instance is already running" in reason:
+                    message = _translator_message(
+                        translator,
+                        "errors.instance_lock_busy",
+                        "Another instance is already running. Close the other window and try again.",
+                    )
+                    stream = _dep(deps, "stderr", sys.stderr)
+                    try:
+                        print(message, file=stream)
+                    except Exception:
+                        pass
+                else:
+                    message = _translator_message(
+                        translator,
+                        "errors.instance_lock_failed",
+                        "Could not prepare the state directory: {path}.",
+                        path=str(cfg.paths.state_dir),
+                    )
+                    _write_startup_error(deps, f"error: {message}")
+                return {"exit_code": 1}
+        state_store = _dep(deps, "state_store", None)
+        if state_store is None:
+            state_store = StateStore(
+                cfg.paths.state_dir,
+                history_limit=cfg.state.history_limit,
+                lexicon_limit=cfg.state.user_lexicon_limit,
+                max_file_bytes=cfg.state.max_state_file_bytes,
+                read_only=dry_run,
+                clock=real_clock,
+            )
+        config_path_local = config_path or _dep(deps, "config_path", PROJECT_ROOT / "config.yaml")
+        resolution = None
+        if _dep(deps, "client", None) is None and _dep(deps, "llm_client", None) is None:
+            from core.config import resolve_api_key
+
+            resolution = resolve_api_key(
+                cfg,
+                env=os.environ,
+                project_root=PROJECT_ROOT,
+                config_path=config_path_local,
+            )
+        secret_values = [resolution.key.reveal()] if resolution is not None and resolution.key is not None else []
+        if not dry_run:
+            cfg.paths.state_dir.mkdir(parents=True, exist_ok=True)
+            cfg.paths.effective_temp_dir.mkdir(parents=True, exist_ok=True)
+            from core.logging import configure_logging
+
+            logger_local = configure_logging(
+                cfg.paths.state_dir,
+                max_bytes=cfg.state.log_max_bytes,
+                backups=cfg.state.log_backups,
+                secrets=secret_values,
+            )
+            state_ref["logger"] = logger_local
+            logger_local.info("KnulliROM-Agent %s starting", "1.0.0")
+
+        stage_cb("startup.stage.files")
+        if not dry_run:
+            from tools.archive import cleanup_staging_dirs
+            from tools.download import cleanup_stale_partials
+
+            max_age_s = cfg.download.cleanup_max_age_h * 3600
+            temp_dir = cfg.paths.effective_temp_dir
+            cleanup_stale_partials(temp_dir, max_age_s)
+            cleanup_dirs = [temp_dir]
+            for name in systems_local:
+                candidate = Path(cfg.paths.roms_root) / name
+                if candidate.is_dir() and not candidate.is_symlink():
+                    cleanup_dirs.append(candidate)
+            cleanup_staging_dirs(cleanup_dirs, max_age_s)
+
+        stage_cb("startup.stage.tools")
+        commands = command_entries()
+        messages: list[str] = []
+        disk_percent: float | None = None
+        predictor: Any = None
+        if injected_ui is None:
+            predictor = _dep(deps, "predictor", None)
+            if predictor is None and bool(cfg.input.predictor):
+                from ui.predictor import Predictor
+
+                try:
+                    predictor = Predictor(
+                        PROJECT_ROOT / "data" / "lexicon",
+                        PROJECT_ROOT / "data" / "dict",
+                        state_store,
+                        keywords,
+                        translator.language,
+                        max_suggestions=cfg.input.max_suggestions,
+                        commands=commands,
+                    )
+                except Exception:
+                    predictor = None
+            if not use_sdl:
+                from ui.input import is_tty
+
+                if console_local is None:
+                    from rich.console import Console
+
+                    color = getattr(cfg.ui, "color", "auto")
+                    tty_out = is_tty(stdout)
+                    console_local = Console(
+                        file=stdout,
+                        force_terminal=bool(tty_out or color == "always"),
+                        no_color=bool(color == "never"),
+                        highlight=False,
+                    )
+                if reader_local is None and session_local is None:
+                    from ui.input import KeyReader, TerminalError, TerminalSession
+
+                    tty_in = is_tty(stdin)
+                    if tty_in:
+                        try:
+                            fd = stdin.fileno() if hasattr(stdin, "fileno") else 0
+                            session_local = TerminalSession(fd)
+                            session_local.open()
+                            state_ref["session"] = session_local
+                            reader_local = KeyReader(fd)
+                        except TerminalError as exc:
+                            _write_startup_error(deps, f"error: {exc}")
+                            return {"exit_code": 1}
+                        except Exception as exc:
+                            _write_startup_error(deps, f"error: terminal initialization failed: {type(exc).__name__}")
+                            return {"exit_code": 1}
+                    else:
+                        reader_local = KeyReader(stdin)
+                if session_local is not None and reader_local is not None and not isinstance(reader_local, type(None)):
+                    reader_local = _session_reader_wrapper(reader_local, session_local)
+                from ui.terminal_ui import TerminalUI
+
+                ui_local = TerminalUI(
+                    console_local,
+                    translator,
+                    cfg,
+                    key_reader=reader_local,
+                    keywords=keywords,
+                    commands=commands,
+                    recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                    input_enabled=True,
+                    refresh_hz=8,
+                    predictor=predictor,
+                    clock=clock if callable(clock) else time.monotonic,
+                )
+                state_ref["ui"] = ui_local
+        else:
+            predictor = _dep(deps, "predictor", None)
+        from agent import Agent
+        from core.llm import AnthropicCompatibleClient
+        from core.models import ProvenanceRegistry, ToolContext
+        from core.selector import select_from_text
+        from tools import build_tool_registry
+        from tools.download import nearest_existing_ancestor
+
+        logger_local = state_ref["logger"]
+        if logger_local is not None and resolution is not None:
+            english = Translator("en", keywords=keywords)
+            for warning in resolution.warnings:
+                logger_local.warning("%s", english.t(warning.i18n_key, **warning.params))
+        if resolution is not None:
+            for warning in resolution.warnings:
+                messages.append(translator.t(warning.i18n_key, **warning.params))
+        client = _dep(deps, "client", None) or _dep(deps, "llm_client", None)
+        if client is None:
+            if resolution is not None and resolution.key is not None:
+                try:
+                    client = AnthropicCompatibleClient(
+                        cfg.llm.base_url,
+                        resolution.key,
+                        cfg.llm.model,
+                        timeout_s=cfg.llm.timeout_s,
+                        read_timeout_s=cfg.llm.read_timeout_s,
+                        retries=cfg.llm.retries,
+                        anthropic_version=cfg.llm.anthropic_version,
+                        opener=_dep(deps, "llm_opener", None),
+                        sleeper=_dep(deps, "sleeper", time.sleep),
+                    )
+                except Exception:
+                    client = None
+                    messages.append(translator.t("local_mode.failure"))
+            else:
+                messages.append(translator.t("local_mode.no_key"))
+        try:
+            ancestor = nearest_existing_ancestor(cfg.paths.effective_temp_dir)
+            usage = shutil.disk_usage(ancestor)
+            if usage.total > 0:
+                disk_percent = (usage.used / usage.total) * 100.0
+        except Exception:
+            pass
+
+        runner_obj = _dep(deps, "runner", None)
+        if runner_obj is None:
+            runner_obj = OperationRunner(clock=clock if callable(clock) else time.monotonic)
+        state_ref["runner_obj"] = runner_obj
+        proxy = AppRunnerProxy(
+            runner_obj,
+            ui_local,
+            reader=getattr(ui_local, "key_reader", reader_local),
+            session=session_local,
+        )
+        state_ref["proxy"] = proxy
+        provenance = _dep(deps, "provenance", None)
+        if provenance is None:
+            provenance = ProvenanceRegistry(uuid.uuid4().hex[:12], max_candidates=cfg.search.max_candidates)
+        ctx = ToolContext(
+            cfg=cfg,
+            systems=systems_local,
+            state=state_store,
+            ui=ui_local,
+            runner=proxy,
+            dry_run=dry_run,
+            provenance=provenance,
+        )
+        ctx.keywords = keywords
+        ctx.turn_id = ""
+        ctx.predictor = predictor
+        ctx.search_provider = _dep(deps, "search_provider", _dep(deps, "provider", None))
+        if ctx.search_provider is None:
+            http_get_json = _dep(deps, "http_get_json", None)
+            if http_get_json is not None:
+                from tools.search import ArchiveOrgProvider
+
+                ctx.search_provider = ArchiveOrgProvider(http_get_json=http_get_json)
+        registry = build_tool_registry(ctx)
+        agent = Agent(client, registry, ctx) if client is not None else None
+        command_registry = CommandRegistry()
+        command_ctx = SimpleNamespace(
+            translator=translator,
+            configured_language=cfg.ui.language,
+            state=state_store,
+            cfg=cfg,
+            check_space=None,
+            language=translator.language,
+        )
+        return {
+            "ui": ui_local,
+            "systems": systems_local,
+            "state_store": state_store,
+            "resolution": resolution,
+            "commands": commands,
+            "predictor": predictor,
+            "client": client,
+            "messages": messages,
+            "disk_percent": disk_percent,
+            "runner_obj": runner_obj,
+            "proxy": proxy,
+            "provenance": provenance,
+            "ctx": ctx,
+            "registry": registry,
+            "agent": agent,
+            "command_registry": command_registry,
+            "command_ctx": command_ctx,
+            "select_from_text": select_from_text,
+            "recent_titles": recent_titles,
+            "session": session_local,
+            "reader": reader_local,
+        }
+
     try:
         if use_sdl:
             from ui.sdl_ui import SdlUI
@@ -1326,6 +1610,7 @@ def run_app(
                 )
                 _write_startup_error(deps, f"error: {message}")
                 return 1
+            state_ref["ui"] = ui
             start = getattr(ui, "start", None)
             if callable(start):
                 try:
@@ -1345,253 +1630,98 @@ def run_app(
                 )
                 probe_thread.start()
 
-        _startup_stage(ui, "startup.stage.data")
-        from core.commands import CommandRegistry, command_entries, recent_titles
-        from core.state import StateStore
-        from core.systems import load_systems
-        from core.worker import OperationRunner
+        if use_sdl:
+            stage_state = {"stage": "startup.stage.ui"}
+            init_done = threading.Event()
+            worker_result: dict[str, Any] = {}
 
-        systems = load_systems()
-
-        if not dry_run:
-            lock = InstanceLock(cfg.paths.state_dir, clock=real_clock)
-            try:
-                lock.acquire()
-            except InstanceLockError as exc:
-                reason = str(exc)
-                if "Another instance is already running" in reason:
-                    message = _translator_message(
-                        translator,
-                        "errors.instance_lock_busy",
-                        "Another instance is already running. Close the other window and try again.",
-                    )
-                    stream = _dep(deps, "stderr", sys.stderr)
-                    try:
-                        print(message, file=stream)
-                    except Exception:
-                        pass
-                else:
-                    message = _translator_message(
-                        translator,
-                        "errors.instance_lock_failed",
-                        "Could not prepare the state directory: {path}.",
-                        path=str(cfg.paths.state_dir),
-                    )
-                    _write_startup_error(deps, f"error: {message}")
-                return 1
-        state_store = _dep(deps, "state_store", None)
-        if state_store is None:
-            state_store = StateStore(
-                cfg.paths.state_dir,
-                history_limit=cfg.state.history_limit,
-                lexicon_limit=cfg.state.user_lexicon_limit,
-                max_file_bytes=cfg.state.max_state_file_bytes,
-                read_only=dry_run,
-                clock=real_clock,
-            )
-        config_path = config_path or _dep(deps, "config_path", PROJECT_ROOT / "config.yaml")
-        resolution = None
-        if _dep(deps, "client", None) is None and _dep(deps, "llm_client", None) is None:
-            from core.config import resolve_api_key
-
-            resolution = resolve_api_key(
-                cfg,
-                env=os.environ,
-                project_root=PROJECT_ROOT,
-                config_path=config_path,
-            )
-        secret_values = [resolution.key.reveal()] if resolution is not None and resolution.key is not None else []
-        if not dry_run:
-            cfg.paths.state_dir.mkdir(parents=True, exist_ok=True)
-            cfg.paths.effective_temp_dir.mkdir(parents=True, exist_ok=True)
-            from core.logging import configure_logging
-
-            logger = configure_logging(
-                cfg.paths.state_dir,
-                max_bytes=cfg.state.log_max_bytes,
-                backups=cfg.state.log_backups,
-                secrets=secret_values,
-            )
-            logger.info("KnulliROM-Agent %s starting", "1.0.0")
-
-        _startup_stage(ui, "startup.stage.files")
-        if not dry_run:
-            from tools.archive import cleanup_staging_dirs
-            from tools.download import cleanup_stale_partials
-
-            max_age_s = cfg.download.cleanup_max_age_h * 3600
-            temp_dir = cfg.paths.effective_temp_dir
-            cleanup_stale_partials(temp_dir, max_age_s)
-            cleanup_dirs = [temp_dir]
-            for name in systems:
-                candidate = Path(cfg.paths.roms_root) / name
-                if candidate.is_dir() and not candidate.is_symlink():
-                    cleanup_dirs.append(candidate)
-            cleanup_staging_dirs(cleanup_dirs, max_age_s)
-
-        _startup_stage(ui, "startup.stage.tools")
-        commands = command_entries()
-        if injected_ui is None:
-            predictor = _dep(deps, "predictor", None)
-            if predictor is None and bool(cfg.input.predictor):
-                from ui.predictor import Predictor
-
+            def _init_worker() -> None:
                 try:
-                    predictor = Predictor(
-                        PROJECT_ROOT / "data" / "lexicon",
-                        PROJECT_ROOT / "data" / "dict",
-                        state_store,
-                        keywords,
-                        translator.language,
-                        max_suggestions=cfg.input.max_suggestions,
-                        commands=commands,
+                    worker_result.update(
+                        _initialize_runtime(
+                            lambda key: stage_state.__setitem__("stage", key)
+                        )
                     )
-                except Exception:
-                    predictor = None
-            if not use_sdl:
-                if console is None:
-                    from rich.console import Console
+                except BaseException as exc:  # noqa: BLE001 - re-raised on main
+                    worker_result["exception"] = exc
+                finally:
+                    init_done.set()
 
-                    color = getattr(cfg.ui, "color", "auto")
-                    tty_out = is_tty(stdout)
-                    console = Console(
-                        file=stdout,
-                        force_terminal=bool(tty_out or color == "always"),
-                        no_color=bool(color == "never"),
-                        highlight=False,
-                    )
-                if reader is None and session is None:
-                    from ui.input import KeyReader, TerminalError, TerminalSession
-
-                    tty_in = is_tty(stdin)
-                    if tty_in:
-                        try:
-                            fd = stdin.fileno() if hasattr(stdin, "fileno") else 0
-                            session = TerminalSession(fd)
-                            session.open()
-                            reader = KeyReader(fd)
-                        except TerminalError as exc:
-                            _write_startup_error(deps, f"error: {exc}")
-                            return 1
-                        except Exception as exc:
-                            _write_startup_error(deps, f"error: terminal initialization failed: {type(exc).__name__}")
-                            return 1
+            init_worker = threading.Thread(
+                target=_init_worker,
+                name="rom-agent-startup-init",
+                daemon=True,
+            )
+            init_worker.start()
+            last_stage = "startup.stage.ui"
+            while not init_done.is_set():
+                stage_key = stage_state["stage"]
+                try:
+                    if stage_key != last_stage:
+                        last_stage = stage_key
+                        setter = getattr(ui, "set_startup_stage", None)
+                        if callable(setter):
+                            setter(stage_key)
+                        else:
+                            ui.startup_stage = stage_key
+                            ui.refresh(force=True)
                     else:
-                        reader = KeyReader(stdin)
-                if session is not None and reader is not None and not isinstance(reader, type(None)):
-                    reader = _session_reader_wrapper(reader, session)
-                from ui.terminal_ui import TerminalUI
-
-                ui = TerminalUI(
-                    console,
-                    translator,
-                    cfg,
-                    key_reader=reader,
-                    keywords=keywords,
-                    commands=commands,
-                    recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
-                    input_enabled=True,
-                    refresh_hz=8,
-                    predictor=predictor,
-                    clock=clock if callable(clock) else time.monotonic,
-                )
+                        tick = getattr(ui, "refresh_startup_animation", None)
+                        if callable(tick):
+                            tick()
+                        else:
+                            ui.refresh(force=True)
+                except Exception:
+                    pass
+                time.sleep(0.01)
+            init_worker.join(timeout=0.1)
+            if "exception" in worker_result:
+                raise worker_result["exception"]
+            result = worker_result
         else:
-            predictor = _dep(deps, "predictor", None)
-            if predictor is not None and hasattr(ui, "set_predictor"):
-                try:
-                    ui.set_predictor(predictor)
-                except Exception:
-                    pass
-        from agent import Agent
-        from core.llm import AnthropicCompatibleClient
-        from core.models import ProvenanceRegistry, ToolContext
-        from core.selector import select_from_text
-        from tools import build_tool_registry
-        from tools.download import nearest_existing_ancestor
+            result = _initialize_runtime(
+                lambda key: _startup_stage(state_ref["ui"], key)
+            )
+        if result.get("exit_code"):
+            return int(result["exit_code"])
 
-        if logger is not None and resolution is not None:
-            english = Translator("en", keywords=keywords)
-            for warning in resolution.warnings:
-                logger.warning("%s", english.t(warning.i18n_key, **warning.params))
-        if resolution is not None:
-            for warning in resolution.warnings:
-                try:
-                    ui.print_transcript(translator.t(warning.i18n_key, **warning.params))
-                except Exception:
-                    pass
-        client = _dep(deps, "client", None) or _dep(deps, "llm_client", None)
-        if client is None:
-            if resolution is not None and resolution.key is not None:
-                try:
-                    client = AnthropicCompatibleClient(
-                        cfg.llm.base_url,
-                        resolution.key,
-                        cfg.llm.model,
-                        timeout_s=cfg.llm.timeout_s,
-                        read_timeout_s=cfg.llm.read_timeout_s,
-                        retries=cfg.llm.retries,
-                        anthropic_version=cfg.llm.anthropic_version,
-                        opener=_dep(deps, "llm_opener", None),
-                        sleeper=_dep(deps, "sleeper", time.sleep),
-                    )
-                except Exception:
-                    client = None
-                    try:
-                        ui.print_transcript(translator.t("local_mode.failure"))
-                    except Exception:
-                        pass
-            else:
-                try:
-                    ui.print_transcript(translator.t("local_mode.no_key"))
-                except Exception:
-                    pass
-        try:
-            ancestor = nearest_existing_ancestor(cfg.paths.effective_temp_dir)
-            usage = shutil.disk_usage(ancestor)
-            if usage.total > 0:
-                percent = (usage.used / usage.total) * 100.0
-                if hasattr(ui, "set_disk_usage"):
-                    ui.set_disk_usage(percent)
-        except Exception:
-            pass
-
-        runner_obj = _dep(deps, "runner", None)
-        if runner_obj is None:
-            runner_obj = OperationRunner(clock=clock if callable(clock) else time.monotonic)
-        proxy = AppRunnerProxy(runner_obj, ui, reader=getattr(ui, "key_reader", reader), session=session)
-        provenance = _dep(deps, "provenance", None)
-        if provenance is None:
-            provenance = ProvenanceRegistry(uuid.uuid4().hex[:12], max_candidates=cfg.search.max_candidates)
-        ctx = ToolContext(
-            cfg=cfg,
-            systems=systems,
-            state=state_store,
-            ui=ui,
-            runner=proxy,
-            dry_run=dry_run,
-            provenance=provenance,
-        )
-        ctx.keywords = keywords
-        ctx.turn_id = ""
-        ctx.predictor = predictor
-        ctx.search_provider = _dep(deps, "search_provider", _dep(deps, "provider", None))
-        if ctx.search_provider is None:
-            http_get_json = _dep(deps, "http_get_json", None)
-            if http_get_json is not None:
-                from tools.search import ArchiveOrgProvider
-
-                ctx.search_provider = ArchiveOrgProvider(http_get_json=http_get_json)
-        registry = build_tool_registry(ctx)
-        agent = Agent(client, registry, ctx) if client is not None else None
-        command_registry = CommandRegistry()
-        command_ctx = SimpleNamespace(
-            translator=translator,
-            configured_language=cfg.ui.language,
-            state=state_store,
-            cfg=cfg,
-            check_space=None,
-            language=translator.language,
-        )
+        ui = result["ui"]
+        state_ref["ui"] = ui
+        systems = result["systems"]
+        state_store = result["state_store"]
+        resolution = result["resolution"]
+        commands = result["commands"]
+        predictor = result["predictor"]
+        client = result["client"]
+        runner_obj = result["runner_obj"]
+        proxy = result["proxy"]
+        provenance = result["provenance"]
+        ctx = result["ctx"]
+        registry = result["registry"]
+        agent = result["agent"]
+        command_registry = result["command_registry"]
+        command_ctx = result["command_ctx"]
+        select_from_text = result["select_from_text"]
+        recent_titles = result["recent_titles"]
+        session = result["session"]
+        state_ref["session"] = session
+        reader = result["reader"]
+        if injected_ui is not None and predictor is not None and hasattr(ui, "set_predictor"):
+            try:
+                ui.set_predictor(predictor)
+            except Exception:
+                pass
+        for message in result.get("messages", []):
+            try:
+                ui.print_transcript(message)
+            except Exception:
+                pass
+        disk_percent = result.get("disk_percent")
+        if disk_percent is not None and hasattr(ui, "set_disk_usage"):
+            try:
+                ui.set_disk_usage(disk_percent)
+            except Exception:
+                pass
 
         if use_sdl:
             if probe_spec is not None and probe_thread is not None:
@@ -1599,10 +1729,14 @@ def run_app(
                 deadline = time.monotonic() + _STARTUP_PROBE_DEADLINE_S
                 while probe_thread.is_alive() and time.monotonic() < deadline:
                     try:
-                        ui.refresh(force=True)
+                        tick = getattr(ui, "refresh_startup_animation", None)
+                        if callable(tick):
+                            tick()
+                        else:
+                            ui.refresh(force=True)
                     except Exception:
                         pass
-                    time.sleep(0.08)
+                    time.sleep(0.02)
                 online = (
                     False
                     if probe_thread.is_alive()
@@ -1769,40 +1903,47 @@ def run_app(
                 break
         return exit_code
     finally:
-        if ui is not None:
-            stop = getattr(ui, "stop", None)
+        ui_cleanup = state_ref.get("ui")
+        if ui_cleanup is not None:
+            stop = getattr(ui_cleanup, "stop", None)
             if callable(stop):
                 try:
                     stop()
                 except Exception:
                     pass
-            close = getattr(ui, "close", None)
+            close = getattr(ui_cleanup, "close", None)
             if callable(close):
                 try:
                     close()
                 except Exception:
                     pass
-        if session is not None:
+        session_cleanup = state_ref.get("session")
+        if session_cleanup is not None:
             try:
-                session.close()
+                session_cleanup.close()
             except Exception:
                 pass
-        if proxy is not None:
-            proxy.close(2.0)
-        elif runner_obj is not None and hasattr(runner_obj, "close"):
-            try:
-                runner_obj.close(2.0)
-            except Exception:
-                pass
-        if logger is not None:
-            for handler in list(logger.handlers):
+        proxy_cleanup = state_ref.get("proxy")
+        if proxy_cleanup is not None:
+            proxy_cleanup.close(2.0)
+        else:
+            runner_cleanup = state_ref.get("runner_obj")
+            if runner_cleanup is not None and hasattr(runner_cleanup, "close"):
+                try:
+                    runner_cleanup.close(2.0)
+                except Exception:
+                    pass
+        logger_cleanup = state_ref.get("logger")
+        if logger_cleanup is not None:
+            for handler in list(logger_cleanup.handlers):
                 try:
                     handler.flush()
                     handler.close()
                 except Exception:
                     pass
-        if lock is not None:
-            lock.release()
+        lock_cleanup = state_ref.get("lock")
+        if lock_cleanup is not None:
+            lock_cleanup.release()
 
 def _write_startup_error(deps: Any, message: str) -> None:
     stream = _dep(deps, "stderr", sys.stderr)

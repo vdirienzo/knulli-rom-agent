@@ -14,10 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from core.systems import SystemInfo, load_systems, normalize_system_name
 from ui.canvas import Canvas
-from ui.input import EOF, Key
-from ui.keyboard import KeyboardPicker
 from ui.sdl import SdlBackend
 from ui.theme import THEME
 from ui.sdl_views import (
@@ -25,6 +22,7 @@ from ui.sdl_views import (
     WIDTH,
     _progress_values,
     draw_header_rule,
+    draw_startup_animation,
     render_ui,
     system_label,
     system_short_name,
@@ -127,6 +125,10 @@ class SdlKeyReader:
     def poll_key(self, timeout_s: float = 0.0) -> Any:
         timeout_ms = max(0, int(float(timeout_s or 0.0) * 1000))
         actions = self.ui._poll_backend(timeout_ms)
+        if not actions:
+            return None
+        from ui.input import EOF, Key
+
         for action in actions:
             if action == "quit":
                 self.eof = True
@@ -179,6 +181,7 @@ class SdlUI:
         self.height = int(height)
         self.canvas = Canvas(self.width, self.height)
         self._frame_cache: Canvas | None = None
+        self._startup_cache: Canvas | None = None
         if backend is None:
             backend = SdlBackend(
                 self.width,
@@ -212,7 +215,13 @@ class SdlUI:
         self.transcript_scroll = 0
         self.buffer = ""
         self.keyboard_open = False
-        self.picker = KeyboardPicker(translator, commands=self.commands, recent_titles=[])
+        self.picker: Any = None
+        if not startup:
+            from ui.keyboard import KeyboardPicker
+
+            self.picker = KeyboardPicker(
+                translator, commands=self.commands, recent_titles=[]
+            )
 
         self.selection_active = False
         self.selection_options: list[Option] = []
@@ -332,6 +341,8 @@ class SdlUI:
             return self._systems_override
         if self._systems_cache is None:
             try:
+                from core.systems import load_systems
+
                 self._systems_cache = load_systems()
             except Exception:
                 self._systems_cache = {}
@@ -343,6 +354,8 @@ class SdlUI:
         catalog = self._systems_catalog()
         if not catalog:
             return None
+        from core.systems import normalize_system_name
+
         canonical = normalize_system_name(name, catalog)
         if canonical is None:
             return None
@@ -649,6 +662,12 @@ class SdlUI:
 
     def start(self) -> "SdlUI":
         self._render_if_needed(force=True)
+        start_input = getattr(self.backend, "start_input", None)
+        if callable(start_input):
+            try:
+                start_input()
+            except Exception:
+                pass
         return self
 
     def set_startup_stage(self, stage_key: str) -> None:
@@ -676,6 +695,9 @@ class SdlUI:
             self.keywords = dict(keywords)
         if commands is not None:
             self.commands = [dict(item) for item in commands]
+        if commands is not None or self.picker is None:
+            from ui.keyboard import KeyboardPicker
+
             self.picker = KeyboardPicker(
                 self.translator, commands=self.commands, recent_titles=[]
             )
@@ -717,12 +739,30 @@ class SdlUI:
         self._dirty = False
         self._last_render_at = current
         render_ui(self.canvas, self, now=current)
-        if self.startup_stage is None and not self.busy:
+        if self.startup_stage is not None:
+            if self._startup_cache is None:
+                self._startup_cache = Canvas(self.width, self.height)
+            self._startup_cache.copy_from(self.canvas)
+        elif not self.busy:
             if self._frame_cache is None:
                 self._frame_cache = Canvas(self.width, self.height)
             self._frame_cache.copy_from(self.canvas)
         self.backend.present(self.canvas)
         self._dump_frame()
+
+    def refresh_startup_animation(self, now: float | None = None) -> bool:
+        if self._closed:
+            return False
+        if self.startup_stage is None or self._startup_cache is None:
+            return self.refresh(force=True, now=now)
+        current = self._clock() if now is None else float(now)
+        self._last_render_at = current
+        self._dirty = False
+        self.canvas.copy_from(self._startup_cache)
+        draw_startup_animation(self.canvas, THEME, current)
+        self.backend.present(self.canvas)
+        self._dump_frame()
+        return True
 
     def _render_animation_tick(self) -> bool:
         if self._closed:
@@ -893,6 +933,8 @@ class SdlUI:
         self._dirty = True
 
     def _handle_keyboard_action(self, action: str) -> None:
+        from ui.input import Key
+
         if action.startswith("char:"):
             self._append_text(action[5:])
             return
@@ -1565,6 +1607,8 @@ class SdlUI:
 
     def handle_key(self, key: Any) -> None:
         if isinstance(key, str):
+            from ui.input import Key
+
             key = Key("char", key) if len(key) == 1 else Key(key)
         name = getattr(key, "name", None)
         if self.busy:
