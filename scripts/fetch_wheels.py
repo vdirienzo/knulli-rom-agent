@@ -291,7 +291,7 @@ def _recover_vendor(vendor: Path) -> Optional[Path]:
     backups.sort(key=lambda item: (item[0], item[1]))
     _, _, newest = backups[-1]
     try:
-        newest.replace(vendor)
+        os.replace(newest, vendor)
     except OSError as exc:
         raise FetchWheelsError(
             f"cannot restore vendor backup {newest} to {vendor}: {exc}"
@@ -613,18 +613,18 @@ def _swap_vendor(staged_vendor: Path, vendor: Path) -> None:
     had_old = vendor.exists() or vendor.is_symlink()
     if had_old:
         try:
-            vendor.replace(backup)
+            os.replace(vendor, backup)
         except OSError as exc:
             raise FetchWheelsError(
                 f"cannot move existing vendor directory to backup {backup}: {exc}"
             ) from exc
     try:
-        staged_vendor.replace(vendor)
+        os.replace(staged_vendor, vendor)
     except Exception as exc:
         restore_error: Optional[Exception] = None
         if had_old:
             try:
-                backup.replace(vendor)
+                os.replace(backup, vendor)
             except Exception as inner:  # noqa: BLE001 - report rollback failure
                 restore_error = inner
         if restore_error is not None:
