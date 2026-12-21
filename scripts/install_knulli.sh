@@ -745,11 +745,11 @@ else
         printf 'EmulationStation restart skipped (--no-restart)\n'
     elif [ "$LAUNCHER_CREATED" -eq 1 ]; then
         if have_command knulli-es-swissknife; then
-            if ! run_on_target knulli-es-swissknife --restart; then
+            if ! run_on_target sh -c 'knulli-es-swissknife --restart </dev/null >/dev/null 2>&1'; then
                 printf 'warning: EmulationStation restart failed; restart it manually\n' >&2
             fi
         elif run_on_target sh -c '[ -x /etc/init.d/S31emulationstation ]'; then
-            if ! run_on_target /etc/init.d/S31emulationstation restart; then
+            if ! run_on_target sh -c '/etc/init.d/S31emulationstation restart </dev/null >/dev/null 2>&1'; then
                 printf 'warning: EmulationStation restart failed; restart it manually\n' >&2
             fi
         else

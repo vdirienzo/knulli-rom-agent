@@ -899,6 +899,13 @@ def test_remote_host_prefixes_rsync_and_ssh(
     assert (paths["roms"] / "tools" / "gamelist.xml").is_file()
     restarts = _read_restart_log(tmp_path / "restart.log")
     assert restarts == ["--restart"]
+    knife_calls = [
+        " ".join(call["argv"])
+        for call in ssh_calls
+        if any("knulli-es-swissknife --restart" in arg for arg in call["argv"])
+    ]
+    assert knife_calls
+    assert all("</dev/null >/dev/null 2>&1" in call for call in knife_calls)
 
 
 def test_knulli_host_env_and_empty_host_override(
