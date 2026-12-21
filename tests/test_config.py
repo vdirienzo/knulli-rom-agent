@@ -117,6 +117,9 @@ def test_defaults_and_required_values() -> None:
     assert cfg.download.min_free_reserve_mb == 1024
     assert cfg.download.extract.max_7z_mb == 128
     assert cfg.search.max_candidates == 50
+    assert cfg.search.metadata_workers == 4
+    assert cfg.search.dats_enabled is True
+    assert cfg.search.dats_refresh_days == 30
     assert cfg.state.history_limit == 200
 
 
@@ -228,6 +231,15 @@ def test_retired_and_unknown_keys_are_rejected_without_values() -> None:
         "download:\n  free_space_factor: 3.1\n",
         "download:\n  min_free_reserve_mb: 8193\n",
         "search:\n  query_max_chars: 31\n",
+        "search:\n  metadata_workers: 0\n",
+        "search:\n  metadata_workers: 9\n",
+        "search:\n  metadata_workers: true\n",
+        "search:\n  metadata_workers: \"4\"\n",
+        "search:\n  dats_enabled: \"true\"\n",
+        "search:\n  dats_enabled: 1\n",
+        "search:\n  dats_refresh_days: 0\n",
+        "search:\n  dats_refresh_days: 366\n",
+        "search:\n  dats_refresh_days: false\n",
         "state:\n  log_backups: 11\n",
         "input:\n  predictor: \"true\"\n",
         "paths:\n  roms_root: \"relative/path\"\n",
@@ -245,6 +257,25 @@ def test_nullable_thinking_and_effort_are_valid() -> None:
     cfg = _load_text("llm:\n  thinking: null\n  effort: null\n")
     assert cfg.llm.thinking is None
     assert cfg.llm.effort is None
+
+
+def test_search_dat_and_worker_settings_accept_boundaries() -> None:
+    cfg = _load_text(
+        "search:\n"
+        "  metadata_workers: 8\n"
+        "  dats_enabled: false\n"
+        "  dats_refresh_days: 365\n"
+    )
+    assert cfg.search.metadata_workers == 8
+    assert cfg.search.dats_enabled is False
+    assert cfg.search.dats_refresh_days == 365
+    minimum = _load_text(
+        "search:\n  metadata_workers: 1\n  dats_refresh_days: 1\n",
+        "minimum.yaml",
+    )
+    assert minimum.search.metadata_workers == 1
+    assert minimum.search.dats_refresh_days == 1
+    assert minimum.search.dats_enabled is True
 
 
 def test_secret_never_in_errors_or_repr() -> None:

@@ -12,9 +12,11 @@ import inspect
 import json
 import math
 import re
+import threading
 import time
 import unicodedata
 from collections import OrderedDict
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -26,7 +28,7 @@ from core.worker import OperationCancelled
 from tools import archive as _archive_tools
 from tools.archive import find_seven_zip
 from utils.http import HttpError, http_get_json
-from utils.text import normalize, sanitize_untrusted, tokenize
+from utils.text import normalize, sanitize_filename, sanitize_untrusted, tokenize
 
 
 PROVIDER_NAME = "archive_org"
@@ -35,7 +37,16 @@ ARCHIVE_METADATA_URL = "https://archive.org/metadata/{identifier}/files"
 ARCHIVE_DOWNLOAD_BASE = "https://archive.org/download"
 USER_AGENT = "KnulliROM-Agent/1.0 (KNULLI; Anbernic RG40XX H)"
 
-_SEARCH_FIELDS = ["identifier", "title", "item_size", "downloads", "mediatype"]
+_SEARCH_FIELDS = [
+    "identifier",
+    "title",
+    "item_size",
+    "downloads",
+    "mediatype",
+    "subject",
+    "format",
+    "collection",
+]
 _SEARCH_SORT = "downloads desc"
 _MAX_ARCHIVE_RESULTS = 10000
 _SEVEN_ZIP_DEFAULT_MB = 128
@@ -735,8 +746,15 @@ def build_query(
     max_chars: int = 256,
     *,
     systems: Mapping[str, Any] | None = None,
+    aliases: Iterable[str] | str | None = None,
 ) -> str:
-    """Build an escaped Internet Archive query within ``max_chars``."""
+    """Build an Internet Archive query within ``max_chars``.
+
+    Field values use quoted phrases so Lucene operators such as ``-``, ``:``
+    and ``+`` remain literal text and Internet Archive does not reject the
+    query with a backend parser error. Only backslash and double quote are
+    escaped inside each phrase.
+    """
     cleaned = _clean_query_text(query)
     if not cleaned:
         return ""
@@ -746,71 +764,102 @@ def build_query(
         limit = 256
     if limit <= 0:
         return ""
-    escaped_full = escape_lucene(cleaned)
-    if not escaped_full:
-        return ""
 
-    def field_clause(escaped: str) -> str:
-        return (
-            f"(title:({escaped}) OR identifier:({escaped}) "
-            f"OR description:({escaped}) OR text:({escaped}))"
-        )
+    def phrase_inner(text: str) -> str:
+        return text.replace("\\", "\\\\").replace('"', '\\"')
 
-    clause = field_clause(escaped_full)
-    used_escaped = escaped_full
-    if len(clause) > limit:
-        used_escaped = _truncate_escaped(escaped_full, limit)
-        if not used_escaped:
-            return ""
-        # Keep the user's escaped query intact and compact rather than
-        # cutting it down because of repeated field qualifiers.
-        clause = used_escaped
-
-    hints = _system_hints(system, systems)
-    if hints and len(clause) < limit:
-        chosen: list[str] = []
-        for hint in hints:
-            escaped_hint = escape_lucene(hint)
-            if not escaped_hint:
-                continue
-            if escaped_hint in chosen:
-                continue
-            trial = chosen + [escaped_hint]
-            candidate = (
-                f"({clause} OR ({used_escaped} AND ({' OR '.join(trial)})))"
-            )
-            if len(candidate) <= limit:
-                chosen = trial
-            else:
-                break
-        if chosen:
-            if cleaned.isdigit():
-                # Numeric titles (for example "1943") match years in movies,
-                # books and radio metadata when searched as free text. Keep
-                # the title/identifier match and require a system hint so
-                # actual arcade/console items are not buried by downloads.
-                narrowed = []
-                for hint in chosen:
-                    trial = narrowed + [hint]
-                    candidate = (
-                        f"((title:({used_escaped}) OR identifier:({used_escaped})) "
-                        f"AND ({' OR '.join(trial)}))"
-                    )
-                    if len(candidate) <= limit:
-                        narrowed = trial
-                    else:
-                        break
-                narrowed_query = (
-                    f"((title:({used_escaped}) OR identifier:({used_escaped})) "
-                    f"AND ({' OR '.join(narrowed)}))"
+    def field_clauses(inner: str, alias_inners: list[str]) -> list[str]:
+        clauses = [
+            f'title:("{inner}")',
+            f'identifier:("{inner}")',
+            f'subject:("{inner}")',
+        ]
+        for alias in alias_inners:
+            clauses.extend(
+                (
+                    f'title:("{alias}")',
+                    f'identifier:("{alias}")',
+                    f'subject:("{alias}")',
                 )
-                if narrowed and len(narrowed_query) <= limit:
-                    clause = narrowed_query
-                else:
-                    clause = f"({clause} OR ({used_escaped} AND ({' OR '.join(chosen)})))"
+            )
+        return clauses
+
+    def assemble(inner: str, alias_inners: list[str]) -> str:
+        joined = " OR ".join(field_clauses(inner, alias_inners))
+        return f"(({joined}) AND mediatype:software)"
+
+    def title_only(inner: str) -> str:
+        return f'(title:("{inner}") AND mediatype:software)'
+
+    def bare_phrase(inner: str) -> str:
+        return f'("{inner}" AND mediatype:software)'
+
+    def fit_prefix(
+        text: str, builder: Callable[[str], str]
+    ) -> tuple[str, str] | None:
+        """Return the largest non-empty raw prefix and escaped phrase fitting."""
+        low, high = 1, len(text)
+        best: tuple[str, str] | None = None
+        while low <= high:
+            middle = (low + high) // 2
+            prefix = text[:middle].rstrip()
+            if not prefix:
+                low = middle + 1
+                continue
+            inner = phrase_inner(prefix)
+            if len(builder(inner)) <= limit:
+                best = (prefix, inner)
+                low = middle + 1
             else:
-                clause = f"({clause} OR ({used_escaped} AND ({' OR '.join(chosen)})))"
-    return clause
+                high = middle - 1
+        return best
+
+    inner_full = phrase_inner(cleaned)
+    core_query = assemble(inner_full, [])
+    used_cleaned = cleaned
+    used_inner = inner_full
+    if len(core_query) > limit:
+        fitted = fit_prefix(cleaned, lambda inner: assemble(inner, []))
+        if fitted is None:
+            title_fitted = fit_prefix(cleaned, title_only)
+            if title_fitted is not None:
+                return title_only(title_fitted[1])
+            bare_fitted = fit_prefix(cleaned, bare_phrase)
+            if bare_fitted is not None:
+                return bare_phrase(bare_fitted[1])
+            return ""
+        used_cleaned, used_inner = fitted
+        core_query = assemble(used_inner, [])
+
+    used_aliases: list[str] = []
+    seen: set[str] = {used_cleaned.casefold()}
+    alias_values: list[Any]
+    if aliases is None:
+        alias_values = []
+    elif isinstance(aliases, str):
+        alias_values = [aliases]
+    else:
+        try:
+            alias_values = list(aliases)
+        except TypeError:
+            alias_values = []
+    for raw_alias in alias_values:
+        if not isinstance(raw_alias, str):
+            continue
+        cleaned_alias = _clean_query_text(raw_alias)
+        if not cleaned_alias:
+            continue
+        key = cleaned_alias.casefold()
+        if key in seen:
+            continue
+        alias_inner = phrase_inner(cleaned_alias)
+        trial_aliases = used_aliases + [alias_inner]
+        trial = assemble(used_inner, trial_aliases)
+        if len(trial) <= limit:
+            seen.add(key)
+            used_aliases = trial_aliases
+            core_query = trial
+    return core_query
 
 
 def _region_match_key(value: Any) -> str | None:
@@ -884,6 +933,50 @@ def _doc_title(doc: Mapping[str, Any]) -> str:
         pieces = [item for item in raw if isinstance(item, str) and item.strip()]
         return " ".join(pieces)
     return ""
+
+
+def _doc_field_tokens(doc: Mapping[str, Any], field: str) -> set[str]:
+    value = doc.get(field)
+    tokens: set[str] = set()
+    if isinstance(value, str):
+        tokens.update(tokenize(value))
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, str):
+                tokens.update(tokenize(item))
+    return tokens
+
+
+def _strip_title_tags(title: str) -> str:
+    text = title
+    previous = None
+    while text != previous:
+        previous = text
+        text = re.sub(r"[\(\[][^\(\)\[\]]*[\)\]]", " ", text)
+    return " ".join(text.split())
+
+
+def _system_hint_tokens(
+    system: str | None, systems: Mapping[str, Any] | None
+) -> set[str]:
+    if not isinstance(system, str) or not system:
+        return set()
+    info: Any = None
+    if isinstance(systems, Mapping):
+        info = systems.get(system)
+    if info is None:
+        info = _cached_systems().get(system)
+    names = [system]
+    if info is not None:
+        names.extend(getattr(info, "aliases", ()) or ())
+    tokens: set[str] = set()
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        for token in tokenize(name):
+            if len(token) >= 3:
+                tokens.add(token)
+    return tokens
 
 
 def _extract_metadata_files(data: Any) -> list[Any] | None:
@@ -1085,16 +1178,55 @@ def _preselect_docs(
     if max_items <= 0 or not docs:
         return []
     query_tokens = set(_query_token_list(query, system, systems=systems))
-    ranked: list[tuple[int, int, str, int, dict[str, Any]]] = []
+    normalized_query = normalize(query) if isinstance(query, str) else ""
+    hint_tokens = _system_hint_tokens(system, systems)
+    ranked: list[tuple[float, str, int, dict[str, Any]]] = []
     for index, doc in enumerate(docs):
         identifier = _doc_identifier(doc) or ""
         title = _doc_title(doc)
-        doc_tokens = set(tokenize(title)) | set(tokenize(identifier))
-        overlap = len(query_tokens & doc_tokens)
+        title_tokens = set(tokenize(title))
+        base_title = _strip_title_tags(title)
+        base_title_tokens = set(tokenize(base_title))
+        identifier_tokens = set(tokenize(identifier))
+        subject_tokens = _doc_field_tokens(doc, "subject")
+        collection_tokens = _doc_field_tokens(doc, "collection")
+        combined_tokens = title_tokens | identifier_tokens | subject_tokens | collection_tokens
+        if query_tokens:
+            coverage = len(query_tokens & combined_tokens) / len(query_tokens)
+            title_overlap = len(query_tokens & title_tokens) / len(query_tokens)
+            exact_bonus = 1.0 if normalize(base_title) == normalized_query else 0.0
+            extra_tokens = base_title_tokens - query_tokens
+        else:
+            coverage = 0.0
+            title_overlap = 0.0
+            exact_bonus = 0.0
+            extra_tokens = set()
+        extra_penalty = min(2.0, 0.25 * len(extra_tokens))
+        hint_matches = hint_tokens & (title_tokens | identifier_tokens | subject_tokens)
+        hint_bonus = min(1.5, 0.5 * len(hint_matches))
+        bundle_penalty = 2.0 if is_bundle_candidate(title, identifier) else 0.0
+        mediatype = doc.get("mediatype")
+        if isinstance(mediatype, list):
+            mediatype = " ".join(item for item in mediatype if isinstance(item, str))
+        non_software_penalty = 0.0
+        if isinstance(mediatype, str) and mediatype.strip():
+            if normalize(mediatype) != "software":
+                non_software_penalty = 1.0
         downloads = _parse_downloads(doc.get("downloads")) or 0
-        ranked.append((-overlap, -downloads, identifier.casefold(), index, doc))
-    ranked.sort(key=lambda item: item[:4])
-    return [item[4] for item in ranked[:max_items]]
+        download_tie = 0.2 * min(math.log10(1.0 + max(downloads, 0)), 6.0) / 6.0
+        score = (
+            3.0 * coverage
+            + 2.0 * title_overlap
+            + exact_bonus
+            - extra_penalty
+            + hint_bonus
+            - bundle_penalty
+            - non_software_penalty
+            + download_tie
+        )
+        ranked.append((-round(score, 6), identifier.casefold(), index, doc))
+    ranked.sort(key=lambda item: item[:3])
+    return [item[3] for item in ranked[:max_items]]
 
 
 def _is_cancelled(cancel: Any) -> bool:
@@ -1214,17 +1346,21 @@ class ArchiveOrgProvider:
             self._cache = cache
         self._metadata_requests = 0
         self._systems_override: Mapping[str, Any] | None = None
+        self._lock = threading.RLock()
+        self._sleep_lock = threading.Lock()
         self.last_warnings: list[str] = []
         self.last_truncated: bool = False
         self.last_total_found: int | None = None
         self.last_cancelled: bool = False
 
     def _add_warning(self, message: Any) -> None:
-        _append_unique_warning(self.last_warnings, message)
+        with self._lock:
+            _append_unique_warning(self.last_warnings, message)
 
     def _mark_cancelled(self) -> None:
-        self.last_cancelled = True
-        self._add_warning("cancelled")
+        with self._lock:
+            self.last_cancelled = True
+            _append_unique_warning(self.last_warnings, "cancelled")
 
     def _call_http_json(
         self,
@@ -1261,64 +1397,66 @@ class ArchiveOrgProvider:
         return self._http_get_json(url, **kwargs)
 
     def _cache_get(self, identifier: str, cfg: Any) -> list[dict[str, Any]] | None:
-        cache = self._cache
-        if cache is None:
-            return None
-        try:
-            if identifier not in cache:
+        with self._lock:
+            cache = self._cache
+            if cache is None:
                 return None
-            entry = cache[identifier]
-        except Exception:
-            return None
-        if not isinstance(entry, (tuple, list)) or len(entry) != 2:
-            return None
-        timestamp, records = entry
-        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
-            return None
-        if not isinstance(records, list):
-            return None
-        try:
-            ttl = float(getattr(cfg, "cache_ttl_s", 3600))
-        except (TypeError, ValueError):
-            ttl = 3600.0
-        now = float(self._clock())
-        if ttl <= 0 or now - float(timestamp) >= ttl:
+            try:
+                if identifier not in cache:
+                    return None
+                entry = cache[identifier]
+            except Exception:
+                return None
+            if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                return None
+            timestamp, records = entry
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+                return None
+            if not isinstance(records, list):
+                return None
+            try:
+                ttl = float(getattr(cfg, "cache_ttl_s", 3600))
+            except (TypeError, ValueError):
+                ttl = 3600.0
+            now = float(self._clock())
+            if ttl <= 0 or now - float(timestamp) >= ttl:
+                try:
+                    del cache[identifier]
+                except Exception:
+                    pass
+                return None
+            # Move to most-recently-used position.
             try:
                 del cache[identifier]
+                cache[identifier] = (timestamp, records)
             except Exception:
                 pass
-            return None
-        # Move to most-recently-used position.
-        try:
-            del cache[identifier]
-            cache[identifier] = (timestamp, records)
-        except Exception:
-            pass
-        return records
+            return records
 
     def _cache_set(
         self, identifier: str, records: list[dict[str, Any]], cfg: Any
     ) -> None:
-        cache = self._cache
-        if cache is None:
-            return
-        try:
-            max_entries = int(getattr(cfg, "cache_max_entries", 64))
-        except (TypeError, ValueError):
-            max_entries = 64
-        if max_entries <= 0:
-            return
-        timestamp = float(self._clock())
-        stored = [dict(record) for record in records]
-        try:
-            if identifier in cache:
-                del cache[identifier]
-            cache[identifier] = (timestamp, stored)
-            while len(cache) > max_entries:
-                oldest = next(iter(cache))
-                del cache[oldest]
-        except Exception:
-            return
+        with self._lock:
+            cache = self._cache
+            if cache is None:
+                return
+            try:
+                max_entries = int(getattr(cfg, "cache_max_entries", 64))
+            except (TypeError, ValueError):
+                max_entries = 64
+            if max_entries <= 0:
+                return
+            timestamp = float(self._clock())
+            stored = [dict(record) for record in records]
+            try:
+                if identifier in cache:
+                    del cache[identifier]
+                cache[identifier] = (timestamp, stored)
+                while len(cache) > max_entries:
+                    oldest = next(iter(cache))
+                    del cache[oldest]
+            except Exception:
+                return
 
     def list_item_files(
         self,
@@ -1327,18 +1465,25 @@ class ArchiveOrgProvider:
         cfg: Any,
         *,
         cancel: Any = None,
+        _quiet_cancel: bool = False,
     ) -> list[dict[str, Any]]:
         """Return filtered original files for one Internet Archive item."""
         if not isinstance(identifier, str):
             return []
+
+        def stopped() -> bool:
+            if not _is_cancelled(cancel):
+                return False
+            if not _quiet_cancel:
+                self._mark_cancelled()
+            return True
         ident = identifier.strip()
         if not ident or _has_control(ident) or "/" in ident or "\\" in ident:
             return []
         allowed = _normalize_extensions(extensions)
         if not allowed:
             return []
-        if _is_cancelled(cancel):
-            self._mark_cancelled()
+        if stopped():
             return []
         try:
             count = int(getattr(cfg, "max_files_per_item", 200))
@@ -1355,37 +1500,50 @@ class ArchiveOrgProvider:
             delay_ms = float(getattr(cfg, "metadata_delay_ms", 250))
         except (TypeError, ValueError):
             delay_ms = 250.0
-        if self._metadata_requests > 0 and delay_ms > 0:
-            if _is_cancelled(cancel):
-                self._mark_cancelled()
+        with self._lock:
+            request_index = self._metadata_requests
+            self._metadata_requests += 1
+        if request_index > 0 and delay_ms > 0:
+            if stopped():
                 return []
-            self._sleep(delay_ms / 1000.0)
-            if _is_cancelled(cancel):
-                self._mark_cancelled()
+            while True:
+                if self._sleep_lock.acquire(timeout=0.05):
+                    break
+                if stopped():
+                    return []
+            try:
+                if stopped():
+                    return []
+                self._sleep(delay_ms / 1000.0)
+            finally:
+                self._sleep_lock.release()
+            if stopped():
                 return []
 
         url = ARCHIVE_METADATA_URL.format(identifier=quote(ident, safe=""))
         params = {"start": 0, "count": count}
-        self._metadata_requests += 1
         try:
             data = self._call_http_json(url, params, cfg, cancel)
         except OperationCancelled:
+            if _quiet_cancel and _is_cancelled(cancel):
+                return []
             self._mark_cancelled()
             return []
         except HttpError as exc:
             if _is_cancelled(cancel):
-                self._mark_cancelled()
+                if not _quiet_cancel:
+                    self._mark_cancelled()
             else:
                 self._add_warning(_http_error_warning("metadata", exc))
             return []
         except Exception as exc:
             if _is_cancelled(cancel):
-                self._mark_cancelled()
+                if not _quiet_cancel:
+                    self._mark_cancelled()
             else:
                 self._add_warning(_unexpected_warning("metadata", exc))
             return []
-        if _is_cancelled(cancel):
-            self._mark_cancelled()
+        if stopped():
             return []
         if isinstance(data, dict) and data.get("error") not in (None, ""):
             message = _provider_error_message(data.get("error"))
@@ -1396,7 +1554,8 @@ class ArchiveOrgProvider:
             self._add_warning("invalid_metadata_response")
             return []
         if len(files) >= count:
-            self.last_truncated = True
+            with self._lock:
+                self.last_truncated = True
         if not files:
             self._cache_set(ident, [], cfg)
             return []
@@ -1409,8 +1568,10 @@ class ArchiveOrgProvider:
         return _filter_item_records(records, allowed, count)
 
     def _systems_for_search(self) -> Mapping[str, Any]:
-        if isinstance(self._systems_override, Mapping):
-            return self._systems_override
+        with self._lock:
+            override = self._systems_override
+        if isinstance(override, Mapping):
+            return override
         return _cached_systems()
 
     def _resolve_item_system(
@@ -1465,6 +1626,9 @@ class ArchiveOrgProvider:
         max_results: int,
         cfg: Any,
         cancel: Any = None,
+        *,
+        dat_titles: Iterable[str] | None = None,
+        progress: Callable[[int, int], Any] | None = None,
     ) -> list[RomCandidate]:
         """Search Internet Archive and return scored candidates.
 
@@ -1472,10 +1636,11 @@ class ArchiveOrgProvider:
         ``search_roms``; this method only produces candidates up to
         ``max_results`` (after an initial score with no region bonus).
         """
-        self.last_warnings = []
-        self.last_truncated = False
-        self.last_total_found = None
-        self.last_cancelled = False
+        with self._lock:
+            self.last_warnings = []
+            self.last_truncated = False
+            self.last_total_found = None
+            self.last_cancelled = False
         if _is_cancelled(cancel):
             self._mark_cancelled()
             return []
@@ -1487,7 +1652,8 @@ class ArchiveOrgProvider:
         except (TypeError, ValueError):
             limit = 0
         if limit <= 0:
-            self.last_total_found = 0
+            with self._lock:
+                self.last_total_found = 0
             return []
 
         systems = self._systems_for_search()
@@ -1513,7 +1679,7 @@ class ArchiveOrgProvider:
             allowed_extensions = union
 
         max_chars = getattr(cfg, "query_max_chars", 256)
-        q = build_query(query, system, max_chars, systems=systems)
+        q = build_query(query, system, max_chars, systems=systems, aliases=dat_titles)
         if not q:
             self._add_warning("empty_query")
             return []
@@ -1529,7 +1695,8 @@ class ArchiveOrgProvider:
         except (TypeError, ValueError):
             max_pages = 0
         if max_pages <= 0:
-            self.last_total_found = 0
+            with self._lock:
+                self.last_total_found = 0
             return []
 
         docs: list[dict[str, Any]] = []
@@ -1613,30 +1780,133 @@ class ArchiveOrgProvider:
                 break
 
         if not docs:
-            self.last_total_found = 0
+            with self._lock:
+                self.last_total_found = 0
             return []
         try:
             max_items = int(getattr(cfg, "max_items", 8))
         except (TypeError, ValueError):
             max_items = 8
         if max_items <= 0:
-            self.last_total_found = 0
+            with self._lock:
+                self.last_total_found = 0
             return []
         selected = _preselect_docs(docs, query, system, max_items, systems=systems)
 
+        def report_progress(done: int, total: int) -> None:
+            if not callable(progress):
+                return
+            try:
+                progress(done, total)
+            except Exception:
+                pass
+
+        try:
+            workers = int(getattr(cfg, "metadata_workers", 4))
+        except (TypeError, ValueError):
+            workers = 4
+        if workers < 1:
+            workers = 1
+        total_items = len(selected)
+        fetched: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        if workers <= 1 or total_items < 2:
+            for doc in selected:
+                if _is_cancelled(cancel):
+                    self._mark_cancelled()
+                    return []
+                ident = _doc_identifier(doc) or ""
+                files = self.list_item_files(
+                    ident,
+                    allowed_extensions,
+                    cfg,
+                    cancel=cancel,
+                    _quiet_cancel=True,
+                )
+                with self._lock:
+                    cancelled_flag = self.last_cancelled
+                if cancelled_flag or _is_cancelled(cancel):
+                    self._mark_cancelled()
+                    return []
+                fetched.append((doc, files))
+                report_progress(len(fetched), total_items)
+        else:
+            results: dict[int, list[dict[str, Any]]] = {}
+            futures: dict[Any, int] = {}
+            cancelled_now = False
+            executor = ThreadPoolExecutor(max_workers=workers)
+            try:
+                for index, doc in enumerate(selected):
+                    ident = _doc_identifier(doc) or ""
+                    future = executor.submit(
+                        self.list_item_files,
+                        ident,
+                        allowed_extensions,
+                        cfg,
+                        cancel=cancel,
+                        _quiet_cancel=True,
+                    )
+                    futures[future] = index
+                pending = set(futures)
+                completed = 0
+                while pending:
+                    with self._lock:
+                        cancelled_flag = self.last_cancelled
+                    if cancelled_flag or _is_cancelled(cancel):
+                        cancelled_now = True
+                        break
+                    done, pending = wait(
+                        pending, timeout=0.05, return_when=FIRST_COMPLETED
+                    )
+                    if not done:
+                        continue
+                    for future in done:
+                        if cancelled_now or _is_cancelled(cancel):
+                            cancelled_now = True
+                            break
+                        index = futures[future]
+                        try:
+                            files = future.result()
+                        except Exception as exc:
+                            with self._lock:
+                                cancelled_flag = self.last_cancelled
+                            if cancelled_flag or _is_cancelled(cancel):
+                                cancelled_now = True
+                                break
+                            self._add_warning(_unexpected_warning("metadata", exc))
+                            files = []
+                        with self._lock:
+                            cancelled_flag = self.last_cancelled
+                        if cancelled_flag or _is_cancelled(cancel):
+                            cancelled_now = True
+                            break
+                        results[index] = files
+                        completed += 1
+                        report_progress(completed, total_items)
+                    if cancelled_now:
+                        break
+            finally:
+                for future in futures:
+                    if cancelled_now:
+                        future.cancel()
+                executor.shutdown(wait=not cancelled_now, cancel_futures=cancelled_now)
+            if cancelled_now:
+                self._mark_cancelled()
+                return []
+            with self._lock:
+                cancelled_flag = self.last_cancelled
+            if cancelled_flag or _is_cancelled(cancel):
+                self._mark_cancelled()
+                return []
+            for index, doc in enumerate(selected):
+                fetched.append((doc, results.get(index, [])))
+
         candidates: list[RomCandidate] = []
-        for doc in selected:
+        for doc, files in fetched:
             if _is_cancelled(cancel):
                 self._mark_cancelled()
                 return []
             ident = _doc_identifier(doc) or ""
             raw_title = _doc_title(doc)
-            files = self.list_item_files(
-                ident, allowed_extensions, cfg, cancel=cancel
-            )
-            if self.last_cancelled or _is_cancelled(cancel):
-                self._mark_cancelled()
-                return []
             doc_title = sanitize_untrusted(raw_title, max_len=300) if raw_title else ""
             downloads = _parse_downloads(doc.get("downloads"))
             for record in files:
@@ -1710,9 +1980,10 @@ class ArchiveOrgProvider:
             return []
         scored = sort_candidates(candidates, query, [])
         total = len(scored)
-        self.last_total_found = total
-        if total > limit:
-            self.last_truncated = True
+        with self._lock:
+            self.last_total_found = total
+            if total > limit:
+                self.last_truncated = True
         return scored[:limit]
 
 
@@ -1726,6 +1997,8 @@ def search_roms(
     *,
     max_results: int | None = None,
     cancel: Any = None,
+    dat_store: Any = None,
+    progress: Callable[[int, int], Any] | None = None,
 ) -> SearchResult:
     """Search Internet Archive and return sanitized, scored, filtered results."""
     created_at = _utc_timestamp()
@@ -1778,10 +2051,34 @@ def search_roms(
         pending_cap = 0
     effective = max(0, min(desired_int, pending_cap))
 
+    dat_index: Any = None
+    dat_titles: list[str] = []
+    if dat_store is not None and isinstance(system, str) and system:
+        try:
+            dat_index = dat_store.get_index(system)
+        except Exception:
+            dat_index = None
+        if dat_index is not None:
+            try:
+                raw_titles = dat_index.title_suggestions(query_text, limit=3)
+            except Exception:
+                raw_titles = []
+            if isinstance(raw_titles, str):
+                title_values: list[Any] = [raw_titles]
+            else:
+                try:
+                    title_values = list(raw_titles)
+                except TypeError:
+                    title_values = []
+            for title in title_values[:3]:
+                if isinstance(title, str) and title.strip():
+                    dat_titles.append(title)
+
     if provider is None:
         provider = ArchiveOrgProvider()
     if isinstance(provider, ArchiveOrgProvider):
-        provider._systems_override = catalog
+        with provider._lock:
+            provider._systems_override = catalog
 
     warnings: list[str] = []
     raw_candidates: Any = []
@@ -1795,11 +2092,20 @@ def search_roms(
         call_kwargs["cancel"] = cancel
     else:
         parameters = signature.parameters
-        if "cancel" in parameters or any(
+        accepts_var_kw = any(
             parameter.kind == inspect.Parameter.VAR_KEYWORD
             for parameter in parameters.values()
-        ):
+        )
+
+        def accepts_keyword(name: str) -> bool:
+            return name in parameters or accepts_var_kw
+
+        if accepts_keyword("cancel"):
             call_kwargs["cancel"] = cancel
+        if accepts_keyword("dat_titles"):
+            call_kwargs["dat_titles"] = dat_titles
+        if accepts_keyword("progress"):
+            call_kwargs["progress"] = progress
     try:
         raw_candidates = search_method(
             query_text,
@@ -1912,6 +2218,35 @@ def search_roms(
                 continue
         candidate.filename = filename
         candidate.title = title
+        if dat_index is not None:
+            md5_value = getattr(candidate, "md5", None)
+            sha1_value = getattr(candidate, "sha1", None)
+            if md5_value or sha1_value:
+                game = None
+                try:
+                    game = dat_index.lookup_hashes(md5=md5_value, sha1=sha1_value)
+                except Exception:
+                    game = None
+                if game is not None:
+                    candidate.dat_verified = True
+                    game_name = getattr(game, "name", None)
+                    candidate.dat_name = game_name if isinstance(game_name, str) else None
+                    if not bool(getattr(candidate, "is_archive", False)):
+                        canonical = None
+                        try:
+                            canonical = dat_index.canonical_rom_name(game, ext)
+                        except Exception:
+                            canonical = None
+                        if isinstance(canonical, str) and canonical:
+                            try:
+                                clean_canonical = sanitize_filename(canonical)
+                            except Exception:
+                                clean_canonical = ""
+                            if (
+                                clean_canonical
+                                and _file_extension(clean_canonical) == ext
+                            ):
+                                candidate.filename = clean_canonical
         filtered.append(candidate)
 
     if isinstance(region_text, str) and region_text.strip():

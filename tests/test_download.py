@@ -37,6 +37,7 @@ from tools import download as dl
 from tools.archive import cleanup_staging_dirs
 from tools.download import (
     DESCRIPTIVE_USER_AGENT,
+    _installed_title_match,
     check_space,
     cleanup_stale_partials,
     download,
@@ -1859,6 +1860,172 @@ def test_prepare_download_warnings_for_collision_extension_bundle_size_bios_m3u(
     assert any(w.startswith("bios_missing:") for w in psx_plan.warnings)
     assert psx_plan.bios.bios_required is True
     assert psx_plan.bios.ok is False
+
+
+def test_installed_title_match_helper_edge_cases(tmp_path: Path) -> None:
+    assert _installed_title_match(tmp_path / "missing", "Game (USA).sfc") is None
+
+    dest = tmp_path / "snes"
+    dest.mkdir()
+    (dest / "Game (USA).sfc").write_bytes(b"old")
+    assert _installed_title_match(dest, "game (usa).SFC") is None
+    assert _installed_title_match(dest, "Game (Europe).sfc") == "Game (USA).sfc"
+
+    only_hidden = tmp_path / "only_hidden"
+    only_hidden.mkdir()
+    (only_hidden / ".Game (Europe).sfc").write_bytes(b"hidden")
+    (only_hidden / ".Game (Europe).sfc.part").write_bytes(b"part")
+    (only_hidden / "Game (Europe).sfc.part").write_bytes(b"part")
+    (only_hidden / "Game (Europe).sfc.meta").write_text("{}", encoding="utf-8")
+    assert _installed_title_match(only_hidden, "Game (USA).sfc") is None
+
+    only_dir = tmp_path / "only_dir"
+    only_dir.mkdir()
+    (only_dir / "Other Game").mkdir()
+    assert _installed_title_match(only_dir, "Other Game (USA).sfc") == "Other Game"
+
+    long_dir = tmp_path / "long"
+    long_dir.mkdir()
+    long_name = ("Long Title " * 20).strip() + " (USA).sfc"
+    (long_dir / long_name).write_bytes(b"long")
+    matched = _installed_title_match(long_dir, long_name.replace("(USA)", "(Europe)"))
+    assert matched is not None
+    assert len(matched) <= 120
+    assert "\x1b" not in matched
+
+
+def test_installed_title_match_ignores_sidecars_and_normalizes_disc_aliases(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "psx"
+    dest.mkdir()
+    (dest / "Game (Disc 1) (USA).bin").write_bytes(b"disc")
+    (dest / "Game (USA).srm").write_bytes(b"save")
+    (dest / "Game (USA).sav").write_bytes(b"save")
+    (dest / "Game (USA).state").write_bytes(b"state")
+    (dest / "Game (USA).png").write_bytes(b"image")
+    assert _installed_title_match(dest, "Game (CD 1) (Europe).bin") == "Game (Disc 1) (USA).bin"
+    assert _installed_title_match(dest, "Game (Disc 2) (Europe).bin") is None
+    assert _installed_title_match(dest, "Game (USA).bin") is None
+
+    sidecar_only = tmp_path / "sidecar_only"
+    sidecar_only.mkdir()
+    (sidecar_only / "Game (USA).srm").write_bytes(b"save")
+    (sidecar_only / "Game (USA).state").write_bytes(b"state")
+    (sidecar_only / "Game (USA).png").write_bytes(b"image")
+    assert _installed_title_match(sidecar_only, "Game (Europe).sfc") is None
+
+    tracks = tmp_path / "tracks"
+    tracks.mkdir()
+    (tracks / "Album (Track 1).bin").write_bytes(b"track1")
+    assert _installed_title_match(tracks, "Album (Track 2).bin") is None
+    assert _installed_title_match(tracks, "Album (Track 1).flac") == "Album (Track 1).bin"
+
+
+def test_prepare_download_warns_for_installed_title_other_region_or_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    dest_dir = cfg.paths.roms_root / "snes"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "Game (USA).sfc").write_bytes(b"old")
+    for candidate_name in ("Game (Europe).sfc", "Game (Rev 1).sfc"):
+        plan = prepare_download(
+            make_target(system="snes", filename=candidate_name, size_bytes=16, title="Game"),
+            cfg=cfg,
+            systems=systems,
+            state_store=None,
+        )
+        assert "installed:Game (USA).sfc" in plan.warnings
+        assert not any(w.startswith("collision:") for w in plan.warnings)
+        assert plan.needs_confirmation is False
+    assert [entry.name for entry in dest_dir.iterdir()] == ["Game (USA).sfc"]
+    assert (dest_dir / "Game (USA).sfc").read_bytes() == b"old"
+    assert not cfg.paths.state_dir.exists()
+    assert not cfg.paths.effective_temp_dir.exists()
+    assert not cfg.paths.bios_root.exists()
+
+
+def test_prepare_download_does_not_warn_for_another_disc_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    dest_dir = cfg.paths.roms_root / "psx"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "Game (Disc 1) (USA).bin").write_bytes(b"disc1")
+    other_disc = prepare_download(
+        make_target(system="psx", filename="Game (Disc 2) (USA).bin", size_bytes=16, title="Game"),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert not any(w.startswith("installed:") for w in other_disc.warnings)
+    same_disc = prepare_download(
+        make_target(system="psx", filename="Game (Disc 1) (Europe).bin", size_bytes=16, title="Game"),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert "installed:Game (Disc 1) (USA).bin" in same_disc.warnings
+
+
+def test_prepare_download_does_not_warn_for_unrelated_installed_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    dest_dir = cfg.paths.roms_root / "snes"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "Other Game (USA).sfc").write_bytes(b"other")
+    plan = prepare_download(
+        make_target(system="snes", filename="Game (USA).sfc", size_bytes=16, title="Game"),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert not any(w.startswith("installed:") for w in plan.warnings)
+
+
+def test_prepare_download_exact_collision_emits_only_collision_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    dest_dir = cfg.paths.roms_root / "snes"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "Game (Europe).sfc").write_bytes(b"other-region")
+    (dest_dir / "game (usa).SFC").write_bytes(b"old")
+    plan = prepare_download(
+        make_target(system="snes", filename="Game (USA).sfc", size_bytes=16, title="Game"),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert any(w.startswith("collision:") for w in plan.warnings)
+    assert not any(w.startswith("installed:") for w in plan.warnings)
+
+
+def test_prepare_download_missing_system_dir_is_safe_and_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    plan = prepare_download(
+        make_target(system="snes", filename="Game (USA).sfc", size_bytes=16, title="Game"),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert not any(w.startswith("installed:") for w in plan.warnings)
+    assert not cfg.paths.roms_root.exists()
+    assert not cfg.paths.state_dir.exists()
 
 
 def test_prepare_download_disk_usage_warning(

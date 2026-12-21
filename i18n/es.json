@@ -247,7 +247,8 @@
     "unknown_extension_confirm": "El archivo {filename} tiene una extensión desconocida; confirmá para continuar.",
     "replace_existing": "Se reemplazará el archivo existente {filename}.",
     "region_not_found": "Ningún candidato coincide con la región pedida {region}; se muestran todos los resultados.",
-    "size_unknown": "El tamaño del archivo es desconocido."
+    "size_unknown": "El tamaño del archivo es desconocido.",
+    "installed": "Ya está en la biblioteca: {filename}"
   },
   "keyboard": {
     "title": "Teclado",
@@ -372,6 +373,9 @@
       "subtitle": "Elegí la versión que querés descargar.",
       "index": "{pos} de {total}",
       "folder": "Carpeta"
+    },
+    "dat": {
+      "badge": "Verificado con DAT"
     },
     "keyboard": {
       "title": "Teclado en pantalla"

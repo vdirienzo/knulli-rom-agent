@@ -78,6 +78,8 @@ class RomCandidate:
     is_bundle: bool
     format: str | None
     score: float = 0.0
+    dat_verified: bool = False
+    dat_name: str | None = None
 
 
 @dataclass
@@ -687,6 +689,7 @@ class ToolContext:
     runner: Any
     dry_run: bool
     provenance: ProvenanceRegistry
+    dat_store: Any = None
 
 
 __all__ = [

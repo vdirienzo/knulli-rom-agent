@@ -56,6 +56,13 @@ def _fold(text: str) -> str:
     return stripped.casefold()
 
 
+def _is_verified_option(option: Any) -> bool:
+    value = getattr(option, "dat_verified", False)
+    if isinstance(value, str):
+        return value.strip().casefold() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def _clusters(text: str) -> list[tuple[int, int, str, int]]:
     """Split text into base+combining clusters with cell widths."""
     result: list[tuple[int, int, str, int]] = []
@@ -1285,7 +1292,15 @@ class TerminalUI:
             )
 
         for raw in details.warnings:
-            add(str(raw))
+            token = str(raw)
+            code, _sep, rest = token.partition(":")
+            if code == "installed":
+                filename = sanitize_untrusted(
+                    rest or details.filename or "?", max_len=120
+                )
+                add(self._t("warnings.installed", filename=filename))
+            else:
+                add(token)
         return warnings
 
     def _format_percent(self, value: float) -> str:
@@ -1442,12 +1457,18 @@ class TerminalUI:
             return activity_text
         if isinstance(progress, str):
             return sanitize_untrusted(progress, max_len=300)
+        stage = _get_field(progress, "stage", default=None)
+        search_progress = isinstance(stage, str) and stage.strip().casefold() == "search"
         downloaded = _to_int(
             _get_field(progress, "downloaded_bytes", "downloaded", default=0)
         ) or 0
         total = _to_int(
             _get_field(progress, "total_bytes", "total", default=None)
         )
+        if search_progress:
+            # Search progress reports item counts (done/total), not byte totals.
+            downloaded = 0
+            total = None
         speed = _get_field(progress, "speed_bps", "speed", default=0)
         try:
             speed_value = float(speed or 0)
@@ -1486,6 +1507,14 @@ class TerminalUI:
             parts.append(
                 self._t("progress.speed", speed=human_size(int(speed_value)))
             )
+        if percent is not None and not downloaded:
+            try:
+                percent_value = int(float(percent))
+            except (TypeError, ValueError):
+                percent_value = None
+            if percent_value is not None:
+                percent_value = max(0, min(100, percent_value))
+                parts.append(self._t("progress.percent", percent=percent_value))
         return sanitize_untrusted("  ".join(parts), max_len=300)
 
     def show_progress(self, progress_or_text: Any) -> None:
@@ -2413,9 +2442,16 @@ class TerminalUI:
                 if option.size_bytes is not None
                 else self._t("history.size_unknown")
             )
+            title_text = sanitize_untrusted(option.title, max_len=200)
+            if _is_verified_option(option):
+                badge = sanitize_untrusted(
+                    self._t("canvas.dat.badge"), max_len=60
+                )
+                if badge:
+                    title_text = f"{badge} · {title_text}" if title_text else badge
             row = build_row(
                 str(option.index),
-                sanitize_untrusted(option.title, max_len=200),
+                title_text,
                 sanitize_untrusted(option.region, max_len=40),
                 size_text,
                 sanitize_untrusted(option.source, max_len=160),

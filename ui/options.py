@@ -22,6 +22,8 @@ class Option:
     source: str = ""
     filename: str = ""
     system: str = ""
+    dat_verified: bool = False
+    dat_name: str = ""
 
     def __post_init__(self) -> None:
         try:
@@ -40,6 +42,16 @@ class Option:
                 self.size_bytes = int(self.size_bytes)
             except (TypeError, ValueError):
                 self.size_bytes = None
+        if isinstance(self.dat_verified, str):
+            self.dat_verified = self.dat_verified.strip().casefold() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+        else:
+            self.dat_verified = bool(self.dat_verified)
+        self.dat_name = str(self.dat_name or "")
 
 
 def _get_field(obj: Any, *names: str, default: Any = None) -> Any:
@@ -67,6 +79,8 @@ def make_option(item: Any, index: int | None = None) -> Option:
                 source=item.source,
                 filename=item.filename,
                 system=item.system,
+                dat_verified=item.dat_verified,
+                dat_name=item.dat_name,
             )
         return item
     raw_index = _get_field(item, "index", default=index if index is not None else 1)
@@ -91,6 +105,8 @@ def make_option(item: Any, index: int | None = None) -> Option:
     )
     if not source:
         source = filename
+    dat_verified = _get_field(item, "dat_verified", default=False)
+    dat_name = _get_field(item, "dat_name", default="")
     try:
         parsed_index = int(raw_index)
     except (TypeError, ValueError):
@@ -105,6 +121,8 @@ def make_option(item: Any, index: int | None = None) -> Option:
         source=str(source or ""),
         filename=str(filename or ""),
         system=str(system or ""),
+        dat_verified=dat_verified,
+        dat_name=str(dat_name or ""),
     )
 
 

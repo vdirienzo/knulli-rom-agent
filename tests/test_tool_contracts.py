@@ -39,12 +39,26 @@ EXPECTED_TOOLS = [
 
 
 class FakeRunner:
+    def __init__(self) -> None:
+        self.events = []
+
     def run(self, kind, work, **kwargs):
         from core.worker import OperationResult
 
         cancel = SimpleNamespace(is_set=lambda: False, wait=lambda timeout: False)
+
+        def emit(stage, payload=None):
+            event_payload = dict(payload or {})
+            self.events.append((stage, event_payload))
+            on_event = kwargs.get("on_event")
+            if callable(on_event):
+                try:
+                    on_event(SimpleNamespace(op_id="op", stage=stage, payload=event_payload))
+                except Exception:
+                    pass
+
         try:
-            value = work(lambda stage, payload=None: None, cancel)
+            value = work(emit, cancel)
         except BaseException as exc:
             return OperationResult("op", "error", error=exc)
         return OperationResult("op", "ok", value=value)
@@ -191,12 +205,34 @@ def test_search_roms_pending_and_cancel(tmp_path: Path, monkeypatch) -> None:
         warnings=[],
     )
     calls = []
+    received: dict[str, object] = {}
 
-    def fake_search(query, system, region, cfg, systems, provider=None, *, max_results=None, cancel=None):
+    def fake_search(
+        query,
+        system,
+        region,
+        cfg,
+        systems,
+        provider=None,
+        *,
+        max_results=None,
+        cancel=None,
+        dat_store=None,
+        progress=None,
+    ):
         calls.append((query, system, region, max_results))
+        received["dat_store"] = dat_store
+        received["progress"] = progress
+        assert callable(progress)
+        progress(1, 4)
+        progress(3, 0)
+        progress(9, 4)
+        progress(-2, 4)
         return result
 
     monkeypatch.setattr(search_module, "search_roms", fake_search)
+    sentinel_store = object()
+    ctx.dat_store = sentinel_store
     response = registry["search_roms"](query="mario", system="snes")
     assert response["provider"] == "archive_org"
     assert response["count"] == min(ctx.cfg.ui.max_results, len(candidates))
@@ -207,12 +243,216 @@ def test_search_roms_pending_and_cancel(tmp_path: Path, monkeypatch) -> None:
     assert pending["count"] == 2
     assert pending["local_files"] == []
     assert calls[0][3] == ctx.cfg.search.max_candidates
+    assert received["dat_store"] is sentinel_store
+    assert callable(received["progress"])
+    events = list(ctx.runner.events)
+    assert events[0] == ("search", {"stage": "search", "query": "mario"})
+    progress_payloads = [payload for stage, payload in events if stage == "search" and "done" in payload]
+    assert progress_payloads == [
+        {"stage": "search", "done": 1, "total": 4, "percent": 25},
+        {"stage": "search", "done": 3, "total": 0, "percent": 0},
+        {"stage": "search", "done": 9, "total": 4, "percent": 100},
+        {"stage": "search", "done": -2, "total": 4, "percent": 0},
+    ]
 
     cancelled = SearchResult(query="mario", system="snes", region=None, provider="archive_org", candidates=[], warnings=["cancelled"])
     monkeypatch.setattr(search_module, "search_roms", lambda *a, **k: cancelled)
     response = registry["search_roms"](query="mario")
     assert response == {"error": "cancelled", "hint": "The search was cancelled. Ask the user what to do next."}
     assert len(ctx.provenance.get_pending()) == 2
+
+
+def test_search_roms_handler_keeps_legacy_search_signature_compatible(tmp_path: Path, monkeypatch) -> None:
+    import tools.search as search_module
+
+    ctx, registry, _ = _setup(tmp_path)
+    result = SearchResult(
+        query="mario",
+        system="snes",
+        region=None,
+        provider="archive_org",
+        candidates=[_candidate(1)],
+        truncated=False,
+        warnings=[],
+    )
+    calls = []
+
+    def legacy_search(query, system, region, cfg, systems, provider=None, *, max_results=None, cancel=None):
+        calls.append((query, system, region, max_results))
+        return result
+
+    monkeypatch.setattr(search_module, "search_roms", legacy_search)
+    response = registry["search_roms"](query="mario", system="snes")
+    assert "error" not in response
+    assert response["count"] == 1
+    assert calls == [("mario", "snes", None, ctx.cfg.search.max_candidates)]
+
+
+def test_format_options_copies_dat_verification_fields() -> None:
+    from core.app import _format_options
+    from ui.options import Option
+
+    verified = _candidate(1)
+    verified.dat_verified = True
+    verified.dat_name = "Super Mario World (USA)"
+    option = _format_options([verified], 3, Option)[0]
+    assert option.dat_verified is True
+    assert option.dat_name == "Super Mario World (USA)"
+    plain = _candidate(2)
+    fallback_plain = _format_options([plain], 3, Option)[0]
+    assert fallback_plain.dat_verified is False
+    assert fallback_plain.dat_name == ""
+
+    class RejectingOption:
+        def __init__(self, **kwargs):
+            raise TypeError("fallback")
+
+    fallback = _format_options([verified], 1, RejectingOption)[0]
+    assert fallback.dat_verified is True
+    assert fallback.dat_name == "Super Mario World (USA)"
+
+
+class _MinimalUI:
+    def __init__(self) -> None:
+        self.transcripts: list[str] = []
+
+    def print_transcript(self, text: str) -> None:
+        self.transcripts.append(text)
+
+    def run_prompt(self):
+        return None
+
+
+def _runtime_cfg(tmp_path: Path):
+    cfg = load_config(
+        PROJECT_ROOT / "config.yaml",
+        overrides=ConfigOverrides(
+            roms_root=str(tmp_path / "roms"),
+            state_dir=str(tmp_path / "state"),
+        ),
+    )
+    return replace(cfg, paths=replace(cfg.paths, bios_root=tmp_path / "bios"))
+
+
+def test_runtime_wires_dat_store_and_reusable_provider_in_dry_run(tmp_path: Path, monkeypatch) -> None:
+    import core.app as app_module
+    import tools as tools_module
+    from tools.dats import DatStore
+    from tools.search import ArchiveOrgProvider
+
+    cfg = _runtime_cfg(tmp_path)
+    cfg = replace(cfg, search=replace(cfg.search, dats_enabled=False, dats_refresh_days=7))
+    captured: dict[str, object] = {}
+    real_build = tools_module.build_tool_registry
+
+    def spy(ctx):
+        captured["ctx"] = ctx
+        registry = real_build(ctx)
+        captured["registry"] = registry
+        return registry
+
+    monkeypatch.setattr(tools_module, "build_tool_registry", spy)
+    http_calls: list[str] = []
+
+    def fake_http_get_json(url, **kwargs):
+        http_calls.append(url)
+        return {"response": {"docs": [], "rows": 50, "numFound": 0}}
+
+    deps = {
+        "ui": _MinimalUI(),
+        "client": object(),
+        "runner": FakeRunner(),
+        "http_get_json": fake_http_get_json,
+    }
+    code = app_module.run_app(cfg, deps, dry_run=True)
+    assert code == 0
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "roms").exists()
+    assert not (tmp_path / "bios").exists()
+    ctx = captured["ctx"]
+    store = ctx.dat_store
+    assert isinstance(store, DatStore)
+    assert store.state_dir == cfg.paths.state_dir
+    assert store.enabled is False
+    assert store.refresh_days == 7
+    assert store.read_only is True
+    provider = ctx.search_provider
+    assert isinstance(provider, ArchiveOrgProvider)
+    assert http_calls == []
+
+    registry = captured["registry"]
+    first = registry["search_roms"](query="mario", system="snes")
+    second = registry["search_roms"](query="mario", system="snes")
+    assert "error" not in first and "error" not in second
+    assert ctx.search_provider is provider
+    assert len(http_calls) == 2
+    assert all(url == "https://archive.org/advancedsearch.php" for url in http_calls)
+    assert not (tmp_path / "state").exists()
+
+
+def test_runtime_keeps_injected_provider_and_dat_store(tmp_path: Path, monkeypatch) -> None:
+    import core.app as app_module
+    import tools as tools_module
+
+    cfg = _runtime_cfg(tmp_path)
+    captured: dict[str, object] = {}
+    real_build = tools_module.build_tool_registry
+
+    def spy(ctx):
+        captured["ctx"] = ctx
+        return real_build(ctx)
+
+    monkeypatch.setattr(tools_module, "build_tool_registry", spy)
+    fake_provider = object()
+    sentinel_store = object()
+
+    def fail_http_get_json(*args, **kwargs):
+        raise AssertionError("injected provider must be used")
+
+    deps = {
+        "ui": _MinimalUI(),
+        "client": object(),
+        "runner": FakeRunner(),
+        "search_provider": fake_provider,
+        "dat_store": sentinel_store,
+        "http_get_json": fail_http_get_json,
+    }
+    code = app_module.run_app(cfg, deps, dry_run=True)
+    assert code == 0
+    ctx = captured["ctx"]
+    assert ctx.search_provider is fake_provider
+    assert ctx.dat_store is sentinel_store
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "roms").exists()
+
+
+def test_runtime_default_provider_construction_does_no_network(tmp_path: Path, monkeypatch) -> None:
+    import core.app as app_module
+    import tools as tools_module
+    from tools.search import ArchiveOrgProvider
+
+    cfg = _runtime_cfg(tmp_path)
+    captured: dict[str, object] = {}
+    real_build = tools_module.build_tool_registry
+
+    def spy(ctx):
+        captured["ctx"] = ctx
+        return real_build(ctx)
+
+    monkeypatch.setattr(tools_module, "build_tool_registry", spy)
+    deps = {
+        "ui": _MinimalUI(),
+        "client": object(),
+        "runner": FakeRunner(),
+    }
+    code = app_module.run_app(cfg, deps, dry_run=True)
+    assert code == 0
+    ctx = captured["ctx"]
+    assert isinstance(ctx.search_provider, ArchiveOrgProvider)
+    assert ctx.search_provider._http_get_json is not None
+    assert ctx.dat_store.read_only is True
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "roms").exists()
 
 
 def test_select_candidate_confirms_without_download_and_reuses_approval(tmp_path: Path, monkeypatch) -> None:

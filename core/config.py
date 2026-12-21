@@ -452,6 +452,9 @@ class SearchConfig:
     cache_ttl_s: int = 3600
     timeout_s: int = 20
     retries: int = 2
+    metadata_workers: int = 4
+    dats_enabled: bool = True
+    dats_refresh_days: int = 30
 
 
 @dataclass(frozen=True)
@@ -908,6 +911,9 @@ def _build_config(
             "cache_ttl_s",
             "timeout_s",
             "retries",
+            "metadata_workers",
+            "dats_enabled",
+            "dats_refresh_days",
         ),
         positions,
         source,
@@ -928,6 +934,9 @@ def _build_config(
         cache_ttl_s=_int(search_raw.get("cache_ttl_s", SearchConfig.cache_ttl_s), source, positions, ("search", "cache_ttl_s"), 1, 86400),
         timeout_s=_int(search_raw.get("timeout_s", SearchConfig.timeout_s), source, positions, ("search", "timeout_s"), 5, 120),
         retries=_int(search_raw.get("retries", SearchConfig.retries), source, positions, ("search", "retries"), 0, 5),
+        metadata_workers=_int(search_raw.get("metadata_workers", SearchConfig.metadata_workers), source, positions, ("search", "metadata_workers"), 1, 8),
+        dats_enabled=_bool(search_raw.get("dats_enabled", SearchConfig.dats_enabled), source, positions, ("search", "dats_enabled")),
+        dats_refresh_days=_int(search_raw.get("dats_refresh_days", SearchConfig.dats_refresh_days), source, positions, ("search", "dats_refresh_days"), 1, 365),
     )
 
     download_raw = _section(

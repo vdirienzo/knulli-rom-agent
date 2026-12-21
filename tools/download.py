@@ -1552,6 +1552,58 @@ def _allowed_system_extensions(info: SystemInfo) -> set[str]:
     return allowed_system_extensions(info)
 
 
+def _installed_title_match(
+    dest_dir: str | os.PathLike[str], filename: str
+) -> str | None:
+    """Return an installed entry with the same normalized title key, if any."""
+    if not isinstance(filename, str) or not filename:
+        return None
+    from tools.dats import library_title_key
+
+    candidate_key = library_title_key(filename)
+    if not candidate_key:
+        return None
+    candidate_folded = filename.casefold()
+    try:
+        with os.scandir(dest_dir) as iterator:
+            names = [entry.name for entry in iterator]
+    except OSError:
+        return None
+    for name in names:
+        if not isinstance(name, str) or not name:
+            continue
+        if name.startswith("."):
+            continue
+        folded = name.casefold()
+        if folded == candidate_folded:
+            continue
+        if folded.endswith(".part") or folded.endswith(".meta"):
+            continue
+        if folded.endswith(
+            (
+                ".srm",
+                ".sav",
+                ".state",
+                ".auto",
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".xml",
+                ".txt",
+                ".log",
+                ".cfg",
+                ".ini",
+            )
+        ):
+            continue
+        if library_title_key(name) != candidate_key:
+            continue
+        cleaned = sanitize_untrusted(name, max_len=120)
+        if cleaned:
+            return cleaned
+    return None
+
+
 def prepare_download(
     target: CanonicalTarget,
     *,
@@ -1614,6 +1666,10 @@ def prepare_download(
     existing = find_existing(dest_dir, safe_filename)
     if existing is not None:
         warnings.append(f"collision:{safe_filename}:{dest_dir}")
+    else:
+        installed = _installed_title_match(dest_dir, safe_filename)
+        if installed:
+            warnings.append(f"installed:{installed}")
 
     m3u_path: Path | None = None
     if info.disc_support or suffix == "m3u":

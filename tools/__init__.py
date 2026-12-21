@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -383,15 +384,56 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
 
     def work(emit: Callable[[str, dict], None], cancel: Any) -> Any:
         emit("search", {"stage": "search", "query": query})
+
+        def progress(done: Any, total: Any) -> None:
+            try:
+                done_int = int(done)
+            except (TypeError, ValueError):
+                done_int = 0
+            try:
+                total_int = int(total)
+            except (TypeError, ValueError):
+                total_int = 0
+            if total_int <= 0:
+                percent = 0
+            else:
+                percent = max(0, min(100, int(done_int * 100 / total_int)))
+            emit(
+                "search",
+                {
+                    "stage": "search",
+                    "done": done_int,
+                    "total": total_int,
+                    "percent": percent,
+                },
+            )
+
+        kwargs: dict[str, Any] = {
+            "provider": provider,
+            "max_results": max_candidates,
+            "cancel": cancel,
+        }
+        try:
+            signature = inspect.signature(run_search)
+        except (TypeError, ValueError):
+            signature = None
+        if signature is not None:
+            parameters = signature.parameters
+            accepts_var_kw = any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            )
+            if "dat_store" in parameters or accepts_var_kw:
+                kwargs["dat_store"] = getattr(ctx, "dat_store", None)
+            if "progress" in parameters or accepts_var_kw:
+                kwargs["progress"] = progress
         result = run_search(
             query,
             system,
             region,
             cfg,
             ctx.systems,
-            provider=provider,
-            max_results=max_candidates,
-            cancel=cancel,
+            **kwargs,
         )
         if cancel is not None and hasattr(cancel, "is_set") and cancel.is_set():
             cancelled["flag"] = True

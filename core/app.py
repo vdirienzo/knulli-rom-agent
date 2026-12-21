@@ -637,6 +637,17 @@ def _register_local_paths(text: str, provenance: Any, turn_id: str) -> None:
 def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
     options: list[Any] = []
     for index, candidate in enumerate(pending[:limit], start=1):
+        raw_verified = getattr(candidate, "dat_verified", False)
+        if isinstance(raw_verified, str):
+            dat_verified = raw_verified.strip().casefold() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+        else:
+            dat_verified = bool(raw_verified)
+        dat_name = str(getattr(candidate, "dat_name", None) or "")
         try:
             option = Option(
                 index=index,
@@ -646,6 +657,8 @@ def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
                 source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
                 filename=str(getattr(candidate, "filename", "") or ""),
                 system=str(getattr(candidate, "system", "") or ""),
+                dat_verified=dat_verified,
+                dat_name=dat_name,
             )
         except Exception:
             option = SimpleNamespace(
@@ -656,6 +669,8 @@ def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
                 source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
                 filename=str(getattr(candidate, "filename", "") or ""),
                 system=str(getattr(candidate, "system", "") or ""),
+                dat_verified=dat_verified,
+                dat_name=dat_name,
             )
         options.append(option)
     return options
@@ -1530,6 +1545,28 @@ def run_app(
         provenance = _dep(deps, "provenance", None)
         if provenance is None:
             provenance = ProvenanceRegistry(uuid.uuid4().hex[:12], max_candidates=cfg.search.max_candidates)
+        search_provider = _dep(deps, "search_provider", _dep(deps, "provider", None))
+        if search_provider is None:
+            from tools.search import ArchiveOrgProvider
+
+            http_get_json = _dep(deps, "http_get_json", None)
+            if http_get_json is not None:
+                search_provider = ArchiveOrgProvider(http_get_json=http_get_json)
+            else:
+                search_provider = ArchiveOrgProvider()
+        dat_store = _dep(deps, "dat_store", None)
+        if dat_store is None:
+            from tools.search import ArchiveOrgProvider
+
+            if isinstance(search_provider, ArchiveOrgProvider):
+                from tools.dats import DatStore
+
+                dat_store = DatStore(
+                    cfg.paths.state_dir,
+                    enabled=cfg.search.dats_enabled,
+                    refresh_days=cfg.search.dats_refresh_days,
+                    read_only=dry_run,
+                )
         ctx = ToolContext(
             cfg=cfg,
             systems=systems_local,
@@ -1538,17 +1575,12 @@ def run_app(
             runner=proxy,
             dry_run=dry_run,
             provenance=provenance,
+            dat_store=dat_store,
         )
         ctx.keywords = keywords
         ctx.turn_id = ""
         ctx.predictor = predictor
-        ctx.search_provider = _dep(deps, "search_provider", _dep(deps, "provider", None))
-        if ctx.search_provider is None:
-            http_get_json = _dep(deps, "http_get_json", None)
-            if http_get_json is not None:
-                from tools.search import ArchiveOrgProvider
-
-                ctx.search_provider = ArchiveOrgProvider(http_get_json=http_get_json)
+        ctx.search_provider = search_provider
         registry = build_tool_registry(ctx)
         agent = Agent(client, registry, ctx) if client is not None else None
         command_registry = CommandRegistry()

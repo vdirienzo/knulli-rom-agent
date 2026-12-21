@@ -1692,6 +1692,13 @@ def _option_value(option: Any, name: str, default: Any = "") -> Any:
     return getattr(option, name, default)
 
 
+def _option_verified(option: Any) -> bool:
+    value = _option_value(option, "dat_verified", False)
+    if isinstance(value, str):
+        return value.strip().casefold() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def _format_meta(canvas: Canvas, option: Any, translator: Any) -> str:
     region = sanitize_untrusted(str(_option_value(option, "region", "") or ""), max_len=40)
     size_bytes = _option_value(option, "size_bytes", None)
@@ -1709,6 +1716,12 @@ def _format_meta(canvas: Canvas, option: Any, translator: Any) -> str:
         if "." in base:
             extension = "." + base.rsplit(".", 1)[-1].lower()
     parts = [part for part in (region or "—", size_text, extension) if part]
+    if _option_verified(option):
+        badge = sanitize_untrusted(
+            str(translator.t("canvas.dat.badge")), max_len=60
+        )
+        if badge:
+            parts.insert(0, badge)
     return " · ".join(parts)
 
 
@@ -1788,9 +1801,14 @@ def draw_selection(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> No
             theme.bg if selected else theme.cyan,
             "bold",
         )
-        title_text = sanitize_untrusted(
-            str(_option_value(option, "title", "") or ""), max_len=300
-        )
+        card_title = _option_value(option, "title", "") or ""
+        if _option_verified(option):
+            canonical_title = str(
+                _option_value(option, "dat_name", "") or ""
+            ).strip()
+            if canonical_title:
+                card_title = canonical_title
+        title_text = sanitize_untrusted(str(card_title), max_len=300)
         title_text = fit_text(canvas, title_text, "bold", list_w - 64)
         canvas.draw_text(
             list_x + 52,
@@ -1974,8 +1992,19 @@ def _draw_system_panel(
     source = sanitize_untrusted(
         str(_option_value(option, "source", "") or ""), max_len=120
     )
+    if _option_verified(option):
+        badge = sanitize_untrusted(
+            str(translator.t("canvas.dat.badge")), max_len=60
+        )
+        if badge:
+            source = f"{badge} · {source}" if source else badge
 
-    def draw_field(label_key: str, value: str, value_font: str = "small") -> None:
+    def draw_field(
+        label_key: str,
+        value: str,
+        value_font: str = "small",
+        max_wrap_lines: int | None = None,
+    ) -> None:
         nonlocal cursor_y
         if cursor_y + 18 > y + h - 8:
             return
@@ -1985,6 +2014,8 @@ def _draw_system_panel(
         available = y + h - 8 - cursor_y
         line_h = NORMAL_LH if value_font == "normal" else SMALL_LH
         max_lines = max(1, available // line_h)
+        if max_wrap_lines is not None:
+            max_lines = max(1, min(max_lines, max_wrap_lines))
         lines = wrap_text(canvas, value or "—", value_font, inner_w, max_lines=max_lines)
         for line in lines:
             if cursor_y + line_h > y + h - 6:
@@ -2204,8 +2235,14 @@ def _progress_values(activity: Any, progress: Any) -> dict[str, Any]:
         except (TypeError, ValueError):
             return None
 
-    downloaded = as_int(field(progress, "downloaded_bytes", "downloaded")) or 0
-    total = as_int(field(progress, "total_bytes", "total"))
+    stage = field(progress, "stage")
+    if isinstance(stage, str) and stage.strip().casefold() == "search":
+        # Search progress reports item counts (done/total), not byte totals.
+        downloaded = 0
+        total = None
+    else:
+        downloaded = as_int(field(progress, "downloaded_bytes", "downloaded")) or 0
+        total = as_int(field(progress, "total_bytes", "total"))
     if total is not None and total <= 0:
         total = None
     speed_raw = field(progress, "speed_bps", "speed")

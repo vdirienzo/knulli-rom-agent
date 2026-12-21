@@ -1333,6 +1333,12 @@ class SdlUI:
                     )
                 )
                 covered.add(code)
+            elif code == "installed":
+                filename = sanitize_untrusted(
+                    rest or str(getattr(details, "filename", "") or "") or "?",
+                    max_len=120,
+                )
+                add(self._t("warnings.installed", filename=filename))
             else:
                 add(token)
         return warnings

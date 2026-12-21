@@ -1,0 +1,319 @@
+{
+  "schema_version": 1,
+  "source_ref": "2e90a30e1d9c97d254d4a8cf1a73c0c92a33c6d8",
+  "source_base": "https://raw.githubusercontent.com/libretro/libretro-database/",
+  "systems": {
+    "3do": {
+      "path": "metadat/redump/The 3DO Company - 3DO.dat",
+      "kind": "redump"
+    },
+    "advision": {
+      "path": "metadat/no-intro/Entex - Adventure Vision.dat",
+      "kind": "no-intro"
+    },
+    "amiga": {
+      "path": "metadat/no-intro/Commodore - Amiga.dat",
+      "kind": "no-intro"
+    },
+    "amiga500": {
+      "path": "metadat/no-intro/Commodore - Amiga.dat",
+      "kind": "no-intro"
+    },
+    "amiga1200": {
+      "path": "metadat/no-intro/Commodore - Amiga.dat",
+      "kind": "no-intro"
+    },
+    "amigacd32": {
+      "path": "metadat/redump/Commodore - CD32.dat",
+      "kind": "redump"
+    },
+    "amigacdtv": {
+      "path": "metadat/redump/Commodore - CDTV.dat",
+      "kind": "redump"
+    },
+    "arcadia": {
+      "path": "metadat/no-intro/Emerson - Arcadia 2001.dat",
+      "kind": "no-intro"
+    },
+    "arduboy": {
+      "path": "metadat/no-intro/Arduboy Inc - Arduboy.dat",
+      "kind": "no-intro"
+    },
+    "atari2600": {
+      "path": "metadat/no-intro/Atari - 2600.dat",
+      "kind": "no-intro"
+    },
+    "atari5200": {
+      "path": "metadat/no-intro/Atari - 5200.dat",
+      "kind": "no-intro"
+    },
+    "atari7800": {
+      "path": "metadat/no-intro/Atari - 7800.dat",
+      "kind": "no-intro"
+    },
+    "atari800": {
+      "path": "metadat/no-intro/Atari - 8-bit Family.dat",
+      "kind": "no-intro"
+    },
+    "atarist": {
+      "path": "metadat/no-intro/Atari - ST.dat",
+      "kind": "no-intro"
+    },
+    "c20": {
+      "path": "metadat/no-intro/Commodore - VIC-20.dat",
+      "kind": "no-intro"
+    },
+    "c64": {
+      "path": "metadat/no-intro/Commodore - 64.dat",
+      "kind": "no-intro"
+    },
+    "cdi": {
+      "path": "metadat/redump/Philips - CD-i.dat",
+      "kind": "redump"
+    },
+    "channelf": {
+      "path": "metadat/no-intro/Fairchild - Channel F.dat",
+      "kind": "no-intro"
+    },
+    "colecovision": {
+      "path": "metadat/no-intro/Coleco - ColecoVision.dat",
+      "kind": "no-intro"
+    },
+    "cplus4": {
+      "path": "metadat/no-intro/Commodore - Plus-4.dat",
+      "kind": "no-intro"
+    },
+    "crvision": {
+      "path": "metadat/no-intro/VTech - CreatiVision.dat",
+      "kind": "no-intro"
+    },
+    "dreamcast": {
+      "path": "metadat/redump/Sega - Dreamcast.dat",
+      "kind": "redump"
+    },
+    "fds": {
+      "path": "metadat/no-intro/Nintendo - Family Computer Disk System.dat",
+      "kind": "no-intro"
+    },
+    "fmtowns": {
+      "path": "metadat/redump/Fujitsu - FM Towns.dat",
+      "kind": "redump"
+    },
+    "gamecom": {
+      "path": "metadat/no-intro/Tiger - Game.com.dat",
+      "kind": "no-intro"
+    },
+    "gamegear": {
+      "path": "metadat/no-intro/Sega - Game Gear.dat",
+      "kind": "no-intro"
+    },
+    "gb": {
+      "path": "metadat/no-intro/Nintendo - Game Boy.dat",
+      "kind": "no-intro"
+    },
+    "gba": {
+      "path": "metadat/no-intro/Nintendo - Game Boy Advance.dat",
+      "kind": "no-intro"
+    },
+    "gbc": {
+      "path": "metadat/no-intro/Nintendo - Game Boy Color.dat",
+      "kind": "no-intro"
+    },
+    "gmaster": {
+      "path": "metadat/no-intro/Hartung - Game Master.dat",
+      "kind": "no-intro"
+    },
+    "gp32": {
+      "path": "metadat/no-intro/GamePark - GP32.dat",
+      "kind": "no-intro"
+    },
+    "intellivision": {
+      "path": "metadat/no-intro/Mattel - Intellivision.dat",
+      "kind": "no-intro"
+    },
+    "jaguar": {
+      "path": "metadat/no-intro/Atari - Jaguar.dat",
+      "kind": "no-intro"
+    },
+    "jaguarcd": {
+      "path": "metadat/redump/Atari - Jaguar CD.dat",
+      "kind": "redump"
+    },
+    "lynx": {
+      "path": "metadat/no-intro/Atari - Lynx.dat",
+      "kind": "no-intro"
+    },
+    "mastersystem": {
+      "path": "metadat/no-intro/Sega - Master System - Mark III.dat",
+      "kind": "no-intro"
+    },
+    "megadrive": {
+      "path": "metadat/no-intro/Sega - Mega Drive - Genesis.dat",
+      "kind": "no-intro"
+    },
+    "msx": {
+      "path": "metadat/no-intro/Microsoft - MSX.dat",
+      "kind": "no-intro"
+    },
+    "msx1": {
+      "path": "metadat/no-intro/Microsoft - MSX.dat",
+      "kind": "no-intro"
+    },
+    "msx2": {
+      "path": "metadat/no-intro/Microsoft - MSX2.dat",
+      "kind": "no-intro"
+    },
+    "msx2+": {
+      "path": "metadat/no-intro/Microsoft - MSX2.dat",
+      "kind": "no-intro"
+    },
+    "n64": {
+      "path": "metadat/no-intro/Nintendo - Nintendo 64.dat",
+      "kind": "no-intro"
+    },
+    "n64dd": {
+      "path": "metadat/no-intro/Nintendo - Nintendo 64DD.dat",
+      "kind": "no-intro"
+    },
+    "nds": {
+      "path": "metadat/no-intro/Nintendo - Nintendo DS.dat",
+      "kind": "no-intro"
+    },
+    "neogeocd": {
+      "path": "metadat/redump/SNK - Neo Geo CD.dat",
+      "kind": "redump"
+    },
+    "nes": {
+      "path": "metadat/no-intro/Nintendo - Nintendo Entertainment System.dat",
+      "kind": "no-intro"
+    },
+    "ngp": {
+      "path": "metadat/no-intro/SNK - Neo Geo Pocket.dat",
+      "kind": "no-intro"
+    },
+    "ngpc": {
+      "path": "metadat/no-intro/SNK - Neo Geo Pocket Color.dat",
+      "kind": "no-intro"
+    },
+    "o2em": {
+      "path": "metadat/no-intro/Magnavox - Odyssey2.dat",
+      "kind": "no-intro"
+    },
+    "pc98": {
+      "path": "metadat/redump/NEC - PC-98.dat",
+      "kind": "redump"
+    },
+    "pcengine": {
+      "path": "metadat/no-intro/NEC - PC Engine - TurboGrafx 16.dat",
+      "kind": "no-intro"
+    },
+    "pcenginecd": {
+      "path": "metadat/redump/NEC - PC Engine CD - TurboGrafx-CD.dat",
+      "kind": "redump"
+    },
+    "pico": {
+      "path": "metadat/no-intro/Sega - PICO.dat",
+      "kind": "no-intro"
+    },
+    "pokemini": {
+      "path": "metadat/no-intro/Nintendo - Pokemon Mini.dat",
+      "kind": "no-intro"
+    },
+    "psp": {
+      "path": "metadat/redump/Sony - PlayStation Portable.dat",
+      "kind": "redump"
+    },
+    "psx": {
+      "path": "metadat/redump/Sony - PlayStation.dat",
+      "kind": "redump"
+    },
+    "pv1000": {
+      "path": "metadat/no-intro/Casio - PV-1000.dat",
+      "kind": "no-intro"
+    },
+    "satellaview": {
+      "path": "metadat/no-intro/Nintendo - Satellaview.dat",
+      "kind": "no-intro"
+    },
+    "saturn": {
+      "path": "metadat/redump/Sega - Saturn.dat",
+      "kind": "redump"
+    },
+    "scv": {
+      "path": "metadat/no-intro/Epoch - Super Cassette Vision.dat",
+      "kind": "no-intro"
+    },
+    "sega32x": {
+      "path": "metadat/no-intro/Sega - 32X.dat",
+      "kind": "no-intro"
+    },
+    "segacd": {
+      "path": "metadat/redump/Sega - Mega-CD - Sega CD.dat",
+      "kind": "redump"
+    },
+    "sg1000": {
+      "path": "metadat/no-intro/Sega - SG-1000.dat",
+      "kind": "no-intro"
+    },
+    "snes": {
+      "path": "metadat/no-intro/Nintendo - Super Nintendo Entertainment System.dat",
+      "kind": "no-intro"
+    },
+    "sufami": {
+      "path": "metadat/no-intro/Nintendo - Sufami Turbo.dat",
+      "kind": "no-intro"
+    },
+    "supergrafx": {
+      "path": "metadat/no-intro/NEC - PC Engine SuperGrafx.dat",
+      "kind": "no-intro"
+    },
+    "supervision": {
+      "path": "metadat/no-intro/Watara - Supervision.dat",
+      "kind": "no-intro"
+    },
+    "supracan": {
+      "path": "metadat/no-intro/Funtech - Super Acan.dat",
+      "kind": "no-intro"
+    },
+    "vc4000": {
+      "path": "metadat/no-intro/Interton - VC 4000.dat",
+      "kind": "no-intro"
+    },
+    "vectrex": {
+      "path": "metadat/no-intro/GCE - Vectrex.dat",
+      "kind": "no-intro"
+    },
+    "videopacplus": {
+      "path": "metadat/no-intro/Philips - Videopac+.dat",
+      "kind": "no-intro"
+    },
+    "virtualboy": {
+      "path": "metadat/no-intro/Nintendo - Virtual Boy.dat",
+      "kind": "no-intro"
+    },
+    "vsmile": {
+      "path": "metadat/no-intro/VTech - V.Smile.dat",
+      "kind": "no-intro"
+    },
+    "wswan": {
+      "path": "metadat/no-intro/Bandai - WonderSwan.dat",
+      "kind": "no-intro"
+    },
+    "wswanc": {
+      "path": "metadat/no-intro/Bandai - WonderSwan Color.dat",
+      "kind": "no-intro"
+    },
+    "x1": {
+      "path": "metadat/no-intro/Sharp - X1.dat",
+      "kind": "no-intro"
+    },
+    "x68000": {
+      "path": "metadat/no-intro/Sharp - X68000.dat",
+      "kind": "no-intro"
+    },
+    "zxspectrum": {
+      "path": "metadat/no-intro/Sinclair - ZX Spectrum +3.dat",
+      "kind": "no-intro"
+    }
+  }
+}

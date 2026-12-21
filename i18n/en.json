@@ -247,7 +247,8 @@
     "unknown_extension_confirm": "The file {filename} has an unknown extension; confirm to continue.",
     "replace_existing": "An existing file {filename} will be replaced.",
     "region_not_found": "No candidates matched the requested region {region}; showing all results.",
-    "size_unknown": "The file size is unknown."
+    "size_unknown": "The file size is unknown.",
+    "installed": "Already in library: {filename}"
   },
   "keyboard": {
     "title": "Keyboard",
@@ -372,6 +373,9 @@
       "subtitle": "Choose the version you want to download.",
       "index": "{pos} of {total}",
       "folder": "Folder"
+    },
+    "dat": {
+      "badge": "DAT verified"
     },
     "keyboard": {
       "title": "On-screen keyboard"

@@ -172,6 +172,63 @@ def test_option_carries_system_from_candidates_and_app_format() -> None:
     assert Option(index=1, title="T", system="gba").system == "gba"
 
 
+def test_option_carries_dat_fields_from_kwargs_mappings_and_make_option() -> None:
+    default = Option(index=1, title="Plain")
+    assert default.dat_verified is False
+    assert default.dat_name == ""
+
+    verified = Option(
+        index=1,
+        title="Game",
+        dat_verified=True,
+        dat_name="Game (USA)",
+    )
+    assert verified.dat_verified is True
+    assert verified.dat_name == "Game (USA)"
+    assert Option(index=2, title="Str", dat_verified="true").dat_verified is True
+    assert Option(index=3, title="Str", dat_verified="false").dat_verified is False
+
+    mapped = make_option(
+        {
+            "title": "Mapped",
+            "system": "snes",
+            "dat_verified": True,
+            "dat_name": "Mapped (USA)",
+        }
+    )
+    assert mapped.dat_verified is True
+    assert mapped.dat_name == "Mapped (USA)"
+    assert make_option(
+        {
+            "title": "Unverified",
+            "dat_verified": "0",
+            "dat_name": None,
+        }
+    ).dat_verified is False
+
+    from_object = make_option(
+        SimpleNamespace(
+            title="Object",
+            system="snes",
+            dat_verified="on",
+            dat_name="Object (USA)",
+        )
+    )
+    assert from_object.dat_verified is True
+    assert from_object.dat_name == "Object (USA)"
+
+    copied = make_option(verified, index=7)
+    assert copied.index == 7
+    assert copied.dat_verified is True
+    assert copied.dat_name == "Game (USA)"
+
+    verified.dat_verified = True
+    verified.dat_name = "Game (Europe)"
+    recopied = make_option(verified, index=8)
+    assert recopied.dat_verified is True
+    assert recopied.dat_name == "Game (Europe)"
+
+
 def test_gamepad_and_physical_keyboard_mappings() -> None:
     assert sdl_module.controller_button_to_action(0) == "south"
     assert sdl_module.controller_button_to_action(1) == "east"
@@ -637,6 +694,45 @@ def test_selection_empty_and_show_candidates() -> None:
     assert ui.selection_active is True
 
 
+def test_verified_selection_shows_localized_badge_and_canonical_name() -> None:
+    for lang in ("en", "es"):
+        ui = make_ui(lang=lang)
+        verified = Option(
+            index=1,
+            title="Game Title",
+            region="USA",
+            size_bytes=1024,
+            source="archive_org",
+            filename="game.sfc",
+            system="snes",
+            dat_verified=True,
+            dat_name="Canonical Game Title",
+        )
+        plain = Option(
+            index=2,
+            title="Other Game",
+            region="USA",
+            size_bytes=2048,
+            source="archive_org",
+            filename="other.sfc",
+            system="snes",
+            dat_verified=False,
+            dat_name="Hidden Dat Name",
+        )
+        ui.open_selection([verified, plain], "Candidates")
+        badge = ui.translator.t("canvas.dat.badge")
+        joined = "\n".join(render(ui))
+        assert badge in joined
+        assert "Canonical Game Title" in joined
+        assert "Hidden Dat Name" not in joined
+
+    unverified_ui = make_ui()
+    unverified_ui.open_selection(sample_options(2), "Candidates")
+    unverified_joined = "\n".join(render(unverified_ui))
+    assert unverified_ui.translator.t("canvas.dat.badge") not in unverified_joined
+    assert "Canonical Game Title" not in unverified_joined
+
+
 def test_confirmation_accepts_with_east_or_enter_and_cancels_with_south() -> None:
     details = {
         "title": "Super Mario RPG (USA)",
@@ -735,6 +831,29 @@ def test_confirmation_localizes_raw_warning_tokens() -> None:
     assert "large_file:600" not in rendered
 
 
+def test_confirmation_localizes_installed_warning_token() -> None:
+    for lang in ("en", "es"):
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "New Game",
+                "filename": "New Game (USA).sfc",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["installed:Old Game (USA).sfc"],
+            }
+        )
+        expected = ui.translator.t(
+            "warnings.installed", filename="Old Game (USA).sfc"
+        )
+        warnings = ui._rendered_warnings
+        assert expected in warnings
+        assert not any("installed:" in item for item in warnings)
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert expected in rendered
+        assert "installed:" not in rendered
+
+
 def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
     calls: list[int] = []
     ui = make_ui()
@@ -780,6 +899,30 @@ def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
     assert ui.transcript[-1] == ("agent", "plain progress message")
     ui.show_progress(DownloadProgress("downloading", 512, 1024, 256, 2))
     assert "50%" in ui.transcript[-1][1]
+
+
+def test_busy_search_progress_payload_renders_percent_and_animates() -> None:
+    ui = make_ui()
+    progress = {"stage": "search", "done": 1, "total": 2, "percent": 50}
+    ui.set_busy("busy.searching", progress)
+    joined = "\n".join(render(ui))
+    assert "Searching..." in joined
+    assert ui.translator.t("progress.percent", percent=50) in joined
+    assert "0 B / 2 B" not in joined
+
+    c1 = Canvas(ui.width, ui.height)
+    c2 = Canvas(ui.width, ui.height)
+    render_ui(c1, ui, now=10.0)
+    render_ui(c2, ui, now=10.25)
+    assert _canvas_region(c1, 21, 181, 619, 199) != _canvas_region(
+        c2, 21, 181, 619, 199
+    )
+
+    ui_es = make_ui(lang="es")
+    ui_es.set_busy("busy.searching", progress)
+    es_joined = "\n".join(render(ui_es))
+    assert ui_es.translator.t("progress.percent", percent=50) in es_joined
+    assert ui_es.translator.t("busy.searching") in es_joined
 
 
 def _canvas_region(

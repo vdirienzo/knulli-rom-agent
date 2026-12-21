@@ -243,6 +243,48 @@ def test_fit_cell_pads_and_truncates_to_exact_cells() -> None:
     assert cell_len(fit_cell("e\u0301", 3)) == 3
 
 
+def test_option_dat_fields_normalize_and_propagate() -> None:
+    default = Option(index=1, title="Plain")
+    assert default.dat_verified is False
+    assert default.dat_name == ""
+
+    verified = Option(
+        index=1,
+        title="Game",
+        dat_verified=True,
+        dat_name="Game (USA)",
+    )
+    assert verified.dat_verified is True
+    assert verified.dat_name == "Game (USA)"
+    assert Option(index=2, title="Str", dat_verified="yes").dat_verified is True
+    assert Option(index=3, title="Str", dat_verified="no").dat_verified is False
+
+    mapped = make_option(
+        {
+            "title": "Mapped",
+            "system": "snes",
+            "dat_verified": True,
+            "dat_name": "Mapped (USA)",
+        }
+    )
+    assert mapped.dat_verified is True
+    assert mapped.dat_name == "Mapped (USA)"
+    assert make_option(
+        {"title": "Unverified", "dat_verified": "false", "dat_name": None}
+    ).dat_verified is False
+
+    copied = make_option(verified, index=9)
+    assert copied.index == 9
+    assert copied.dat_verified is True
+    assert copied.dat_name == "Game (USA)"
+
+    verified.dat_verified = True
+    verified.dat_name = "Game (Europe)"
+    recopied = make_option(verified, index=10)
+    assert recopied.dat_verified is True
+    assert recopied.dat_name == "Game (Europe)"
+
+
 # ----------------------------------------------------------------------
 # Geometry, rendering and sanitization
 # ----------------------------------------------------------------------
@@ -954,6 +996,45 @@ def test_selection_table_row_highlight_and_title_cells() -> None:
     assert "\x1b[7m" in styled
 
 
+def test_selection_verified_badge_and_geometry_all_sizes() -> None:
+    for width, height in ((64, 28), (60, 20), (40, 12)):
+        for lang in ("en", "es"):
+            ui, _console = make_ui(lang=lang, width=width, height=height)
+            verified = Option(
+                index=1,
+                title="Game",
+                region="USA",
+                size_bytes=1024,
+                source="archive",
+                filename="game.sfc",
+                dat_verified=True,
+                dat_name="Canonical Game",
+            )
+            plain = Option(
+                index=2,
+                title="Other",
+                region="USA",
+                size_bytes=2048,
+                source="archive",
+                filename="other.sfc",
+                dat_verified=False,
+                dat_name="Hidden Dat Name",
+            )
+            ui.open_selection([verified, plain], "Candidates")
+            lines = snapshot_lines(ui)
+            assert_widths(lines, width)
+            assert len(lines) <= height
+            text = snapshot_text(ui)
+            assert ui.translator.t("canvas.dat.badge") in text
+            assert "Hidden Dat Name" not in text
+
+    unverified_ui, _console = make_ui(width=64, height=28)
+    unverified_ui.open_selection(options(2), "Candidates")
+    assert unverified_ui.translator.t("canvas.dat.badge") not in snapshot_text(
+        unverified_ui
+    )
+
+
 # ----------------------------------------------------------------------
 # Confirmation modal
 # ----------------------------------------------------------------------
@@ -1202,6 +1283,32 @@ def test_disk_usage_warning_in_help_line_when_above_ninety() -> None:
     assert warning not in snapshot_text(ui)
 
 
+def test_confirmation_localizes_installed_warning_at_all_geometries() -> None:
+    filename = "Old Game (USA).sfc"
+    for lang in ("en", "es"):
+        for width, height in ((64, 28), (40, 12)):
+            ui, _console = make_ui(lang=lang, width=width, height=height)
+            details = ConfirmationDetails(
+                title="New Game",
+                filename="New Game (USA).sfc",
+                system="snes",
+                source="https://archive.org/x",
+                dest_dir="/userdata/roms/snes",
+                warnings=[f"installed:{filename}"],
+            )
+            ui.open_confirmation(details)
+            expected = ui.translator.t("warnings.installed", filename=filename)
+            warnings = ui._confirmation_warnings(ui.confirmation)
+            assert expected in warnings
+            assert not any("installed:" in item for item in warnings)
+            lines = snapshot_lines(ui)
+            assert_widths(lines, width)
+            assert len(lines) <= height
+            text = snapshot_text(ui)
+            assert expected in " ".join(text.split())
+            assert "installed:" not in text
+
+
 def test_confirmation_title_is_wrapped_not_truncated() -> None:
     title = " ".join(f"word{index}" for index in range(20)) + " FINALTOKEN"
     ui, _console = make_ui(width=40, height=12)
@@ -1302,6 +1409,31 @@ def test_show_progress_updates_busy_and_prints_when_idle() -> None:
     ui.clear_busy()
     ui.show_progress("plain progress message")
     assert "plain progress message" in transcript_text(console)
+
+
+def test_busy_search_progress_percent_without_byte_totals() -> None:
+    ui, _console = make_ui()
+    progress = {"stage": "search", "done": 1, "total": 2, "percent": 50}
+    ui.set_busy("busy.searching", progress)
+    lines = snapshot_lines(ui)
+    assert_widths(lines, 64)
+    text = snapshot_text(ui)
+    expected = ui.translator.t("progress.percent", percent=50)
+    assert expected in text
+    assert ui.translator.t("busy.searching") in text
+    assert "0 B / 2 B" not in text
+
+    no_total = ui._format_progress_value("busy.searching", {"percent": 25})
+    assert ui.translator.t("progress.percent", percent=25) in no_total
+    assert ui.translator.t("busy.searching") in no_total
+
+    ui_es, _console_es = make_ui(lang="es", width=40, height=12)
+    ui_es.set_busy("busy.searching", progress)
+    lines_es = snapshot_lines(ui_es)
+    assert_widths(lines_es, 40)
+    assert len(lines_es) <= 12
+    assert ui_es.translator.t("progress.percent", percent=50) in snapshot_text(ui_es)
+    assert ui_es.translator.t("busy.searching") in snapshot_text(ui_es)
 
 
 # ----------------------------------------------------------------------

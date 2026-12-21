@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -691,6 +692,54 @@ def test_sort_candidates_tie_break_and_score_order() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _assert_balanced_query(query: str) -> None:
+    depth = 0
+    in_quote = False
+    escaped = False
+    for char in query:
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_quote = False
+            continue
+        if char == '"':
+            in_quote = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            assert depth >= 0
+    assert depth == 0
+    assert not in_quote
+    assert not escaped
+
+
+def _assert_no_operator_escapes(query: str) -> None:
+    for escaped in (
+        r"\(",
+        r"\)",
+        r"\:",
+        r"\+",
+        r"\-",
+        r"\&",
+        r"\|",
+        r"\!",
+        r"\{",
+        r"\}",
+        r"\[",
+        r"\]",
+        r"\^",
+        r"\~",
+        r"\*",
+        r"\?",
+        r"\/",
+    ):
+        assert escaped not in query, escaped
+
+
 def test_build_query_escapes_lucene_specials_and_limits_length(systems: dict[str, SystemInfo]) -> None:
     raw = 'Sonic (USA): "Dash" + - && || ! { } [ ] ^ ~ * ? \\ /'
     escaped_raw = escape_lucene(raw)
@@ -715,65 +764,217 @@ def test_build_query_escapes_lucene_specials_and_limits_length(systems: dict[str
         r"\/",
     ):
         assert escaped in escaped_raw, escaped
-    query = build_query(raw, "snes", 256, systems=systems)
-    for escaped in (r"\(USA\)", r"\:", r"\"", r"\+", r"\-", r"\&", r"\|", r"\[", r"\]", r"\?", r"\/"):
-        assert escaped in query, escaped
+    query = build_query(raw, "snes", 512, systems=systems)
+    expected_inner = raw.replace("\\", "\\\\").replace('"', '\\"')
+    assert f'title:("{expected_inner}")' in query
     assert "Sonic" in query
-    assert "mediatype:software" not in query
-    assert "mediatype" not in query
-    assert len(query) <= 256
+    assert "mediatype:software" in query
+    assert "description:" not in query
+    assert "text:" not in query
+    assert len(query) <= 512
     assert "\n" not in query
+    _assert_no_operator_escapes(query)
+    _assert_balanced_query(query)
+    assert query.endswith("AND mediatype:software)")
 
     short_query = build_query('Sonic (USA): "Dash"', "snes", 256, systems=systems)
-    for field_name in ("title:", "identifier:", "description:", "text:"):
+    for field_name in ("title:", "identifier:", "subject:"):
         assert field_name in short_query
-    assert r"\(USA\)" in short_query
-    assert r"\"" in short_query
+    assert "description:" not in short_query
+    assert "text:" not in short_query
+    assert 'title:("Sonic (USA): \\"Dash\\"")' in short_query
+    _assert_no_operator_escapes(short_query)
+    _assert_balanced_query(short_query)
 
 
-def test_build_query_adds_system_hints_without_system_only_filter(
+def test_build_query_drops_system_hints_and_uses_mediatype(
     systems: dict[str, SystemInfo],
 ) -> None:
     query = build_query("Chrono Trigger", "snes", 256, systems=systems)
-    assert "Chrono Trigger" in query
-    assert "snes" in query.casefold()
-    assert "Super Nintendo" in query
-    assert len(query) <= 256
+    assert query == (
+        '((title:("Chrono Trigger") OR identifier:("Chrono Trigger") '
+        'OR subject:("Chrono Trigger")) AND mediatype:software)'
+    )
+    assert "snes" not in query.casefold()
+    assert "Super Nintendo" not in query
+    _assert_balanced_query(query)
 
-    no_hints = build_query("Chrono Trigger", None, 256, systems=systems)
-    assert "Chrono Trigger" in no_hints
-    assert "snes" not in no_hints.casefold()
+    no_system = build_query("Chrono Trigger", None, 256, systems=systems)
+    assert no_system == query
 
 
-def test_build_query_uses_title_identifier_and_arcade_hint_for_numeric_titles(
+def test_build_query_uses_subject_for_numeric_titles_without_arcade_hint(
     systems: dict[str, SystemInfo],
 ) -> None:
     query = build_query("1943", "fbneo", 256, systems=systems)
-    assert "title:(1943)" in query
-    assert "identifier:(1943)" in query
-    assert "arcade" in query.casefold()
-    assert "text:(1943)" not in query
+    assert 'title:("1943")' in query
+    assert 'identifier:("1943")' in query
+    assert 'subject:("1943")' in query
+    assert "mediatype:software" in query
+    assert "arcade" not in query.casefold()
+    assert "text:" not in query
     assert len(query) <= 256
+    _assert_balanced_query(query)
 
     mame_query = build_query("1943", "mame", 256, systems=systems)
-    assert "title:(1943)" in mame_query
-    assert "arcade" in mame_query.casefold()
+    assert mame_query == query
 
     no_system = build_query("1943", None, 256, systems=systems)
-    assert "title:(1943)" in no_system
-    assert "arcade" not in no_system.casefold()
+    assert no_system == query
+
+
+def test_build_query_aliases_expand_dedupe_and_fit_budget(
+    systems: dict[str, SystemInfo],
+) -> None:
+    base = build_query("Metal Gear Solid", "psx", 256, systems=systems)
+    expanded = build_query(
+        "Metal Gear Solid",
+        "psx",
+        512,
+        systems=systems,
+        aliases=[
+            "Metal Gear Solid",
+            "metal gear solid",
+            "Canonical Title",
+            "Canonical Title",
+            "Second Alias",
+        ],
+    )
+    assert len(expanded) <= 512
+    assert expanded.count('title:("Metal Gear Solid")') == 1
+    assert expanded.count('title:("Canonical Title")') == 1
+    assert expanded.count('title:("Second Alias")') == 1
+    assert 'identifier:("Canonical Title")' in expanded
+    assert 'subject:("Canonical Title")' in expanded
+    assert "mediatype:software" in expanded
+    assert "description:" not in expanded
+    assert "text:" not in expanded
+    assert len(base) < len(expanded)
+    _assert_balanced_query(expanded)
+    assert expanded.endswith("AND mediatype:software)")
+
+    limited = build_query(
+        "Metal Gear Solid",
+        "psx",
+        256,
+        systems=systems,
+        aliases=["Canonical Title", "Second Alias"],
+    )
+    assert len(limited) <= 256
+    assert 'title:("Canonical Title")' in limited
+    assert "Second Alias" not in limited
+    _assert_balanced_query(limited)
+
+    bounded = build_query(
+        "A",
+        "psx",
+        160,
+        systems=systems,
+        aliases=["X" * 400, "Short"],
+    )
+    assert len(bounded) <= 160
+    assert "X" * 20 not in bounded
+    assert 'title:("Short")' in bounded
+    _assert_balanced_query(bounded)
+
+    tiny = build_query(
+        "Metal Gear Solid",
+        "psx",
+        64,
+        systems=systems,
+        aliases=["Canonical Title"],
+    )
+    assert 0 < len(tiny) <= 64
+    assert "mediatype:software" in tiny
+    assert not tiny.endswith("\\")
+    _assert_balanced_query(tiny)
+    assert tiny.endswith("AND mediatype:software)")
+
+
+def test_build_query_quotes_hyphenated_titles_and_aliases(
+    systems: dict[str, SystemInfo],
+) -> None:
+    query = build_query(
+        "Metal Gear Solid",
+        "psx",
+        256,
+        systems=systems,
+        aliases=[
+            "Metal Gear Solid",
+            "metal gear solid",
+            "Metal Gear Solid - Integral",
+        ],
+    )
+    assert len(query) <= 256
+    assert query.count('title:("Metal Gear Solid")') == 1
+    assert query.count('title:("Metal Gear Solid - Integral")') == 1
+    assert 'identifier:("Metal Gear Solid - Integral")' in query
+    assert 'subject:("Metal Gear Solid - Integral")' in query
+    assert r"\-" not in query
+    _assert_no_operator_escapes(query)
+    _assert_balanced_query(query)
+    assert query.endswith("AND mediatype:software)")
+
+    spider = build_query("Spider-Man", "psx", 256, systems=systems)
+    assert 'title:("Spider-Man")' in spider
+    assert r"\-" not in spider
+    _assert_balanced_query(spider)
+
+
+def test_build_query_quotes_special_titles_safely_at_all_limits(
+    systems: dict[str, SystemInfo],
+) -> None:
+    cases = [
+        ("Spider-Man", 'title:("Spider-Man")'),
+        (
+            "Metal Gear Solid - Integral",
+            'title:("Metal Gear Solid - Integral")',
+        ),
+        ("Assassin's Creed", 'title:("Assassin\'s Creed")'),
+        (
+            "Game: Special + Edition (USA)",
+            'title:("Game: Special + Edition (USA)")',
+        ),
+        (
+            'Quote "Test" \\ Path',
+            'title:("Quote \\"Test\\" \\\\ Path")',
+        ),
+    ]
+    for raw, expected_clause in cases:
+        query = build_query(raw, "psx", 256, systems=systems)
+        assert expected_clause in query
+        assert query.startswith("((title:(")
+        assert query.endswith("AND mediatype:software)")
+        assert len(query) <= 256
+        _assert_no_operator_escapes(query)
+        _assert_balanced_query(query)
+        for limit in (32, 64, 256):
+            bounded = build_query(raw, "psx", limit, systems=systems)
+            assert 0 < len(bounded) <= limit
+            assert bounded.endswith("AND mediatype:software)")
+            _assert_no_operator_escapes(bounded)
+            _assert_balanced_query(bounded)
 
 
 def test_build_query_truncation_and_safe_ends(systems: dict[str, SystemInfo]) -> None:
     long_query = build_query("a" * 500, "psx", 256, systems=systems)
     assert 0 < len(long_query) <= 256
     assert not long_query.endswith("\\")
+    assert "mediatype:software" in long_query
+    assert long_query.endswith("AND mediatype:software)")
+    _assert_balanced_query(long_query)
     short_query = build_query("Game (USA) " * 30, "psx", 64, systems=systems)
     assert 0 < len(short_query) <= 64
     assert not short_query.endswith("\\")
+    assert "mediatype:software" in short_query
+    assert short_query.endswith("AND mediatype:software)")
+    _assert_balanced_query(short_query)
     tiny = build_query("Game (USA) Test", None, 32, systems=systems)
     assert 0 < len(tiny) <= 32
     assert not tiny.endswith("\\")
+    assert "mediatype:software" in tiny
+    assert tiny.endswith("AND mediatype:software)")
+    _assert_balanced_query(tiny)
     assert build_query("", "psx", 256, systems=systems) == ""
     assert build_query("   ", None, 256, systems=systems) == ""
 
@@ -783,7 +984,8 @@ def test_build_query_cleans_controls_and_escape_function() -> None:
     assert "\x1b" not in query
     assert "\n" not in query
     assert "\t" not in query
-    assert "Metal Gear Solid" in query
+    assert 'title:("Metal Gear Solid")' in query
+    _assert_balanced_query(query)
     assert escape_lucene("+") == "\\+"
     assert escape_lucene("a\\b") == "a\\\\b"
     assert escape_lucene(None) == ""  # type: ignore[arg-type]
@@ -812,13 +1014,18 @@ def test_provider_search_parameters_headers_timeout_and_metadata_params(
     params = call["params"]
     assert call["url"] == ARCHIVE_SEARCH_URL
     assert params["q"] == build_query("Metal Gear Solid", "psx", 256, systems=systems)
-    assert "mediatype:software" not in params["q"]
+    assert "mediatype:software" in params["q"]
+    assert "description:" not in params["q"]
+    assert "text:" not in params["q"]
     assert params["fl[]"] == [
         "identifier",
         "title",
         "item_size",
         "downloads",
         "mediatype",
+        "subject",
+        "format",
+        "collection",
     ]
     assert params["sort[]"] == "downloads desc"
     assert params["rows"] == 50
@@ -1052,7 +1259,7 @@ def test_metadata_cache_once_per_identifier_during_search(systems: dict[str, Sys
         metadata=METADATA_FIXTURES,
     )
     provider, clock = _provider(fake)
-    cfg = _search_cfg(metadata_delay_ms=0)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1)
     provider.search("Metal Gear Solid", "psx", None, 20, cfg)
     assert [  # both items probed once
         _metadata_identifier(call["url"]) for call in fake.metadata_calls
@@ -1073,7 +1280,7 @@ def test_metadata_delay_sleeps_between_network_calls_not_cache_hits(
         metadata=METADATA_FIXTURES,
     )
     provider, clock = _provider(fake)
-    cfg = _search_cfg(metadata_delay_ms=250)
+    cfg = _search_cfg(metadata_delay_ms=250, metadata_workers=1)
     provider.search("Metal Gear Solid", "psx", None, 20, cfg)
     assert len(fake.metadata_calls) == 3
     assert clock.sleeps == [0.25, 0.25]
@@ -1107,7 +1314,7 @@ def test_search_probes_metadata_only_for_preselected_max_items(
         metadata=metadata,
     )
     provider, _ = _provider(fake)
-    cfg = _search_cfg(metadata_delay_ms=0, max_items=2)
+    cfg = _search_cfg(metadata_delay_ms=0, max_items=2, metadata_workers=1)
     candidates = provider.search("Metal Gear Solid", "psx", None, 10, cfg)
     probed = [_metadata_identifier(call["url"]) for call in fake.metadata_calls]
     assert probed == ["d-high-top", "d-high-lower"]
@@ -1340,7 +1547,9 @@ def test_search_roms_end_to_end_fixture(systems: dict[str, SystemInfo]) -> None:
         metadata=METADATA_FIXTURES,
     )
     provider, clock = _provider(fake)
-    cfg = _app_cfg(search=_search_cfg(metadata_delay_ms=0), max_results=3)
+    cfg = _app_cfg(
+        search=_search_cfg(metadata_delay_ms=0, metadata_workers=1), max_results=3
+    )
     result = search_roms(
         "Metal Gear Solid", "psx", None, cfg, systems, provider=provider
     )
@@ -1359,10 +1568,10 @@ def test_search_roms_end_to_end_fixture(systems: dict[str, SystemInfo]) -> None:
 
     probed = [_metadata_identifier(call["url"]) for call in fake.metadata_calls]
     assert probed == [
-        "mgs-psx-bundle",
         "mgs-psx-usa",
-        "mgs-psx-europe",
         "mgs-psx-japan",
+        "mgs-psx-europe",
+        "mgs-psx-bundle",
         "snes-chrono-7z",
     ]
     assert "mgs-psx-bios" not in probed
@@ -2122,7 +2331,7 @@ def test_search_roms_cancellation_before_and_during_metadata(
         "Metal Gear Solid",
         "psx",
         None,
-        _app_cfg(search=_search_cfg(metadata_delay_ms=0)),
+        _app_cfg(search=_search_cfg(metadata_delay_ms=0, metadata_workers=1)),
         systems,
         provider=provider_during,
         cancel=cancel_during,
@@ -2237,3 +2446,356 @@ def test_provider_fallback_title_from_filename_when_item_title_missing(
     assert candidates[0].title == "Metal Gear Solid (USA) (Disc 1)"
     assert candidates[0].region == "USA"
     assert candidates[0].disc == 1
+
+
+# ---------------------------------------------------------------------------
+# Local preselection ranking
+# ---------------------------------------------------------------------------
+
+
+def test_preselect_ranks_exact_title_over_popular_unrelated(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        {
+            "identifier": "unrelated",
+            "title": "Random Concert",
+            "downloads": 100000,
+            "mediatype": "software",
+        },
+        {
+            "identifier": "exact",
+            "title": "Metal Gear Solid",
+            "downloads": 1,
+            "mediatype": "software",
+        },
+    ]
+    selected = search_module._preselect_docs(
+        docs, "Metal Gear Solid", "psx", 2, systems=systems
+    )
+    assert [doc["identifier"] for doc in selected] == ["exact", "unrelated"]
+
+
+def test_preselect_prefers_system_hint_matches(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        {
+            "identifier": "plain",
+            "title": "Metal Gear Solid",
+            "downloads": 500,
+            "mediatype": "software",
+        },
+        {
+            "identifier": "psx",
+            "title": "Metal Gear Solid",
+            "subject": ["Sony PlayStation"],
+            "downloads": 1,
+            "mediatype": "software",
+        },
+    ]
+    selected = search_module._preselect_docs(
+        docs, "Metal Gear Solid", "psx", 2, systems=systems
+    )
+    assert [doc["identifier"] for doc in selected] == ["psx", "plain"]
+
+
+def test_preselect_penalizes_non_software_mediatype_and_bundles(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        {
+            "identifier": "data",
+            "title": "Metal Gear Solid",
+            "downloads": 100000,
+            "mediatype": "data",
+        },
+        {
+            "identifier": "software",
+            "title": "Metal Gear Solid",
+            "downloads": 1,
+            "mediatype": "software",
+        },
+        {
+            "identifier": "bundle",
+            "title": "Metal Gear Solid Collection",
+            "downloads": 100000,
+            "mediatype": "software",
+        },
+    ]
+    selected = search_module._preselect_docs(
+        docs, "Metal Gear Solid", "psx", 3, systems=systems
+    )
+    assert [doc["identifier"] for doc in selected] == ["software", "data", "bundle"]
+
+
+def test_preselect_uses_identifier_then_original_index_tie_break(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        {
+            "identifier": "b",
+            "title": "Same Game",
+            "downloads": 1,
+            "mediatype": "software",
+        },
+        {
+            "identifier": "a",
+            "title": "Same Game",
+            "downloads": 1,
+            "mediatype": "software",
+        },
+    ]
+    selected = search_module._preselect_docs(
+        docs, "Same Game", "psx", 2, systems=systems
+    )
+    assert [doc["identifier"] for doc in selected] == ["a", "b"]
+
+    duplicates = [
+        {
+            "identifier": "same",
+            "title": "Same Game",
+            "downloads": 1,
+            "mediatype": "software",
+            "marker": "first",
+        },
+        {
+            "identifier": "same",
+            "title": "Same Game",
+            "downloads": 1,
+            "mediatype": "software",
+            "marker": "second",
+        },
+    ]
+    ordered = search_module._preselect_docs(
+        duplicates, "Same Game", "psx", 2, systems=systems
+    )
+    assert [doc["marker"] for doc in ordered] == ["first", "second"]
+
+
+# ---------------------------------------------------------------------------
+# Parallel metadata, cancellation, progress and thread safety
+# ---------------------------------------------------------------------------
+
+
+def test_provider_parallel_metadata_barrier_order_and_progress(
+    systems: dict[str, SystemInfo],
+) -> None:
+    barrier = threading.Barrier(2, timeout=2)
+    seen: list[str] = []
+
+    def on_metadata(call: dict[str, Any]) -> Any:
+        identifier = _metadata_identifier(call["url"])
+        barrier.wait()
+        seen.append(identifier)
+        return METADATA_FIXTURES[identifier]
+
+    fake = ArchiveFake(
+        search_responses={1: _search_response(["mgs-psx-usa", "mgs-psx-europe"])},
+        on_metadata=on_metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=2)
+    progress_calls: list[tuple[int, int]] = []
+
+    candidates = provider.search(
+        "Metal Gear Solid",
+        "psx",
+        None,
+        20,
+        cfg,
+        progress=lambda done, total: progress_calls.append((done, total)),
+    )
+    assert len(fake.metadata_calls) == 2
+    assert set(seen) == {"mgs-psx-usa", "mgs-psx-europe"}
+    identifiers = [candidate.identifier for candidate in candidates]
+    assert list(dict.fromkeys(identifiers)) == ["mgs-psx-usa", "mgs-psx-europe"]
+    assert len(progress_calls) == 2
+    assert progress_calls[-1] == (2, 2)
+    assert all(0 < done <= total for done, total in progress_calls)
+
+
+def test_provider_parallel_cancellation_returns_cancelled_without_candidates(
+    systems: dict[str, SystemInfo],
+) -> None:
+    cancel = threading.Event()
+    barrier = threading.Barrier(2, timeout=2)
+
+    def on_metadata(call: dict[str, Any]) -> Any:
+        identifier = _metadata_identifier(call["url"])
+        barrier.wait()
+        cancel.set()
+        return METADATA_FIXTURES[identifier]
+
+    fake = ArchiveFake(
+        search_responses={1: _search_response(["mgs-psx-usa", "mgs-psx-europe"])},
+        on_metadata=on_metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _app_cfg(
+        search=_search_cfg(metadata_delay_ms=0, metadata_workers=2), max_results=50
+    )
+    result = search_roms(
+        "Metal Gear Solid",
+        "psx",
+        None,
+        cfg,
+        systems,
+        provider=provider,
+        cancel=cancel,
+    )
+    assert result.candidates == []
+    assert result.warnings == ["cancelled"]
+    assert len(fake.metadata_calls) == 2
+
+
+def test_provider_parallel_cancel_returns_without_waiting_for_blocked_worker(
+    systems: dict[str, SystemInfo],
+) -> None:
+    cancel = threading.Event()
+    started = threading.Event()
+    release = threading.Event()
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def on_metadata(call: dict[str, Any]) -> Any:
+        nonlocal calls
+        identifier = _metadata_identifier(call["url"])
+        with calls_lock:
+            calls += 1
+            first = calls == 1
+        if first:
+            started.set()
+            release.wait(timeout=2.0)
+        return METADATA_FIXTURES[identifier]
+
+    fake = ArchiveFake(
+        search_responses={1: _search_response(["mgs-psx-usa", "mgs-psx-europe"])},
+        on_metadata=on_metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _app_cfg(
+        search=_search_cfg(metadata_delay_ms=0, metadata_workers=2), max_results=50
+    )
+    result_holder: list[Any] = []
+
+    def run() -> None:
+        result_holder.append(
+            search_roms(
+                "Metal Gear Solid",
+                "psx",
+                None,
+                cfg,
+                systems,
+                provider=provider,
+                cancel=cancel,
+            )
+        )
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    try:
+        assert started.wait(timeout=2.0)
+        cancel.set()
+        worker.join(timeout=1.0)
+        assert not worker.is_alive()
+        assert result_holder and result_holder[0].candidates == []
+        assert result_holder[0].warnings == ["cancelled"]
+    finally:
+        release.set()
+        worker.join(timeout=2.0)
+
+
+def test_provider_progress_callback_errors_are_ignored(
+    systems: dict[str, SystemInfo],
+) -> None:
+    fake = ArchiveFake(
+        search_responses={1: _search_response(["mgs-psx-usa"])},
+        metadata=METADATA_FIXTURES,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1)
+
+    def failing_progress(done: int, total: int) -> None:
+        raise RuntimeError("progress failed")
+
+    candidates = provider.search(
+        "Metal Gear Solid", "psx", None, 20, cfg, progress=failing_progress
+    )
+    assert candidates
+    assert all(candidate.identifier == "mgs-psx-usa" for candidate in candidates)
+
+
+def test_provider_concurrent_cache_access_and_warning_dedup(
+    systems: dict[str, SystemInfo],
+) -> None:
+    metadata = {f"item-{index}": MINIMAL_METADATA for index in range(6)}
+    call_lock = threading.Lock()
+    calls: list[str] = []
+
+    def http(url: str, params: Any = None, **kwargs: Any) -> Any:
+        identifier = _metadata_identifier(url)
+        with call_lock:
+            calls.append(identifier)
+        return metadata[identifier]
+
+    provider = ArchiveOrgProvider(http_get_json=http, sleep=lambda _: None)
+    cfg = _search_cfg(
+        metadata_delay_ms=0, cache_max_entries=2, cache_ttl_s=3600
+    )
+
+    def work(index: int) -> list[dict[str, Any]]:
+        return provider.list_item_files(f"item-{index % 6}", PSX_EXTENSIONS, cfg)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(work, range(24)))
+    assert all(results)
+    assert len(provider._cache) <= 2
+    assert provider.last_warnings == []
+
+    cached_calls: list[str] = []
+
+    def cached_http(url: str, params: Any = None, **kwargs: Any) -> Any:
+        identifier = _metadata_identifier(url)
+        with call_lock:
+            cached_calls.append(identifier)
+        return MINIMAL_METADATA
+
+    cached_provider = ArchiveOrgProvider(
+        http_get_json=cached_http, sleep=lambda _: None
+    )
+    cached_cfg = _search_cfg(
+        metadata_delay_ms=0, cache_max_entries=4, cache_ttl_s=3600
+    )
+    cached_provider.list_item_files("shared-item", PSX_EXTENSIONS, cached_cfg)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        hits = list(
+            pool.map(
+                lambda _index: cached_provider.list_item_files(
+                    "shared-item", PSX_EXTENSIONS, cached_cfg
+                ),
+                range(16),
+            )
+        )
+    assert all(hits)
+    assert len(cached_calls) == 1
+
+    def failing_http(url: str, params: Any = None, **kwargs: Any) -> Any:
+        raise HttpError(503, url, "service unavailable")
+
+    failing_provider = ArchiveOrgProvider(
+        http_get_json=failing_http, sleep=lambda _: None
+    )
+    failing_cfg = _search_cfg(metadata_delay_ms=0, cache_max_entries=4)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        failed = list(
+            pool.map(
+                lambda index: failing_provider.list_item_files(
+                    f"fail-{index % 3}", PSX_EXTENSIONS, failing_cfg
+                ),
+                range(12),
+            )
+        )
+    assert all(item == [] for item in failed)
+    assert len(failing_provider.last_warnings) == 1
+    assert "metadata_error" in failing_provider.last_warnings[0]

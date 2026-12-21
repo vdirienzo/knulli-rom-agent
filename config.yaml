@@ -73,6 +73,12 @@ search:
   timeout_s: 20
   # Retries for metadata requests on retryable errors (0-5).
   retries: 2
+  # Concurrent metadata requests during a search (1-8).
+  metadata_workers: 4
+  # Enable No-Intro/Redump DAT lookup, verification and canonical naming.
+  dats_enabled: true
+  # Refresh cached DAT files after this many days (1-365).
+  dats_refresh_days: 30
 
 download:
   # Hosts allowed for downloads and redirects; literal entries match exactly, "*.example.org" matches subdomains only.
