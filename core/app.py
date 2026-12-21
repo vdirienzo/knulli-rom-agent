@@ -1,0 +1,1280 @@
+"""Application lifecycle, single-instance lock and interactive loop."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import sys
+import threading
+import time
+import uuid
+from core import PROJECT_ROOT
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable, Mapping
+
+
+class InstanceLockError(RuntimeError):
+    """Raised when the single-instance lock cannot be acquired."""
+
+
+class InstanceLock:
+    """Single-instance lock with flock and O_EXCL fallback for exFAT/FUSE."""
+
+    def __init__(
+        self,
+        state_dir: str | os.PathLike[str],
+        *,
+        clock: Callable[[], float] = time.time,
+        hostname: str | None = None,
+        stale_after_s: float = 86400.0,
+    ) -> None:
+        self.state_dir = Path(state_dir)
+        self.lock_path = self.state_dir / "agent.lock"
+        self.clock = clock
+        self.hostname = hostname if hostname is not None else socket.gethostname()
+        self.stale_after_s = float(stale_after_s)
+        self._fd: int | None = None
+        self._mode: str | None = None
+        self._held = False
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    @property
+    def mode(self) -> str | None:
+        return self._mode
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError as exc:
+            if exc.errno == errno.ESRCH:
+                return False
+            return True
+        return True
+
+    def _payload(self) -> bytes:
+        return json.dumps(
+            {"pid": os.getpid(), "started_at": self.clock(), "host": self.hostname},
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+    def _write_fd(self, fd: int) -> None:
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, self._payload())
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        except OSError:
+            pass
+
+    def _write_path(self, path: Path) -> None:
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o600)
+        try:
+            os.write(fd, self._payload())
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        finally:
+            os.close(fd)
+
+    def _read_lock_info(self) -> dict[str, Any] | None:
+        try:
+            st = os.lstat(self.lock_path)
+        except OSError:
+            return None
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return None
+        if st.st_size > 4096:
+            return None
+        try:
+            raw = self.lock_path.read_bytes()
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        pid = data.get("pid")
+        started = data.get("started_at")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return None
+        if isinstance(started, bool) or not isinstance(started, (int, float)):
+            return None
+        host = data.get("host")
+        if host is not None and not isinstance(host, str):
+            return None
+        return data
+
+    def _acquire_fallback(self) -> bool:
+        import fcntl  # noqa: F401 - keep import available for monkeypatched tests
+
+        for _ in range(4):
+            try:
+                self._write_path(self.lock_path)
+                self._mode = "excl"
+                self._held = True
+                return True
+            except FileExistsError:
+                info = self._read_lock_info()
+                if info is None:
+                    raise InstanceLockError("Another instance is already running")
+                host = info.get("host")
+                if host is not None and host != self.hostname:
+                    raise InstanceLockError("Another instance is already running")
+                pid = int(info["pid"])
+                if self._pid_alive(pid):
+                    raise InstanceLockError("Another instance is already running")
+                age = float(self.clock()) - float(info["started_at"])
+                if age <= self.stale_after_s:
+                    raise InstanceLockError("Another instance is already running")
+                try:
+                    os.unlink(self.lock_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    raise InstanceLockError("Cannot reclaim stale instance lock") from exc
+            except OSError as exc:
+                raise InstanceLockError("Cannot create instance lock") from exc
+        raise InstanceLockError("Another instance is already running")
+
+    def acquire(self) -> bool:
+        if self._held:
+            return True
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise InstanceLockError("Cannot create state directory for lock") from exc
+        import fcntl
+
+        created = False
+        fd: int | None = None
+        try:
+            try:
+                flags = os.O_RDWR | os.O_CREAT | os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(self.lock_path, flags, 0o600)
+                created = True
+            except FileExistsError:
+                flags = os.O_RDWR
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                try:
+                    fd = os.open(self.lock_path, flags)
+                except OSError as exc:
+                    raise InstanceLockError("Cannot open instance lock") from exc
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                unsupported = {
+                    errno.ENOLCK,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOSYS", -1),
+                }
+                if exc.errno in unsupported:
+                    if created:
+                        self._write_fd(fd)
+                        os.close(fd)
+                        fd = None
+                        self._mode = "excl"
+                        self._held = True
+                        return True
+                    os.close(fd)
+                    fd = None
+                    return self._acquire_fallback()
+                os.close(fd)
+                fd = None
+                raise InstanceLockError("Another instance is already running") from exc
+            self._write_fd(fd)
+            self._fd = fd
+            self._mode = "flock"
+            self._held = True
+            return True
+        except InstanceLockError:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        except OSError as exc:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise InstanceLockError("Cannot acquire instance lock") from exc
+
+    def release(self) -> None:
+        if not self._held:
+            return
+        mode = self._mode
+        self._held = False
+        self._mode = None
+        if mode == "flock":
+            fd = self._fd
+            self._fd = None
+            if fd is not None:
+                try:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        elif mode == "excl":
+            try:
+                info = self._read_lock_info()
+                if info is None or int(info.get("pid", -1)) == os.getpid():
+                    os.unlink(self.lock_path)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "InstanceLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
+        self.release()
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Dependency helpers and runtime adapters
+# ---------------------------------------------------------------------------
+
+
+def _dep(deps: Any, name: str, default: Any = None) -> Any:
+    if deps is None:
+        return default
+    if isinstance(deps, Mapping):
+        return deps.get(name, default)
+    return getattr(deps, name, default)
+
+
+def _session_reader_wrapper(reader: Any, session: Any) -> Any:
+    if session is None:
+        return reader
+
+    class _WrappedReader:
+        def __init__(self) -> None:
+            self._reader = reader
+            self._session = session
+            self.eof = False
+
+        def wait(self, timeout_s: float) -> Any:
+            from ui.input import EOF, Eof, Wakeup
+
+            if self._session.shutdown:
+                self.eof = True
+                return EOF
+            event = self._session.wait(timeout_s, reader=self._reader)
+            if self._session.shutdown:
+                self.eof = True
+                return EOF
+            if isinstance(event, (type(EOF), type(Eof))):
+                self.eof = True
+                return EOF
+            if event is not None and type(event).__name__ == "Wakeup":
+                self._session.consume_resize()
+                return Wakeup()
+            return event
+
+        def poll_key(self, timeout_s: float = 0.0) -> Any:
+            from ui.input import EOF, Eof
+
+            if self._session.shutdown:
+                self.eof = True
+                return EOF
+            event = self._reader.poll_key(timeout_s)
+            if isinstance(event, (type(EOF), type(Eof))):
+                self.eof = True
+            return event
+
+        def __getattr__(self, item: str) -> Any:
+            return getattr(self._reader, item)
+
+    return _WrappedReader()
+
+
+class AppRunnerProxy:
+    """Attach UI busy state, key polling and cancellation to OperationRunner."""
+
+    def __init__(self, runner: Any, ui: Any, reader: Any = None, session: Any = None) -> None:
+        self._runner = runner
+        self.ui = ui
+        self.reader = reader
+        self.session = session
+        self.stuck = False
+        self.eof = False
+
+    @property
+    def busy(self) -> bool:
+        if self._runner is None:
+            return False
+        return bool(getattr(self._runner, "busy", False))
+
+    def _cancel_runner(self) -> None:
+        if self._runner is not None and hasattr(self._runner, "cancel"):
+            try:
+                self._runner.cancel()
+            except Exception:
+                pass
+
+    def cancel(self) -> None:
+        self._cancel_runner()
+        request = getattr(self.ui, "_request_cancel", None)
+        if callable(request):
+            try:
+                request()
+            except Exception:
+                pass
+
+    def wait(self, timeout_s: float | None = None) -> Any:
+        if self._runner is not None and hasattr(self._runner, "wait"):
+            try:
+                return self._runner.wait(timeout_s)
+            except Exception:
+                return None
+        return None
+
+    def close(self, timeout_s: float = 2.0) -> bool:
+        if self._runner is not None and hasattr(self._runner, "close"):
+            try:
+                return bool(self._runner.close(timeout_s))
+            except Exception:
+                return False
+        return True
+
+    def _poll_keys(self) -> None:
+        if self.session is not None and getattr(self.session, "shutdown", False):
+            self.eof = True
+            self._cancel_runner()
+            request = getattr(self.ui, "_request_cancel", None)
+            if callable(request):
+                try:
+                    request()
+                except Exception:
+                    pass
+            return
+        if self.reader is None:
+            return
+        poll = getattr(self.reader, "poll_key", None)
+        if not callable(poll):
+            return
+        from ui.input import EOF, Eof
+
+        for _ in range(32):
+            try:
+                event = poll(0.0)
+            except Exception:
+                break
+            if event is None:
+                break
+            if isinstance(event, (type(EOF), type(Eof))):
+                self.eof = True
+                break
+            if type(event).__name__ == "Wakeup":
+                continue
+            try:
+                self.ui.handle_key(event)
+            except Exception:
+                pass
+            if getattr(self.ui, "cancel_requested", False):
+                break
+
+    def _tick(self, user_tick: Callable[[], Any] | None) -> bool:
+        self._poll_keys()
+        if user_tick is not None:
+            try:
+                if user_tick():
+                    return True
+            except Exception:
+                pass
+        return bool(getattr(self.ui, "cancel_requested", False))
+
+    def _render(self, user_render: Callable[[], Any] | None) -> None:
+        if user_render is not None:
+            try:
+                user_render()
+            except Exception:
+                pass
+        refresh = getattr(self.ui, "refresh", None)
+        if callable(refresh):
+            try:
+                refresh(force=True)
+            except Exception:
+                pass
+
+    def run(
+        self,
+        kind: str,
+        work: Callable[[Callable[[str, dict], None], Any], Any],
+        *,
+        on_event: Callable[[Any], Any] | None = None,
+        on_tick: Callable[[], Any] | None = None,
+        on_render: Callable[[], Any] | None = None,
+    ) -> Any:
+        from core.worker import OperationCancelled, OperationResult, ProgressEvent, WorkerStuckError
+
+        if self._runner is None:
+            cancel = threading.Event()
+
+            def emit(stage: str, payload: Mapping[str, Any] | None = None) -> None:
+                event = ProgressEvent("sync", str(stage), dict(payload or {}))
+                if on_event is not None:
+                    try:
+                        on_event(event)
+                    except Exception:
+                        pass
+
+            try:
+                value = work(emit, cancel)
+            except OperationCancelled:
+                return OperationResult("sync", "cancelled", cancelled=True)
+            except BaseException as exc:
+                return OperationResult("sync", "error", error=exc)
+            return OperationResult("sync", "ok", value=value)
+        activity = {
+            "llm": "busy.thinking",
+            "search": "busy.searching",
+            "download": "busy.downloading",
+            "extract": "busy.extracting",
+        }.get(kind, "busy.working")
+        set_busy = getattr(self.ui, "set_busy", None)
+        if callable(set_busy):
+            try:
+                set_busy(activity=activity, progress=None, cancel_callback=self._cancel_runner)
+            except Exception:
+                pass
+
+        def event_cb(event: Any) -> None:
+            if on_event is not None:
+                try:
+                    on_event(event)
+                except Exception:
+                    pass
+            stage = getattr(event, "stage", "")
+            payload = getattr(event, "payload", {}) or {}
+            if stage in ("download", "extract", "search", "progress"):
+                show = getattr(self.ui, "show_progress", None)
+                if callable(show):
+                    try:
+                        show(payload)
+                    except Exception:
+                        pass
+
+        def tick_cb() -> bool:
+            return self._tick(on_tick)
+
+        def render_cb() -> None:
+            self._render(on_render)
+
+        result: Any = None
+        try:
+            run_method = getattr(self._runner, "run", None)
+            if callable(run_method):
+                try:
+                    result = run_method(
+                        kind,
+                        work,
+                        on_event=event_cb,
+                        on_tick=tick_cb,
+                        on_render=render_cb,
+                    )
+                except TypeError:
+                    result = run_method(kind, work)
+            elif callable(self._runner):
+                result = self._runner(work)
+            else:
+                raise RuntimeError("invalid operation runner")
+        except WorkerStuckError as exc:
+            self.stuck = True
+            show = getattr(self.ui, "show_message", None)
+            if callable(show):
+                try:
+                    show("errors.worker_stuck")
+                except Exception:
+                    pass
+            result = OperationResult("stuck", "error", error=exc)
+        except BaseException as exc:
+            result = OperationResult("proxy", "error", error=exc)
+        finally:
+            if self.stuck:
+                if callable(set_busy):
+                    try:
+                        set_busy(activity="errors.worker_stuck", progress=None, cancel_callback=None)
+                    except Exception:
+                        pass
+            else:
+                clear = getattr(self.ui, "clear_busy", None)
+                if callable(clear):
+                    try:
+                        clear()
+                    except Exception:
+                        pass
+        return result
+
+
+# ---------------------------------------------------------------------------
+# App helpers
+# ---------------------------------------------------------------------------
+
+
+def _translator_message(translator: Any, key: str, default: str, **kwargs: Any) -> str:
+    if translator is not None:
+        try:
+            text = translator.t(key, **kwargs)
+            if isinstance(text, str) and text and text != key:
+                return text
+        except Exception:
+            pass
+    return default
+
+
+def _reader_eof(reader: Any) -> bool:
+    if reader is None:
+        return True
+    return bool(getattr(reader, "eof", False))
+
+
+def _close_modals(ui: Any) -> None:
+    close_keyboard = getattr(ui, "close_keyboard", None)
+    if callable(close_keyboard):
+        try:
+            close_keyboard()
+        except Exception:
+            pass
+    if getattr(ui, "confirm_active", False):
+        finish = getattr(ui, "_finish_confirm", None)
+        if callable(finish):
+            try:
+                finish(False)
+            except Exception:
+                pass
+    if getattr(ui, "selection_active", False):
+        cancel = getattr(ui, "_cancel_selection", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                pass
+
+
+def _register_local_paths(text: str, provenance: Any, turn_id: str) -> None:
+    candidates: list[str] = []
+    quoted = re.findall(r'"([^"]+)"|\'([^\']+)\'', text)
+    for first, second in quoted:
+        candidates.append(first or second)
+    for token in text.split():
+        cleaned = token.strip(" \t\r\n.,;:!?()[]{}\"'")
+        if cleaned and not cleaned.lower().startswith(("http://", "https://")):
+            candidates.append(cleaned)
+    seen: set[str] = set()
+    for raw in candidates:
+        if not raw or raw in seen:
+            continue
+        seen.add(raw)
+        if not ("/" in raw or "\\" in raw or raw.startswith("~") or "." in raw):
+            continue
+        try:
+            path = Path(os.path.expanduser(raw))
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+            provenance.register_local_file(path, turn_id)
+
+
+def _format_options(pending: list[Any], limit: int, Option: Any) -> list[Any]:
+    options: list[Any] = []
+    for index, candidate in enumerate(pending[:limit], start=1):
+        try:
+            option = Option(
+                index=index,
+                title=str(getattr(candidate, "title", "") or ""),
+                region=getattr(candidate, "region", None),
+                size_bytes=getattr(candidate, "size_bytes", None),
+                source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
+                filename=str(getattr(candidate, "filename", "") or ""),
+            )
+        except Exception:
+            option = SimpleNamespace(
+                index=index,
+                title=str(getattr(candidate, "title", "") or ""),
+                region=getattr(candidate, "region", None),
+                size_bytes=getattr(candidate, "size_bytes", None),
+                source=str(getattr(candidate, "provider", "archive_org") or "archive_org"),
+                filename=str(getattr(candidate, "filename", "") or ""),
+            )
+        options.append(option)
+    return options
+
+
+def _print_tool_result(ui: Any, translator: Any, result: Mapping[str, Any]) -> None:
+    if not isinstance(result, Mapping):
+        return
+    if "status" not in result and "error" in result:
+        code = str(result.get("error", "internal_error"))
+        message = _translator_message(translator, f"errors.tool.{code}", str(result.get("hint") or code))
+        ui.print_transcript(message)
+        return
+    status = result.get("status")
+    if status == "dry_run":
+        path = str(result.get("path") or "")
+        ui.print_transcript(_translator_message(translator, "download.dry_run", f"Dry run: would save to {path}.", path=path))
+        return
+    if status == "done":
+        path = str(result.get("path") or "")
+        files = list(result.get("files") or [])
+        if len(files) > 1:
+            message = _translator_message(
+                translator,
+                "download.success_files",
+                f"Saved {len(files)} files to {path}.",
+                count=len(files),
+                path=path,
+            )
+        else:
+            message = _translator_message(translator, "download.success", f"Saved to {path}.", path=path)
+        ui.print_transcript(message)
+        m3u_path = result.get("m3u_path")
+        if m3u_path:
+            ui.print_transcript(
+                _translator_message(translator, "download.m3u_notice", f"Playlist generated: {m3u_path}.", path=m3u_path)
+            )
+        ui.print_transcript(
+            _translator_message(
+                translator,
+                "download.gamelist_notice",
+                "Refresh the gamelist or restart EmulationStation to see the change.",
+            )
+        )
+        return
+    if status == "cancelled":
+        ui.print_transcript(_translator_message(translator, "download.cancelled", "Download cancelled."))
+        return
+    if status == "failed":
+        code = str(result.get("error") or "download_failed")
+        localized = _translator_message(translator, f"errors.tool.{code}", code).rstrip(".")
+        ui.print_transcript(
+            _translator_message(translator, "download.failed", f"Download failed: {localized}.", error=localized)
+        )
+        hint = result.get("hint")
+        if hint:
+            ui.print_transcript(str(hint))
+        return
+
+
+def _download_candidate(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: Any, index: int) -> Mapping[str, Any]:
+    result = registry["download_rom"](candidate_index=index)
+    _print_tool_result(ui, translator, result)
+    return result
+
+
+def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: Any, Option: Any) -> bool:
+    """Show pending candidates and download the selected one; return True if EOF."""
+    pending = ctx.provenance.get_pending()
+    if not pending:
+        return False
+    limit = max(1, int(getattr(ctx.cfg.ui, "max_results", 3)))
+    options = _format_options(pending, limit, Option)
+    keywords = getattr(ctx, "keywords", {})
+    from core.selector import select_from_text
+
+    def resolve_text(text: str) -> int | None:
+        return select_from_text(text, pending, keywords)
+
+    selected = ui.select(options, _translator_message(translator, "selection.title", "Candidates"), resolve_text=resolve_text)
+    if selected is None:
+        return _reader_eof(getattr(ui, "key_reader", None))
+    try:
+        index = int(selected)
+    except (TypeError, ValueError):
+        return False
+    _download_candidate(ctx, registry, ui, translator, index)
+    return False
+
+
+def _ask_system(ui: Any, translator: Any, systems: Mapping[str, Any], Option: Any) -> str | None:
+    common = ["snes", "megadrive", "psx", "psp", "dreamcast", "segacd", "gba", "nes", "n64", "mame", "fbneo", "neogeo"]
+    names = [name for name in common if name in systems and bool(getattr(systems[name], "downloadable", True))]
+    if not names:
+        names = [name for name in sorted(systems) if bool(getattr(systems[name], "downloadable", True))][:12]
+    options = [
+        Option(index=i + 1, title=name, region=None, size_bytes=None, source="", filename="")
+        for i, name in enumerate(names)
+    ]
+    selected = ui.select(options, _translator_message(translator, "local.ask_system", "Which system is it for?"))
+    if selected is None:
+        return None
+    try:
+        pos = int(selected) - 1
+    except (TypeError, ValueError):
+        return None
+    if 0 <= pos < len(names):
+        return names[pos]
+    return None
+
+
+def _run_local_flow(
+    text: str,
+    ctx: Any,
+    registry: Mapping[str, Any],
+    ui: Any,
+    translator: Any,
+    Option: Any,
+) -> bool:
+    """Handle a turn without the LLM; return True if EOF was reached."""
+    from core.intent import parse_intent
+    from tools.system_detector import detect_system
+
+    intent = parse_intent(text, ctx.systems, getattr(ctx, "keywords", {}))
+    turn_id = getattr(ctx, "turn_id", "")
+    urls = ctx.provenance.get_user_urls(turn_id) if turn_id else []
+    if intent.action in ("confirm", "cancel"):
+        return False
+    if intent.action == "unknown":
+        if urls:
+            intent = SimpleNamespace(action="download", title=None, system=None, region=None)
+        else:
+            ui.print_transcript(_translator_message(translator, "local.unknown", "I did not understand that."))
+            return False
+    if intent.action in ("download", "search"):
+        if urls and intent.action == "download":
+            url = urls[0]
+            system = intent.system
+            if not system:
+                detected = detect_system(intent.title or url, ctx.systems)
+                if detected.system and detected.confidence >= 0.5:
+                    system = detected.system
+            if not system:
+                system = _ask_system(ui, translator, ctx.systems, Option)
+                if not system:
+                    return _reader_eof(getattr(ui, "key_reader", None))
+            info = ctx.systems.get(system)
+            if info is None or not bool(getattr(info, "downloadable", True)):
+                ui.print_transcript(_translator_message(translator, "errors.tool.unknown_system", "Unknown system."))
+                return False
+            result = registry["download_rom"](url=url, system=system)
+            _print_tool_result(ui, translator, result)
+            return False
+        title = intent.title
+        if not title:
+            ui.print_transcript(_translator_message(translator, "local.unknown", "I did not understand that."))
+            return False
+        system = intent.system
+        if not system:
+            detected = detect_system(title, ctx.systems)
+            if detected.system and detected.confidence >= 0.5:
+                system = detected.system
+            else:
+                system = _ask_system(ui, translator, ctx.systems, Option)
+                if not system:
+                    return _reader_eof(getattr(ui, "key_reader", None))
+        info = ctx.systems.get(system)
+        if info is None or not bool(getattr(info, "downloadable", True)):
+            ui.print_transcript(_translator_message(translator, "errors.tool.unknown_system", "Unknown system."))
+            return False
+        ui.print_transcript(
+            _translator_message(translator, "local.understood", f"Understood: {title} ({system}). Searching...", title=title, system=system)
+        )
+        result = registry["search_roms"](query=title, system=system, region=intent.region)
+        if "error" in result:
+            code = str(result.get("error"))
+            ui.print_transcript(_translator_message(translator, f"errors.tool.{code}", str(result.get("hint") or code)))
+            return False
+        if int(result.get("count", 0)) <= 0:
+            ui.print_transcript(_translator_message(translator, "local.no_results", "No good results found."))
+            return False
+        predictor = getattr(ctx, "predictor", None)
+        if predictor is not None:
+            for candidate in ctx.provenance.get_pending():
+                try:
+                    predictor.learn_from_title(getattr(candidate, "title", ""))
+                except Exception:
+                    pass
+        return _selection_flow(ctx, registry, ui, translator, Option)
+    if intent.action == "help":
+        show = getattr(ui, "show_help", None)
+        if callable(show):
+            show()
+    elif intent.action == "systems":
+        show = getattr(ui, "show_systems", None)
+        if callable(show):
+            show(ctx.systems)
+    elif intent.action == "history":
+        show = getattr(ui, "show_history", None)
+        if callable(show):
+            show(ctx.state.load_history())
+    elif intent.action == "space":
+        from tools.download import check_space
+
+        space = check_space(
+            ctx.cfg.paths.effective_temp_dir,
+            ctx.cfg.paths.roms_root,
+            0,
+            0,
+            ctx.cfg.download,
+        )
+        show = getattr(ui, "show_space", None)
+        if callable(show):
+            show(space)
+    else:
+        ui.print_transcript(_translator_message(translator, "local.unknown", "I did not understand that."))
+    return False
+
+
+def run_app(
+    cfg: Any,
+    deps: Any = None,
+    *,
+    dry_run: bool | None = None,
+    config_path: str | os.PathLike[str] | None = None,
+) -> int:
+    """Run the interactive application loop and return the process exit code."""
+    from agent import Agent
+    from core.commands import CommandRegistry, command_entries, recent_titles
+    from core.llm import AnthropicCompatibleClient
+    from core.logging import configure_logging
+    from core.models import ProvenanceRegistry, ToolContext
+    from core.selector import select_from_text
+    from core.state import StateStore
+    from core.systems import load_systems
+    from core.worker import OperationRunner
+    from i18n import Translator
+    from tools import build_tool_registry
+    from tools.archive import cleanup_staging_dirs
+    from tools.download import cleanup_stale_partials, nearest_existing_ancestor
+    from ui.input import KeyReader, TerminalError, TerminalSession, is_tty
+    from ui.predictor import Predictor
+    from ui.terminal_ui import Option, TerminalUI
+
+    dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
+    clock = _dep(deps, "clock", time.monotonic)
+    real_clock = _dep(deps, "real_clock", time.time)
+    systems = load_systems()
+    keywords = json.loads((PROJECT_ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
+    translator = _dep(deps, "translator", None)
+    if translator is None:
+        translator = Translator(
+            cfg.ui.language,
+            env=os.environ,
+            keywords=keywords,
+            fixed=cfg.ui.language in ("en", "es"),
+        )
+    lock: InstanceLock | None = None
+    logger: Any = None
+    ui: Any = None
+    session: Any = None
+    runner_obj: Any = None
+    proxy: AppRunnerProxy | None = None
+    exit_code = 0
+    try:
+        if not dry_run:
+            lock = InstanceLock(cfg.paths.state_dir, clock=real_clock)
+            try:
+                lock.acquire()
+            except InstanceLockError:
+                message = _translator_message(
+                    translator,
+                    "errors.instance_lock_busy",
+                    "Another instance is already running. Close the other window and try again.",
+                )
+                stream = _dep(deps, "stderr", sys.stderr)
+                try:
+                    print(message, file=stream)
+                except Exception:
+                    pass
+                return 1
+        state_store = _dep(deps, "state_store", None)
+        if state_store is None:
+            state_store = StateStore(
+                cfg.paths.state_dir,
+                history_limit=cfg.state.history_limit,
+                lexicon_limit=cfg.state.user_lexicon_limit,
+                max_file_bytes=cfg.state.max_state_file_bytes,
+                read_only=dry_run,
+                clock=real_clock,
+            )
+        config_path = config_path or _dep(deps, "config_path", PROJECT_ROOT / "config.yaml")
+        resolution = None
+        if _dep(deps, "client", None) is None and _dep(deps, "llm_client", None) is None:
+            from core.config import resolve_api_key
+
+            resolution = resolve_api_key(
+                cfg,
+                env=os.environ,
+                project_root=PROJECT_ROOT,
+                config_path=config_path,
+            )
+        secret_values = [resolution.key.reveal()] if resolution is not None and resolution.key is not None else []
+        if not dry_run:
+            cfg.paths.state_dir.mkdir(parents=True, exist_ok=True)
+            cfg.paths.effective_temp_dir.mkdir(parents=True, exist_ok=True)
+            logger = configure_logging(
+                cfg.paths.state_dir,
+                max_bytes=cfg.state.log_max_bytes,
+                backups=cfg.state.log_backups,
+                secrets=secret_values,
+            )
+            logger.info("KnulliROM-Agent %s starting", "1.0.0")
+            max_age_s = cfg.download.cleanup_max_age_h * 3600
+            temp_dir = cfg.paths.effective_temp_dir
+            cleanup_stale_partials(temp_dir, max_age_s)
+            cleanup_dirs = [temp_dir]
+            for name in systems:
+                candidate = Path(cfg.paths.roms_root) / name
+                if candidate.is_dir() and not candidate.is_symlink():
+                    cleanup_dirs.append(candidate)
+            cleanup_staging_dirs(cleanup_dirs, max_age_s)
+
+        ui = _dep(deps, "ui", None)
+        console = _dep(deps, "console", None)
+        reader = _dep(deps, "key_reader", None)
+        session = _dep(deps, "terminal_session", None)
+        stdin = _dep(deps, "stdin", sys.stdin)
+        stdout = _dep(deps, "stdout", sys.stdout)
+        if ui is None:
+            if console is None:
+                from rich.console import Console
+
+                color = getattr(cfg.ui, "color", "auto")
+                tty_out = is_tty(stdout)
+                console = Console(
+                    file=stdout,
+                    force_terminal=bool(tty_out or color == "always"),
+                    no_color=bool(color == "never"),
+                    highlight=False,
+                )
+            if reader is None and session is None:
+                tty_in = is_tty(stdin)
+                if tty_in:
+                    try:
+                        fd = stdin.fileno() if hasattr(stdin, "fileno") else 0
+                        session = TerminalSession(fd)
+                        session.open()
+                        reader = KeyReader(fd)
+                    except TerminalError as exc:
+                        _write_startup_error(deps, f"error: {exc}")
+                        return 1
+                    except Exception as exc:
+                        _write_startup_error(deps, f"error: terminal initialization failed: {type(exc).__name__}")
+                        return 1
+                else:
+                    reader = KeyReader(stdin)
+            if session is not None and reader is not None and not isinstance(reader, type(None)):
+                reader = _session_reader_wrapper(reader, session)
+            predictor = _dep(deps, "predictor", None)
+            if predictor is None and bool(cfg.input.predictor):
+                try:
+                    predictor = Predictor(
+                        PROJECT_ROOT / "data" / "lexicon",
+                        PROJECT_ROOT / "data" / "dict",
+                        state_store,
+                        keywords,
+                        translator.language,
+                        max_suggestions=cfg.input.max_suggestions,
+                        commands=command_entries(),
+                    )
+                except Exception:
+                    predictor = None
+            ui = TerminalUI(
+                console,
+                translator,
+                cfg,
+                key_reader=reader,
+                keywords=keywords,
+                commands=command_entries(),
+                recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
+                input_enabled=True,
+                refresh_hz=8,
+                predictor=predictor,
+                clock=clock if callable(clock) else time.monotonic,
+            )
+        else:
+            predictor = _dep(deps, "predictor", None)
+            if predictor is not None and hasattr(ui, "set_predictor"):
+                try:
+                    ui.set_predictor(predictor)
+                except Exception:
+                    pass
+        if logger is not None and resolution is not None:
+            english = Translator("en", keywords=keywords)
+            for warning in resolution.warnings:
+                logger.warning("%s", english.t(warning.i18n_key, **warning.params))
+        if resolution is not None:
+            for warning in resolution.warnings:
+                try:
+                    ui.print_transcript(translator.t(warning.i18n_key, **warning.params))
+                except Exception:
+                    pass
+        client = _dep(deps, "client", None) or _dep(deps, "llm_client", None)
+        if client is None:
+            if resolution is not None and resolution.key is not None:
+                try:
+                    client = AnthropicCompatibleClient(
+                        cfg.llm.base_url,
+                        resolution.key,
+                        cfg.llm.model,
+                        timeout_s=cfg.llm.timeout_s,
+                        read_timeout_s=cfg.llm.read_timeout_s,
+                        retries=cfg.llm.retries,
+                        anthropic_version=cfg.llm.anthropic_version,
+                        opener=_dep(deps, "llm_opener", None),
+                        sleeper=_dep(deps, "sleeper", time.sleep),
+                    )
+                except Exception:
+                    client = None
+                    try:
+                        ui.print_transcript(translator.t("local_mode.failure"))
+                    except Exception:
+                        pass
+            else:
+                try:
+                    ui.print_transcript(translator.t("local_mode.no_key"))
+                except Exception:
+                    pass
+        try:
+            ancestor = nearest_existing_ancestor(cfg.paths.effective_temp_dir)
+            usage = shutil.disk_usage(ancestor)
+            if usage.total > 0:
+                percent = (usage.used / usage.total) * 100.0
+                if hasattr(ui, "set_disk_usage"):
+                    ui.set_disk_usage(percent)
+        except Exception:
+            pass
+
+        runner_obj = _dep(deps, "runner", None)
+        if runner_obj is None:
+            runner_obj = OperationRunner(clock=clock if callable(clock) else time.monotonic)
+        proxy = AppRunnerProxy(runner_obj, ui, reader=getattr(ui, "key_reader", reader), session=session)
+        provenance = _dep(deps, "provenance", None)
+        if provenance is None:
+            provenance = ProvenanceRegistry(uuid.uuid4().hex[:12], max_candidates=cfg.search.max_candidates)
+        ctx = ToolContext(
+            cfg=cfg,
+            systems=systems,
+            state=state_store,
+            ui=ui,
+            runner=proxy,
+            dry_run=dry_run,
+            provenance=provenance,
+        )
+        ctx.keywords = keywords
+        ctx.turn_id = ""
+        ctx.predictor = predictor
+        ctx.search_provider = _dep(deps, "search_provider", _dep(deps, "provider", None))
+        if ctx.search_provider is None:
+            http_get_json = _dep(deps, "http_get_json", None)
+            if http_get_json is not None:
+                from tools.search import ArchiveOrgProvider
+
+                ctx.search_provider = ArchiveOrgProvider(http_get_json=http_get_json)
+        registry = build_tool_registry(ctx)
+        agent = Agent(client, registry, ctx) if client is not None else None
+        command_registry = CommandRegistry()
+        command_ctx = SimpleNamespace(
+            translator=translator,
+            configured_language=cfg.ui.language,
+            state=state_store,
+            cfg=cfg,
+            check_space=None,
+            language=translator.language,
+        )
+        start = getattr(ui, "start", None)
+        if callable(start):
+            try:
+                start()
+            except Exception:
+                pass
+        previous_turn = ""
+        if hasattr(ui, "key_reader") and getattr(ui, "key_reader", None) is not None:
+            reader = ui.key_reader
+        while True:
+            text = ui.run_prompt()
+            if text is None:
+                break
+            text = text.strip()
+            if not text:
+                continue
+            if text.startswith("/"):
+                invocation = command_registry.resolve(text)
+                result = command_registry.execute(invocation, command_ctx)
+                if result.status == "unknown":
+                    ui.print_transcript(translator.t("commands.unknown"))
+                    continue
+                if result.status == "usage":
+                    usage_text = translator.t(result.i18n_key)
+                    ui.print_transcript(translator.t("commands.argument_usage", usage=usage_text))
+                    continue
+                if result.command_id == "help":
+                    ui.show_help()
+                elif result.command_id == "systems":
+                    ui.show_systems(systems)
+                elif result.command_id == "history":
+                    ui.show_history(state_store.load_history())
+                elif result.command_id == "space":
+                    space = result.params.get("space")
+                    paths_info = {
+                        "temp_dir": result.params.get("temp_dir"),
+                        "roms_root": result.params.get("roms_root"),
+                    }
+                    ui.show_space(space, paths_info=paths_info)
+                elif result.command_id == "language":
+                    if result.action == "set_language":
+                        target = str(result.params.get("language", "en"))
+                        if target == "auto":
+                            translator.enable_auto()
+                            predictor_lang = translator.language
+                            if predictor is not None:
+                                predictor.set_language(predictor_lang)
+                        else:
+                            translator.set_language(target)
+                            if predictor is not None:
+                                predictor.set_language(target)
+                        ui.print_transcript(translator.t(result.i18n_key, **result.params))
+                elif result.action == "cancel_worker":
+                    if proxy.busy:
+                        proxy.cancel()
+                        ui.print_transcript(translator.t("commands.cancelling"))
+                    else:
+                        _close_modals(ui)
+                        provenance.clear_pending()
+                        ui.print_transcript(translator.t("commands.nothing_to_cancel"))
+                elif result.action == "clear_session":
+                    ui.clear_view()
+                    reset_session = getattr(ui, "reset_session", None)
+                    if callable(reset_session):
+                        reset_session()
+                    provenance.reset()
+                    ctx.turn_id = ""
+                    previous_turn = ""
+                    ui.print_transcript(translator.t("commands.session_cleared"))
+                elif result.action == "exit":
+                    if proxy.busy or proxy.stuck:
+                        proxy.cancel()
+                        proxy.wait(1.0)
+                        if proxy.busy or proxy.stuck:
+                            ui.print_transcript(translator.t("errors.worker_stuck"))
+                            exit_code = 1
+                    break
+                continue
+
+            turn_id = uuid.uuid4().hex[:12]
+            if previous_turn:
+                provenance.clear_turn(previous_turn)
+            previous_turn = turn_id
+            ctx.turn_id = turn_id
+            provenance.current_turn_id = turn_id
+            provenance.register_user_input(turn_id, text)
+            _register_local_paths(text, provenance, turn_id)
+            try:
+                if translator.observe_user_text(text):
+                    if predictor is not None:
+                        predictor.set_language(translator.language)
+                    if hasattr(ui, "set_language"):
+                        # Do not call TerminalUI.set_language here: it fixes the language.
+                        pass
+            except Exception:
+                pass
+            pending = provenance.get_pending()
+            if pending:
+                selected = select_from_text(text, pending, keywords)
+                if selected is not None:
+                    _download_candidate(ctx, registry, ui, translator, selected)
+                    continue
+            handled = False
+            if agent is not None:
+                reply = agent.handle_user_input(text)
+                if reply.status == "ok":
+                    if reply.text:
+                        ui.print_transcript(reply.text)
+                    handled = True
+                    if provenance.get_pending():
+                        eof = _selection_flow(ctx, registry, ui, translator, Option)
+                        if eof:
+                            break
+                elif reply.status == "cancelled":
+                    ui.print_transcript(translator.t("download.cancelled"))
+                    provenance.clear_turn(turn_id)
+                    handled = True
+                else:
+                    if reply.text:
+                        ui.print_transcript(reply.text)
+            if not handled:
+                eof = _run_local_flow(text, ctx, registry, ui, translator, Option)
+                if eof:
+                    break
+            if proxy.stuck:
+                ui.print_transcript(translator.t("errors.worker_stuck"))
+                exit_code = 1
+                break
+        return exit_code
+    finally:
+        if ui is not None:
+            stop = getattr(ui, "stop", None)
+            if callable(stop):
+                try:
+                    stop()
+                except Exception:
+                    pass
+            close = getattr(ui, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
+        if proxy is not None:
+            proxy.close(2.0)
+        elif runner_obj is not None and hasattr(runner_obj, "close"):
+            try:
+                runner_obj.close(2.0)
+            except Exception:
+                pass
+        if logger is not None:
+            for handler in list(logger.handlers):
+                try:
+                    handler.flush()
+                    handler.close()
+                except Exception:
+                    pass
+        if lock is not None:
+            lock.release()
+
+
+def _write_startup_error(deps: Any, message: str) -> None:
+    stream = _dep(deps, "stderr", sys.stderr)
+    try:
+        print(message, file=stream)
+    except Exception:
+        pass

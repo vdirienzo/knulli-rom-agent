@@ -1,0 +1,137 @@
+{
+  "result": [
+    {
+      "files": [
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1).chd",
+          "size": "734003200",
+          "format": "CHD",
+          "md5": "d41d8cd98f00b204e9800998ecf8427e",
+          "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA, Europe) (Rev 1).cue",
+          "size": "12345",
+          "format": "CUE",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (v1.1).pbp",
+          "format": "PBP",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (Japan) (Beta) [T+Eng].iso",
+          "size": "456789",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 2 of 2).chd",
+          "size": "734003200",
+          "format": "CHD",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Sample).iso",
+          "size": "1000",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1) [!].iso",
+          "size": "222333",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1).cue",
+          "size": "not-a-number",
+          "format": "CUE",
+          "md5": "",
+          "sha1": null,
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA)/nested (USA).iso",
+          "size": "24680",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "[BIOS] Metal Gear Solid (USA).iso",
+          "size": "999",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA).rar",
+          "size": "1000",
+          "format": "RAR",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Derivative).iso",
+          "size": "1000",
+          "format": "ISO Image",
+          "source": "derivative"
+        },
+        {
+          "name": "__ia_thumb.jpg",
+          "size": "4567",
+          "format": "JPEG",
+          "source": "original"
+        },
+        {
+          "name": "Item Tile.jpg",
+          "size": "4567",
+          "format": "JPEG",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Scan).iso",
+          "size": "1000",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Box Art).iso",
+          "size": "1000",
+          "format": "Item Tile",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) _thumb.iso",
+          "size": "50",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1)_meta.xml",
+          "size": "200",
+          "format": "Metadata",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1)_files.xml",
+          "size": "300",
+          "format": "Metadata",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (USA)_meta.sqlite",
+          "size": "4000",
+          "format": "Metadata",
+          "source": "metadata"
+        },
+        {
+          "name": "Metal Gear Solid (USA) (Disc 1)",
+          "size": "123",
+          "format": "Unknown",
+          "source": "original"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "files": [
+    {
+      "name": "Metal Gear Solid (Japan) (Disc 1).chd",
+      "size": "650000000",
+      "format": "CHD",
+      "source": "original"
+    },
+    {
+      "name": "Metal Gear Solid (Japan) (Rev A).cue",
+      "size": "600",
+      "format": "CUE",
+      "md5": "c4ca4238a0b923820dcc509a6f75849b",
+      "source": "original"
+    },
+    {
+      "name": "Metal Gear Solid (Japan).rar",
+      "size": "10",
+      "format": "RAR",
+      "source": "original"
+    },
+    {
+      "name": "Metal Gear Solid (Japan) (Disc 1)_meta.xml",
+      "size": "100",
+      "format": "Metadata",
+      "source": "original"
+    }
+  ]
+}

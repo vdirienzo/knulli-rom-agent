@@ -1,0 +1,36 @@
+# Local dependencies installed by scripts/bootstrap.sh
+vendor/
+.vendor-tmp-*/
+vendor.old.*
+
+# Secrets and local environment files
+.env
+.env.local
+
+# Generated frequency dictionaries (scripts/fetch_dicts.py)
+data/dict/
+
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Logs and local runtime artifacts
+*.log
+*.part
+*.meta
+.state.*
+.superpowers/
+
+# Editor and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,4 @@
+/ayuda
+/sistemas
+/espacio
+/salir

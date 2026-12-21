@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "commands": [
+    {
+      "id": "help",
+      "name": "/ayuda",
+      "aliases": ["/help"],
+      "i18n_key": "commands.help.label",
+      "usage_key": "commands.help.usage"
+    },
+    {
+      "id": "systems",
+      "name": "/sistemas",
+      "aliases": ["/systems"],
+      "i18n_key": "commands.systems.label",
+      "usage_key": "commands.systems.usage"
+    },
+    {
+      "id": "history",
+      "name": "/historial",
+      "aliases": ["/history"],
+      "i18n_key": "commands.history.label",
+      "usage_key": "commands.history.usage"
+    },
+    {
+      "id": "cancel",
+      "name": "/cancelar",
+      "aliases": ["/cancel"],
+      "i18n_key": "commands.cancel.label",
+      "usage_key": "commands.cancel.usage"
+    },
+    {
+      "id": "clear",
+      "name": "/limpiar",
+      "aliases": ["/clear"],
+      "i18n_key": "commands.clear.label",
+      "usage_key": "commands.clear.usage"
+    },
+    {
+      "id": "language",
+      "name": "/idioma",
+      "aliases": ["/lang"],
+      "i18n_key": "commands.language.label",
+      "usage_key": "commands.language.usage"
+    },
+    {
+      "id": "space",
+      "name": "/espacio",
+      "aliases": ["/space"],
+      "i18n_key": "commands.space.label",
+      "usage_key": "commands.space.usage"
+    },
+    {
+      "id": "exit",
+      "name": "/salir",
+      "aliases": ["/exit", "/quit"],
+      "i18n_key": "commands.exit.label",
+      "usage_key": "commands.exit.usage"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "result": [
+    {
+      "name": "Chrono Trigger (USA).7z",
+      "size": "52428800",
+      "format": "7z",
+      "md5": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "source": "original"
+    },
+    {
+      "name": "Chrono Trigger (USA) (Alt).7z",
+      "format": "7z",
+      "source": "original"
+    },
+    {
+      "name": "Chrono Trigger (USA).zip",
+      "size": "60000000",
+      "format": "ZIP",
+      "source": "original"
+    },
+    {
+      "name": "Chrono Trigger (USA) (Rev A).sfc",
+      "size": "3145728",
+      "format": "Unknown",
+      "source": "original"
+    },
+    {
+      "name": "[BIOS] Chrono Trigger (USA).sfc",
+      "size": "1024",
+      "format": "Unknown",
+      "source": "original"
+    },
+    {
+      "name": "Chrono Trigger (USA) (Scan).zip",
+      "size": "123",
+      "format": "ZIP",
+      "source": "original"
+    },
+    {
+      "name": "__ia_thumb.jpg",
+      "size": "4567",
+      "format": "JPEG",
+      "source": "original"
+    }
+  ]
+}

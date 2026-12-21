@@ -1,0 +1,328 @@
+{
+  "schema_version": 1,
+  "source": "Curated manually from the KNULLI /userdata/bios/readme.txt manifest (Batocera 42, checked 2026-12-21). The manifest is authoritative; update this file by hand when KNULLI changes BIOS requirements.",
+  "systems": {
+    "amiga500": [
+      {
+        "path": "amiga/kick33180.A500",
+        "md5": "85ad74194e87c08904327de1a9443b7a"
+      },
+      {
+        "path": "amiga/kick37175.A500",
+        "md5": "dc10d7bdd1b6f450773dfb558477c230"
+      },
+      {
+        "path": "amiga/kick34005.A500",
+        "md5": "82a21c1890cae844b3df741f2762d48d"
+      },
+      {
+        "path": "amiga/kick37350.A600",
+        "md5": "465646c9b6729f77eea5314d1f057951"
+      },
+      {
+        "path": "amiga/kick40063.A600",
+        "md5": "e40a5dfb3d017ba8779faba30cbd1c8e"
+      },
+      {
+        "path": "amiga/amiga-os-120.rom",
+        "md5": "85ad74194e87c08904327de1a9443b7a"
+      },
+      {
+        "path": "amiga/amiga-os-130.rom",
+        "md5": "82a21c1890cae844b3df741f2762d48d"
+      },
+      {
+        "path": "amiga/amiga-os-204.rom",
+        "md5": "dc10d7bdd1b6f450773dfb558477c230"
+      },
+      {
+        "path": "amiga/amiga-os-205.rom",
+        "md5": "465646c9b6729f77eea5314d1f057951"
+      },
+      {
+        "path": "amiga/amiga-os-310-a600.rom",
+        "md5": "e40a5dfb3d017ba8779faba30cbd1c8e"
+      }
+    ],
+    "amiga1200": [
+      {
+        "path": "amiga/kick39106.A1200",
+        "md5": "b7cc148386aa631136f510cd29e42fc3"
+      },
+      {
+        "path": "amiga/kick40068.A1200",
+        "md5": "646773759326fbac3b2311fd8c8793ee"
+      },
+      {
+        "path": "amiga/kick40068.A4000",
+        "md5": "9bdedde6a4f33555b4a270c8ca53297d"
+      },
+      {
+        "path": "amiga/amiga-os-300-a1200.rom",
+        "md5": "b7cc148386aa631136f510cd29e42fc3"
+      },
+      {
+        "path": "amiga/amiga-os-310-a1200.rom",
+        "md5": "646773759326fbac3b2311fd8c8793ee"
+      },
+      {
+        "path": "amiga/amiga-os-310-a3000.rom",
+        "md5": "413590e50098a056cfec418d3df0212d"
+      },
+      {
+        "path": "amiga/amiga-os-310-a4000.rom",
+        "md5": "9bdedde6a4f33555b4a270c8ca53297d"
+      },
+      {
+        "path": "amiga/amiga-os-310.rom",
+        "md5": "730888fb1bd9a3606d51f772ed136528"
+      }
+    ],
+    "amigacd32": [
+      {
+        "path": "amiga/kick40060.CD32",
+        "md5": "5f8924d013dd57a89cf349f4cdedc6b1"
+      },
+      {
+        "path": "amiga/kick40060.CD32.ext",
+        "md5": "bb72565701b1b6faece07d68ea5da639"
+      },
+      {
+        "path": "amiga/amiga-os-310-cd32.rom",
+        "md5": "5f8924d013dd57a89cf349f4cdedc6b1"
+      },
+      {
+        "path": "amiga/amiga-ext-310-cd32.rom",
+        "md5": "bb72565701b1b6faece07d68ea5da639"
+      }
+    ],
+    "amigacdtv": [
+      {
+        "path": "amiga/kick34005.A500",
+        "md5": "82a21c1890cae844b3df741f2762d48d"
+      },
+      {
+        "path": "amiga/kick34005.CDTV",
+        "md5": "89da1838a24460e4b93f4f0c5d92d48d"
+      },
+      {
+        "path": "amiga/amiga-os-130.rom",
+        "md5": "82a21c1890cae844b3df741f2762d48d"
+      },
+      {
+        "path": "amiga/amiga-ext-130-cdtv.rom",
+        "md5": "89da1838a24460e4b93f4f0c5d92d48d"
+      }
+    ],
+    "dreamcast": [
+      {
+        "path": "dc/dc_boot.bin",
+        "md5": "e10c53c2f8b90bab96ead2d368858623"
+      },
+      {
+        "path": "dc/dc_flash.bin",
+        "md5": "0a93f7940c455905bea6e392dfde92a4"
+      }
+    ],
+    "msx": [
+      {
+        "path": "MSX.ROM",
+        "md5": "364a1a579fe5cb8dba54519bcfcdac0d"
+      }
+    ],
+    "msx1": [
+      {
+        "path": "openmsx/px-7_pbasic.rom",
+        "md5": "281809cafe63437fc4bffb3033fbd0db"
+      },
+      {
+        "path": "openmsx/px-7_basic-bios1.rom",
+        "md5": "9218f6dd89f7ba01e3090d44721b4260"
+      }
+    ],
+    "msx2": [
+      {
+        "path": "MSX2.ROM",
+        "md5": "ec3a01c91f24fbddcbcab0ad301bc9ef"
+      },
+      {
+        "path": "MSX2EXT.ROM",
+        "md5": "2183c2aff17cf4297bdb496de78c2e8a"
+      }
+    ],
+    "msx2+": [
+      {
+        "path": "openmsx/fs-a1wsx_kanjifont.rom",
+        "md5": "acf53887c2d2783dc059a9b442c86b90"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_basic-bios2p.rom",
+        "md5": "c5c26c3e8bc6c485424818057f0507b9"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_fmbasic.rom",
+        "md5": "0c40e7db1c1fcc2405e4d0cdd215adb4"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_msx2psub.rom",
+        "md5": "7c8243c71d8f143b2531f01afa6a05dc"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_kanjibasic.rom",
+        "md5": "9dfdebfaa6b547222a40aab8bb2e29f8"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_disk.rom",
+        "md5": "00aa02b6077de40a0b51d71a3c3e1d5f"
+      },
+      {
+        "path": "openmsx/fs-a1wsx_firmware.rom",
+        "md5": "fa8e7d4b999af058fe2864a5f2e014ec"
+      },
+      {
+        "path": "openmsx/phc-70fd2_basickun.rom",
+        "md5": "2ce20986da024e9a0e271961c6bc9f01"
+      },
+      {
+        "path": "openmsx/yrw801.rom",
+        "md5": "42af93619160ef2116416f74a6cb12f2"
+      }
+    ],
+    "msxturbor": [
+      {
+        "path": "openmsx/fs-a1gt_firmware.rom",
+        "md5": "af17a344bcc177b97a4888c4c559f3ae"
+      },
+      {
+        "path": "openmsx/fs-a1gt_kanjifont.rom",
+        "md5": "acf53887c2d2783dc059a9b442c86b90"
+      },
+      {
+        "path": "openmsx/ide250.zip",
+        "md5": "afa4b5f2944334f84971af814a24bd5a"
+      },
+      {
+        "path": "openmsx/phc-70fd2_basickun.rom",
+        "md5": "2ce20986da024e9a0e271961c6bc9f01"
+      },
+      {
+        "path": "openmsx/yrw801.rom",
+        "md5": "42af93619160ef2116416f74a6cb12f2"
+      }
+    ],
+    "neogeocd": [
+      {
+        "path": "neocd/neocd_f.rom",
+        "md5": "8834880c33164ccbe6476b559f3e37de"
+      },
+      {
+        "path": "neocd/neocd_sf.rom",
+        "md5": "043d76d5f0ef836500700c34faef774d"
+      },
+      {
+        "path": "neocd/neocd_t.rom",
+        "md5": "de3cf45d227ad44645b22aa83b49f450"
+      },
+      {
+        "path": "neocd/neocd_st.rom",
+        "md5": "f6325a33c6d63ea4b9162a3fa8c32727"
+      },
+      {
+        "path": "neocd/neocd_z.rom",
+        "md5": "11526d58d4c524daef7d5d677dc6b004"
+      },
+      {
+        "path": "neocd/neocd_sz.rom",
+        "md5": "971ee8a36fb72da57aed01758f0a37f5"
+      },
+      {
+        "path": "neocd/front-sp1.bin",
+        "md5": "5c2366f25ff92d71788468ca492ebeca"
+      },
+      {
+        "path": "neocd/top-sp1.bin",
+        "md5": "122aee210324c72e8a11116e6ef9c0d0"
+      },
+      {
+        "path": "neocd/neocd.bin",
+        "md5": "f39572af7584cb5b3f70ae8cc848aba2"
+      },
+      {
+        "path": "neocd/uni-bioscd.rom",
+        "md5": "08ca8b2dba6662e8024f9e789711c6fc"
+      }
+    ],
+    "neogeo": [
+      {
+        "path": "neogeo.zip",
+        "md5": "dffb72f116d36d025068b23970a4f6df"
+      }
+    ],
+    "psx": [
+      {
+        "path": "psxonpsp660.bin",
+        "md5": "c53ca5908936d412331790f4426c6c33"
+      },
+      {
+        "path": "scph101.bin",
+        "md5": "6e3735ff4c7dc899ee98981385f6f3d0"
+      },
+      {
+        "path": "scph1001.bin",
+        "md5": "dc2b9bf8da62ec93e868cfd29f0d067d"
+      },
+      {
+        "path": "scph5500.bin",
+        "md5": "8dd7d5296a650fac7319bce665a6a53c"
+      },
+      {
+        "path": "scph5501.bin",
+        "md5": "490f666e1afb15b7362b406ed1cea246"
+      },
+      {
+        "path": "scph5502.bin",
+        "md5": "32736f17079d0b2b7024407c39bd3050"
+      },
+      {
+        "path": "scph7001.bin",
+        "md5": "1e68c231d0896b7eadcad1d7d8e76129"
+      }
+    ],
+    "saturn": [
+      {
+        "path": "sega_101.bin",
+        "md5": "85ec9ca47d8f6807718151cbcca8b964"
+      },
+      {
+        "path": "mpr-17933.bin",
+        "md5": "3240872c70984b6cbfda1586cab68dbe"
+      },
+      {
+        "path": "mpr-18811-mx.ic1",
+        "md5": "255113ba943c92a54facd25a10fd780c"
+      },
+      {
+        "path": "mpr-19367-mx.ic1",
+        "md5": "1cd19988d1d72a3e7caa0b73234c96b4"
+      },
+      {
+        "path": "saturn_bios.bin",
+        "md5": "af5828fdff51384f99b3c4926be27762"
+      }
+    ],
+    "segacd": [
+      {
+        "path": "bios_CD_E.bin",
+        "md5": "e66fa1dc5820d254611fdcdba0662372"
+      },
+      {
+        "path": "bios_CD_U.bin",
+        "md5": "854b9150240a198070150e4566ae1290"
+      },
+      {
+        "path": "bios_CD_J.bin",
+        "md5": "278a9397d192149e84e820ac621a8edd"
+      }
+    ]
+  }
+}

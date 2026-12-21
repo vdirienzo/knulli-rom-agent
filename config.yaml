@@ -1,0 +1,129 @@
+# KnulliROM-Agent configuration.
+# Missing keys take the defaults shown here; unknown keys (including retired v2 keys), wrong types and out-of-range values are rejected with config_error naming the key path but never the value.
+# Strings may use double or single quotes; lists use "- item" lines; tabs are not allowed.
+
+llm:
+  # Anthropic-compatible base URL. Trailing slashes and a trailing /v1 are normalized by the client.
+  base_url: "https://api.minimax.io/anthropic"
+  # API key stored in this file. Prefer api_key_env or .env; using this key logs a warning.
+  api_key: ""
+  # Environment variable that holds the API key (read before .env and api_key).
+  api_key_env: "ANTHROPIC_API_KEY"
+  # Model name sent in each request.
+  model: "MiniMax-M4"
+  # Maximum output tokens per response; thinking tokens count against this budget (1024-16384).
+  max_tokens: 8192
+  # Optional thinking mode: null | "adaptive" | "disabled". Omitted from requests only when null.
+  # Warning: MiniMax-M4 rejects "disabled" (HTTP 400); the client retries once without thinking/output_config and caches the capability.
+  thinking: "adaptive"
+  # Optional effort level: null | "low" | "medium" | "high" | "xhigh" | "max". Omitted when null.
+  effort: "low"
+  # Overall deadline per attempt in seconds (1-300).
+  timeout_s: 60
+  # Per socket/read-block timeout in seconds (5-20).
+  read_timeout_s: 10
+  # Retries for 429, 5xx, timeouts and network errors (0-5).
+  retries: 2
+  # Value of the anthropic-version request header.
+  anthropic_version: "2023-06-01"
+
+ui:
+  # Interface language: "auto" | "en" | "es". Auto starts in es when the locale is unset, C or POSIX.
+  language: "auto"
+  # Maximum candidate options returned per search (1-8).
+  max_results: 3
+  # Preferred release regions, highest priority first (non-empty, unique).
+  preferred_regions:
+    - "USA"
+    - "World"
+    - "Europe"
+  # Show a visible warning in the confirmation above this size in MB (1-65536).
+  large_file_mb: 512
+  # Color mode: "auto" | "always" | "never". The --color flag overrides this value.
+  color: "auto"
+
+paths:
+  # Root folder with one subfolder per system (absolute path).
+  roms_root: "/userdata/roms"
+  # Persistent state, logs and temporary downloads live here (absolute path).
+  state_dir: "/userdata/system/knulli-rom-agent"
+  # Temporary download folder (absolute path inside state_dir). Empty derives <state_dir>/tmp.
+  temp_dir: ""
+  # BIOS files and KNULLI readme.txt are only read, never written (absolute path).
+  bios_root: "/userdata/bios"
+
+search:
+  # Search items whose file list is inspected (1-20).
+  max_items: 8
+  # Files inspected per item (1-500).
+  max_files_per_item: 200
+  # Maximum pending candidates kept per search and in session (1-100).
+  max_candidates: 50
+  # Results requested per page (1-100) and pages fetched before stopping (1-5).
+  page_size: 50
+  max_pages: 2
+  # Maximum query length in characters (32-512).
+  query_max_chars: 256
+  # Pause between metadata requests in milliseconds (0-5000).
+  metadata_delay_ms: 250
+  # Metadata cache entries (1-512) and TTL in seconds (1-86400).
+  cache_max_entries: 64
+  cache_ttl_s: 3600
+  # Timeout in seconds for search and metadata requests (5-120).
+  timeout_s: 20
+  # Retries for metadata requests on retryable errors (0-5).
+  retries: 2
+
+download:
+  # Hosts allowed for downloads and redirects; literal entries match exactly, "*.example.org" matches subdomains only.
+  allowed_hosts:
+    - "archive.org"
+    - "*.archive.org"
+  # Socket timeouts in seconds: connect (1-60), read (1-120), stall (5-300).
+  connect_timeout_s: 20
+  read_timeout_s: 30
+  stall_timeout_s: 60
+  # Download attempts before giving up (1-5) and retry backoff in seconds (1-60).
+  max_attempts: 3
+  retry_backoff_base_s: 2
+  retry_backoff_max_s: 60
+  # Maximum redirects followed for a download (0-10).
+  max_redirects: 5
+  # Read block size in bytes (4096-1048576).
+  chunk_size_bytes: 65536
+  # Hard cap per file in MB (1-16384).
+  max_download_mb: 2048
+  # Free space multiplier applied to expected bytes (1.0-3.0).
+  free_space_factor: 1.1
+  # Free space kept free on each filesystem in MB (0-8192).
+  min_free_reserve_mb: 1024
+  # Remove .part files and staging dirs older than this many hours at startup (1-720).
+  cleanup_max_age_h: 24
+  extract:
+    # Maximum entries in ZIP/7z archives (1-10000).
+    max_zip_entries: 200
+    # Maximum uncompressed size per file in MB (1-8192).
+    max_extract_file_mb: 1024
+    # Maximum total uncompressed size in MB (1-16384).
+    max_extract_total_mb: 2048
+    # Maximum compression ratio (10-1000).
+    max_extract_ratio: 100
+    # Maximum .7z archive size in MB for the 7z/7zr extractor (1-1024).
+    max_7z_mb: 128
+
+input:
+  # Enable autocomplete suggestions; the --no-predictor flag disables them.
+  predictor: true
+  # Maximum suggestions shown at once (1-6).
+  max_suggestions: 4
+
+state:
+  # Maximum download records kept in state_dir/history.json (10-1000).
+  history_limit: 200
+  # Maximum learned words kept in state_dir/user_lexicon.json (100-10000).
+  user_lexicon_limit: 2000
+  # Maximum bytes read from a state JSON file (1024-16777216).
+  max_state_file_bytes: 1048576
+  # Log rotation size in bytes (4096-16777216) and number of backups (0-10).
+  log_max_bytes: 1048576
+  log_backups: 2

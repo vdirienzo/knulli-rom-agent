@@ -1,0 +1,33 @@
+{
+  "result": [
+    {
+      "files": [
+        {
+          "name": "Metal Gear Solid (Europe) (Disc 1).chd",
+          "size": "700000000",
+          "format": "CHD",
+          "md5": "b1946ac92492d2347c6235b4d2611184",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (En,Fr,De,Es,It).cue",
+          "size": "500",
+          "format": "CUE",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid (Europe) (Disc 1).iso",
+          "size": "700000000",
+          "format": "ISO Image",
+          "source": "derivative"
+        },
+        {
+          "name": "Metal Gear Solid (Europe) (Manual).pdf",
+          "size": "100",
+          "format": "Text",
+          "source": "original"
+        }
+      ]
+    }
+  ]
+}

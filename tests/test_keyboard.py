@@ -1,0 +1,149 @@
+"""Tests for the app-owned five-layer on-screen keyboard."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from i18n import Translator
+from ui.input import Key
+from ui.keyboard import ACCENTS, LAYERS, LETTERS, SYMBOLS, KeyboardPicker, PickerItem, PickerOutcome
+
+
+def _commands():
+    import json
+
+    data = json.loads((Path(__file__).resolve().parent.parent / "data" / "commands.json").read_text(encoding="utf-8"))
+    return data["commands"]
+
+
+def _picker(lang: str = "en", recent=None, commands=None):
+    translator = Translator(lang)
+    picker = KeyboardPicker(translator, commands=commands if commands is not None else _commands(), recent_titles=recent)
+    picker.open(recent)
+    return picker
+
+
+def test_layers_cycle_in_exact_order() -> None:
+    picker = _picker()
+    assert picker.layer == "letters"
+    seen = [picker.layer]
+    for _ in range(4):
+        picker.next_layer(1)
+        seen.append(picker.layer)
+    assert tuple(seen) == LAYERS
+    picker.next_layer(1)
+    assert picker.layer == "letters"
+    picker.next_layer(-1)
+    assert picker.layer == "close"
+
+
+def test_letters_accents_symbols_contents_and_grid_bounds() -> None:
+    picker = _picker()
+    values = [item.value for item in picker.items if item.kind == "char"]
+    assert tuple(values) == LETTERS
+    picker.move("left")
+    assert picker.index == 0
+    picker.move("up")
+    assert picker.index == 0
+    picker.move("right")
+    assert picker.index == 1
+    picker.move("down")
+    assert picker.index > 1
+    for _ in range(20):
+        picker.move("down")
+        picker.move("right")
+    assert picker.index == len(picker.items) - 1
+    picker.set_layer("accents")
+    assert tuple(item.value for item in picker.items if item.kind == "char") == ACCENTS
+    picker.set_layer("symbols")
+    assert tuple(item.value for item in picker.items if item.kind == "char") == SYMBOLS
+
+
+def test_start_inserts_character_and_keeps_keyboard_open() -> None:
+    picker = _picker()
+    outcome = picker.handle_key(Key("enter"))
+    assert outcome.action == "insert"
+    assert outcome.text == "a"
+    assert outcome.item is not None and outcome.item.kind == "char"
+    assert picker.is_open
+
+
+def test_backspace_space_and_physical_char_outcomes() -> None:
+    picker = _picker()
+    assert picker.handle_key(Key("backspace")).action == "delete"
+    assert picker.handle_key(Key("char", " ")).action == "space"
+    outcome = picker.handle_key(Key("char", "é"))
+    assert outcome.action == "insert"
+    assert outcome.text == "é"
+    assert picker.handle_key(Key("esc")).action == "close"
+    assert picker.handle_key(Key("ctrl_c")).action == "cancel"
+
+
+def test_close_layer_has_exactly_close_and_cancel() -> None:
+    picker = _picker()
+    picker.set_layer("close")
+    items = picker.items
+    assert len(items) == 2
+    assert items[0].kind == "close"
+    assert items[1].kind == "cancel"
+    assert picker.index == 0
+    assert picker.handle_key(Key("enter")).action == "close"
+    picker.move("down")
+    assert picker.handle_key(Key("enter")).action == "cancel"
+
+
+def test_commands_layer_inserts_without_executing() -> None:
+    picker = _picker(recent=["Super Mario World", "super mario world", "Metal Gear Solid"])
+    picker.set_layer("commands")
+    command_items = [item for item in picker.items if item.kind == "command"]
+    assert len(command_items) == 8
+    recent_items = [item for item in picker.items if item.kind == "recent"]
+    assert [item.value for item in recent_items] == ["Super Mario World", "Metal Gear Solid"]
+    outcome = picker.handle_key(Key("enter"))
+    assert outcome.action == "insert"
+    assert outcome.item is not None and outcome.item.kind == "command"
+    assert outcome.text == command_items[0].value
+
+
+def test_commands_layer_without_history_shows_disabled_row() -> None:
+    picker = _picker(lang="es", recent=[])
+    picker.set_layer("commands")
+    disabled = [item for item in picker.items if not item.enabled]
+    assert len(disabled) == 1
+    assert disabled[0].kind == "disabled"
+
+
+def test_labels_change_with_language() -> None:
+    en = _picker("en")
+    es = _picker("es")
+    en.set_layer("close")
+    es.set_layer("close")
+    assert en.items[0].label != es.items[0].label
+    assert es.items[0].label == es.translator.t("keyboard.close")
+    assert es.items[1].label == es.translator.t("keyboard.cancel")
+
+
+def test_render_fits_width_and_rows() -> None:
+    for lang in ("en", "es"):
+        picker = _picker(lang, recent=["Juego muy largo con nombre enorme " * 4])
+        for layer in LAYERS:
+            picker.set_layer(layer)
+            for width in (60, 40):
+                lines = picker.render_grid(width, 5)
+                assert lines
+                assert all(len(line) <= width for line in lines)
+                joined = "\n".join(lines)
+                if width >= 60:
+                    assert f"{LAYERS.index(layer) + 1}/5" in joined
+                assert "/" in joined
+        picker.set_layer("letters")
+        lines = picker.render_grid(60, 3)
+        assert len(lines) <= 6
+
+
+def test_no_action_uses_west_button() -> None:
+    picker = _picker()
+    before = picker.index
+    outcome = picker.handle_key(Key("char", "\x00"))
+    assert outcome.action == "noop"
+    assert picker.index == before

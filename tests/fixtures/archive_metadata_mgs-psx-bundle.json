@@ -1,0 +1,20 @@
+{
+  "result": [
+    {
+      "files": [
+        {
+          "name": "Metal Gear Solid Collection Pack (USA) (Disc 1).iso",
+          "size": "600000000",
+          "format": "ISO Image",
+          "source": "original"
+        },
+        {
+          "name": "Metal Gear Solid Collection Pack (USA) (Disc 2).iso",
+          "size": "600000000",
+          "format": "ISO Image",
+          "source": "original"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,629 @@
+# KnulliROM-Agent
+
+KnulliROM-Agent is a lightweight agent for the Anbernic RG40XX-H console running KNULLI (a Batocera fork; ARM64, 1 GB RAM, 4-inch 640x480 display, WiFi and Bluetooth). You type a request in natural language - from a physical or Bluetooth keyboard, over SSH, or with the app's own on-screen keyboard driven by the gamepad - and the agent searches Internet Archive for the ROM, shows options, asks for confirmation, downloads it and saves it to `/userdata/roms/<system>/`.
+
+The app draws its own terminal UI in VaixTerm with `rich`. It does not use external on-screen keyboards or VaixTerm layouts: the app's own keyboard has 5 layers (letters, accents, symbols, commands/recents and close) and is operated only with D-pad, Start, Select, East (A) and North (X). Physical, Bluetooth and SSH keyboards remain the full-text input path.
+
+## Status of this version
+
+- Version `1.0.0`; the interface ships in English and Spanish (Rioplatense voseo), with automatic initial language detection.
+- Downloads use only the Python standard library (`urllib`). No `aria2c` and no `pip` on the console are required.
+- Web search is out of scope for v1: there is no adapter, no tool and no configuration keys for it.
+- The items in "Verify on device" have not been declared verified on the console yet; each one is recorded with its real result after running it.
+
+## Requirements
+
+- **Python >= 3.10.** The console runs Python 3.12.8. Python 3.10 reaches end of life in October 2026: Python 3.12 or newer is recommended on the device, and CI keeps 3.10, 3.12 and 3.14 until the floor is reviewed when a dependency stops supporting 3.10. The code avoids APIs exclusive to Python 3.11 or newer.
+- **Pinned runtime dependencies** (no compiled dependencies; all four are `py3-none-any` wheels):
+  - `rich==15.0.0` (with `pygments==2.21.0`, `markdown-it-py==4.4.0` and `mdurl==0.1.2` as pure dependencies).
+  - `requirements.txt` and `requirements.lock` are the source of truth for versions, URLs and SHA256 hashes. `markdown-it-py` 4.4.0 sets the Python 3.10 minimum.
+- **On the device:** KNULLI with VaixTerm, `unzip`, `7z`/`7zr`, `curl`, `wget`, `rsync`, `sha256sum` and `python3` (3.12.8 on the verified console). There is no `pip`, `pytest`, system `rich` or `aria2c`. The app is installed with its own pip-free bootstrap.
+- **On the host for PC-side installation:** `bash`, `python3`, `rsync` and `ssh` (with SSH enabled on KNULLI).
+- **On the host for development and tests:** Python 3.10, 3.12 or 3.14, `pytest==9.2.0` and, optionally, `PyYAML==6.0.2` only as a test oracle (the environment marker excludes it on Python 3.14). See "Development and tests".
+
+## Installation
+
+Installation is handled by `scripts/install_knulli.sh`, which copies the code to `/userdata/knulli-rom-agent`, runs the pip-free bootstrap (`scripts/bootstrap.sh` -> `scripts/fetch_wheels.py`), creates the launcher and menu icon in Tools or Ports, updates `gamelist.xml` and restarts EmulationStation. State, logs and temporary files live separately in `/userdata/system/knulli-rom-agent`.
+
+### From a PC (recommended)
+
+Requirements: SSH enabled on KNULLI and `rsync` on the PC. The installer defaults to `--host ""` (local mode against the destination filesystem); for a remote install pass `--host root@knulli` or set `KNULLI_HOST=root@knulli` in the environment. The default KNULLI SSH password is `linux`; change it before exposing the console to a network.
+
+```sh
+# Preview first, without writing anything:
+sh scripts/install_knulli.sh --host root@knulli --dry-run
+
+# Real install or upgrade over SSH/rsync (replace the host with the console IP):
+sh scripts/install_knulli.sh --host root@192.168.174.147
+
+# Optional: also install a local .env (for example with the MiniMax key) on the console:
+sh scripts/install_knulli.sh --host root@192.168.174.147 --env-file .env
+```
+
+The installer defaults to the Tools menu (`/userdata/roms/tools`) when EmulationStation accepts `.sh` scripts there, so **KnulliROM-Agent** appears in **Tools** with its icon and description. It installs `images/knulli-rom-agent.png` next to the launcher and writes `<image>./images/knulli-rom-agent.png</image>` in the Tools `gamelist.xml`, preserving all other entries. If the console only accepts scripts in Ports, the same launcher and icon are installed there instead.
+
+`--env-file` is optional: the installer never copies `.env` automatically. On the console `/userdata` is exFAT and shared over SMB, so a `.env` file there is readable from the network; prefer exporting `ANTHROPIC_API_KEY` in the console shell or remove the secret from the share when not needed.
+
+### Directly over SSH on the console
+
+If you prefer to work from an SSH session on the console itself, copy the project to a temporary directory under `/userdata` (for example with `scp` or with `rsync --recursive --times --whole-file --no-perms --no-owner --no-group`) and run the installer in local mode:
+
+```sh
+# On the PC:
+rsync --recursive --times --whole-file --no-perms --no-owner --no-group \
+  ./ root@knulli:/userdata/knulli-rom-agent-src/
+
+# Over SSH on the console:
+ssh root@knulli
+sh /userdata/knulli-rom-agent-src/scripts/install_knulli.sh \
+  --target /userdata/knulli-rom-agent \
+  --state-dir /userdata/system/knulli-rom-agent
+```
+
+The installer excludes `tests`, `docs`, `PROMPT.md`, `plan.md`, `plan-gap-analysis.md`, `vendor`, `.env` and `config.yaml` from the copy and never touches `/userdata/roms` or `/userdata/bios`. Synchronization uses `rsync --recursive --times --whole-file --no-perms --no-owner --no-group --delete` (the three `--no-*` options are mandatory on exFAT). If `$target/config.yaml` already exists it is kept intact and the new one is copied as `$target/config.yaml.new`; if it does not exist, the project's file is copied.
+
+### Installer options
+
+The installer and the bootstrap have their own options; these are not `main.py` flags.
+
+| `scripts/install_knulli.sh` option | Default | Effect |
+|---|---|---|
+| `--host HOST` | `""` (`KNULLI_HOST`) | Empty or absent: local mode on the filesystem. With a value (for example `root@knulli`): prefixes `ssh`/`rsync` with `HOST:`. |
+| `--target DIR` | `/userdata/knulli-rom-agent` | Code installation directory. |
+| `--state-dir DIR` | `/userdata/system/knulli-rom-agent` | State, logs and temporary directory; created only on a real run. |
+| `--roms-dir DIR` | `/userdata/roms` | ROMs root; used to detect Tools/Ports and never deleted. |
+| `--es-systems PATH` | `/usr/share/emulationstation/es_systems.cfg` | Live EmulationStation configuration used to detect the scripts system. |
+| `--scripts-dir DIR` | detected | Force the launcher directory (Tools or Ports). |
+| `--wheel-dir DIR` | - | Offline mode: bootstrap and `fetch_wheels.py` use only local wheels from that directory, with no network. |
+| `--env-file PATH` | - | Optional: explicitly copy a local env file (for example `.env` with `ANTHROPIC_API_KEY`) to `TARGET/.env`; the warning about SMB/exFAT permissions is printed. By default `.env` is never copied. |
+| `--skip-bootstrap` | - | Do not run the wheel bootstrap. |
+| `--no-launcher` | - | Do not create the launcher, the menu icon or the `gamelist.xml` entry. |
+| `--no-restart` | - | Do not restart EmulationStation at the end. |
+| `--dry-run` | - | Print actions without copying, writing `config.yaml.new`, updating `gamelist.xml`, creating state or restarting; it may query disk usage with `df`. |
+
+`scripts/bootstrap.sh` accepts the `scripts/fetch_wheels.py` options: `--lock PATH` (default `<project>/requirements.lock`), `--vendor DIR` (default `<project>/vendor`), `--wheel-dir DIR` (offline, no network) and `--force`. It is a POSIX `sh` wrapper that checks for `python3` >= 3.10 and runs `fetch_wheels.py`.
+
+### Online and offline installation (`--wheel-dir`)
+
+- **Online:** `scripts/install_knulli.sh` runs `sh "$target/scripts/bootstrap.sh" --vendor "$target/vendor"` (or the SSH equivalent). `fetch_wheels.py` reads `requirements.lock`, downloads the four `py3-none-any` wheels from `files.pythonhosted.org`, verifies SHA256 before extracting, rejects zip members that are absolute paths, contain `..` or are symlinks, validates that `rich`, `pygments`, `markdown_it` and `mdurl` import in a subprocess, and atomically replaces `vendor/` with a `vendor.old.<pid>` backup. It is idempotent through the `vendor/.wheel-lock.json` marker.
+- **Offline:** on a machine with network and `pip`, download the exact wheels to a directory:
+
+  ```sh
+  python3 -m pip download --only-binary=:all: --no-deps --requirement requirements.txt --dest wheels/
+  ```
+
+  Copy `wheels/` to the PC or console and pass `--wheel-dir` to the installer (or to the bootstrap). With `--wheel-dir`, `fetch_wheels.py` does not use the network: it requires the exact file from each `requirements.lock` entry, verifies SHA256 and fails with a clear message if one is missing. You can also run `scripts/bootstrap.sh --wheel-dir /path/to/wheels` over SSH to repair an installation.
+
+If the bootstrap fails it leaves the previous `vendor/` intact; if an interruption leaves `vendor` missing with a `vendor.old.<pid>` backup, the next run restores the backup before continuing.
+
+### What gets installed and first launch
+
+- Code and `vendor/` in `/userdata/knulli-rom-agent`.
+- State in `/userdata/system/knulli-rom-agent`: `history.json`, `user_lexicon.json`, `agent.log`, `agent.log.1`, `agent.log.2`, `agent.lock` and `tmp/`. It is created when a real run starts, not by `--check`, `--dry-run` or `--version`.
+- Launcher `KnulliROM-Agent.sh` in `$roms_dir/tools` if `es_systems.cfg` includes Tools (which accepts `.sh`), otherwise in `$roms_dir/ports`; Tools has priority over Ports and, when Tools is chosen, an old Ports launcher (and old Ports icon) is removed to avoid a duplicate entry.
+- Menu icon `images/knulli-rom-agent.png` next to the launcher. The source icon is `data/knulli-rom-agent.png` (640x480 PNG, KNULLI/Anbernic RG40XX-H style); the installer copies it atomically and adds `<image>./images/knulli-rom-agent.png</image>` plus an English description to the `gamelist.xml` entry. Other entries and their metadata are preserved; the update is atomic.
+- `gamelist.xml` entry for `KnulliROM-Agent` in the detected scripts directory; if the entry already exists it is updated in place with the icon and description instead of being duplicated.
+- EmulationStation restart with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`), unless `--no-restart` is given. The restart drops any open ES session.
+- If `/userdata` usage is above 90 %, the installer prints a visible warning: the installation still fits because it uses only a few MB, but large downloads may be blocked by the space check.
+
+The generated launcher uses absolute paths and works from any CWD. The default device lines are below (the installer substitutes `APP_DIR` and `STATE_DIR` from `--target` and `--state-dir`):
+
+```bash
+#!/bin/bash
+# KnulliROM-Agent launcher. EmulationStation runs it with /bin/bash.
+# No VaixTerm OSK flags: the installed build's on-screen keyboard is unusable.
+# Use absolute paths only; the app must work from any CWD.
+APP_DIR=/userdata/knulli-rom-agent
+STATE_DIR=/userdata/system/knulli-rom-agent
+LOG="$STATE_DIR/launch.log"
+mkdir -p "$STATE_DIR/tmp"
+if ! command -v vaixterm >/dev/null 2>&1; then
+  echo "vaixterm not found; run from SSH: python3 $APP_DIR/main.py" >>"$LOG"
+  exit 1
+fi
+if [ ! -d "$APP_DIR/vendor/rich" ]; then
+  # Pre-seed fallback: bootstrap again if vendor/ is missing or incomplete.
+  /bin/bash "$APP_DIR/scripts/bootstrap.sh" >>"$LOG" 2>&1 || exit 1
+fi
+exec vaixterm -e "python3 $APP_DIR/main.py" --no-credit -s 14
+```
+
+`vaixterm` stdout/stderr are not redirected: EmulationStation already captures them in `es_launch_stdout.log` and `es_launch_stderr.log`. The launcher redirects only its own diagnostics and bootstrap output to `<state_dir>/launch.log`; the app writes its log to `<state_dir>/agent.log`. No on-screen keyboard options are passed to VaixTerm, and the launcher does not rely on `chmod` (it is cosmetic on exFAT; ES runs it with `/bin/bash`).
+
+**First launch:** in EmulationStation open **Tools** (or **Ports** if that is the detected scripts system), find **KnulliROM-Agent** with its icon and press East (A). If the launcher or icon does not appear, restart EmulationStation with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`) so it rereads `gamelist.xml`. As an SSH fallback, from any directory:
+
+```sh
+python3 /userdata/knulli-rom-agent/main.py
+```
+
+**If startup fails, inspect these logs:**
+
+- `/userdata/system/logs/es_launch_stdout.log` and `/userdata/system/logs/es_launch_stderr.log` (EmulationStation's capture of the launcher).
+- `/userdata/system/knulli-rom-agent/launch.log` (launcher and bootstrap diagnostics).
+- `/userdata/system/knulli-rom-agent/agent.log` (app log, with rotation and redaction; see "Logging and redaction").
+- `/userdata/system/knulli-rom-agent/agent.log.1` and `agent.log.2` (rotated backups).
+
+## SSH, physical keyboard and piped input
+
+```sh
+ssh root@KNULLI        # default password: linux (change it)
+python3 /userdata/knulli-rom-agent/main.py --check
+python3 /userdata/knulli-rom-agent/main.py
+```
+
+Over SSH or with a physical/Bluetooth keyboard you get full UTF-8 text, Enter, Tab, Esc and Ctrl+C. The app never calls `input()` or performs blocking reads without a timeout; the main thread owns the terminal, configures `termios` (no echo, no canonical mode and no `ISIG`, so Ctrl+C arrives as byte `0x03` and decodes as the `ctrl_c` key) and restores it in a `finally` path, including `SIGTERM`, `SIGHUP` and error exits. Resizes (`SIGWINCH`) are handled through a self-pipe and trigger a redraw at the real size.
+
+If `stdin` is not a TTY (for example a pipe), `termios` and signals are left untouched: bytes are read with the same decoder until EOF, EOF finishes the active operation and the app exits with 0. There is no extra script flag; for example:
+
+```sh
+TMP=$(mktemp -d)
+printf '/help\n/space\n/exit\n' | python3 /userdata/knulli-rom-agent/main.py \
+  --dry-run --lang en \
+  --roms-root "$TMP/roms" --state-dir "$TMP/state"
+```
+
+That command exits with 0 and creates neither `$TMP/roms` nor `$TMP/state` nor any file under `$TMP`. The app works from any CWD: every resource path is derived from the project root.
+
+## Gamepad use: own keyboard and controls
+
+### Key mapping
+
+The gamepad sends these bytes when VaixTerm's on-screen keyboard is closed (VaixTerm's keyboard must not be used). The on-screen help and UI always show both the physical position and the KNULLI label.
+
+| Position / KNULLI label | Byte sent | Use in the app |
+|---|---|---|
+| D-pad | Arrows (`ESC [ A/B/C/D`) | Move highlight, selection cursor, confirmation focus and keyboard cells; Up/Down in suggestions and history. |
+| Start | Enter (CR) | Send input; on an empty line open the app keyboard; accept a selection, confirmation or keyboard cell. |
+| Select | Tab | Accept the highlighted suggestion, open the keyboard in selection mode with an empty buffer, cycle the 5 keyboard layers and cancel in confirmation and during a busy operation. |
+| East (A) | `0x7f` (DEL, Backspace) | Delete the character before the cursor in the input; cancel during a busy operation. Does nothing in confirmation. |
+| North (X) | Space | Insert a space; it is not a confirm button in confirmation. |
+| South (B) | Nothing | Does nothing in any state. |
+| West (Y) | Unused | The app does not depend on West (Y). |
+| L1 / R1 | Scroll | Scroll the view. |
+
+No gamepad button sends Esc or Ctrl+C. Those keys arrive only from a physical/Bluetooth keyboard or SSH and are documented for each state.
+
+### The 5-layer on-screen keyboard
+
+On an empty prompt, Start (CR) opens the app's own keyboard; with text on the line, Start sends it. With active suggestions, the D-pad moves the highlight and Tab/Select accepts the highlighted suggestion. Inside the keyboard:
+
+- The D-pad moves the highlight over the grid and stops at the edges (it does not wrap); Start types or activates the highlighted cell.
+- Select cycles the 5 layers in order: **Letters**, **Accents**, **Symbols**, **Commands/Recents** and **Close**. Shift+Tab (physical keyboard) cycles in reverse.
+- **Letters:** `a` to `z` in lowercase (search is case-insensitive).
+- **Accents:** `a-acute e-acute i-acute o-acute u-acute u-diaeresis n-tilde` (the six Spanish accented vowels and vowels with diaeresis plus n with tilde, stored as UTF-8 in `i18n/es.json` and the layer definitions).
+- **Symbols:** digits and useful signs for names, regions and URLs: `0-9 - _ . / : ( ) [ ] + ' "`.
+- **Commands/Recents:** quick commands (`/help`, `/systems`, `/history`, `/cancel`, `/clear`, `/lang`, `/space`, `/exit`; the rendered names follow the active interface language from `data/commands.json`, so Spanish includes `/ayuda`, `/sistemas`, `/historial`, `/cancelar`, `/limpiar`, `/idioma`, `/espacio` and `/salir`) and up to 8 recent titles from download history (`history.json`, newest first, deduplicated by `casefold`), supplied by the commands layer. Cells insert their text into the input and do not execute themselves.
+- **Close:** always contains exactly the **Close** and **Cancel** cells; **Close** keeps the text and closes the keyboard without sending, **Cancel** discards the text and closes the keyboard without sending. The Close layer leaves the Close cell highlighted so a single Start exits. Every layer also includes a **Close** cell to leave the keyboard with the D-pad.
+- **East (A) / Backspace** deletes the character before the cursor in the input. **North (X)** inserts a space. **Esc** (physical keyboard or SSH) closes the keyboard keeping the text.
+- The grid fits in 60 columns and 20 rows together with the transcript and help line; the highlight is clearly distinguishable. On short heights it paginates with a `pos/total` indicator. The target geometry is 64x28 (`-s 14`), the supported minimum is 60x20 and it gracefully degrades down to 40x12.
+
+### Selection, confirmation and busy operations
+
+- **Selection of results or system:** the D-pad moves the highlight; Start picks the highlighted item and opens confirmation; Tab/Select with an empty buffer opens the app keyboard; Esc (keyboard/SSH only) cancels the selection and returns to the prompt. Numbers do not need to be typed: natural-language text (ordinals, regions, size, for example the Spanish keywords in `data/keywords.json`) is resolved locally by the selector rules.
+- **Confirmation:** the D-pad moves focus between **Confirm** and **Cancel**; Start activates the highlighted button. It is cancelled with **Esc** (physical keyboard or SSH) or **Select** (gamepad) - never with East (A) - and also with a cancel word from `data/keywords.json`. **East (A)** and **South (B)** do nothing in confirmation. Typed confirm/cancel words come from `data/keywords.json` and are resolved locally without calling the model.
+- **Long-running operation** (model call, search, download or extraction): there is no keyboard or selection. **East (A)** and **Select** cancel; with a physical keyboard or SSH, **Esc** and **Ctrl+C** also cancel; **South (B)** does nothing. Cancellation requests the worker to stop, deletes `.part` files and staging, rolls back moves and pending state and returns to the prompt. If the worker does not finish within the grace period, the UI reports it and stays busy; `/exit` attempts a bounded close and exits with code 1 after restoring the terminal.
+
+### Interface language and replies
+
+- `ui.language` accepts `auto`, `en` or `es`; `--lang en|es` and `/lang en|es` fix the interface for the session. With `auto`, the initial language comes from `LC_ALL`, then `LC_MESSAGES`, then `LANG`: if it starts with `es`, `es` is chosen; if it starts with `en`, `en` is chosen; if it is empty, `C`/`POSIX` or another locale, `es` is chosen. On the verified console `LANG` and `LC_ALL` are empty, so the initial language is Spanish.
+- Automatic interface switching is triggered only by the user's natural-language text, never by model text, titles, filenames, tool results or commands: it requires 3 consecutive turns with enough confidence and a margin in favor of the other language (`AUTO_SWITCH_TURNS = 3`, `AUTO_CONFIDENCE_MIN = 0.8`, `AUTO_MARGIN_MIN = 0.25`, `AUTO_MIN_TOKENS = 2`). An uncertain turn, a command, a URL or a short text resets the counter. `/lang auto` re-enables automatic detection only when `ui.language` is `auto`.
+- The agent always replies in the language of the user's last natural-language message, regardless of the interface language. `/lang` and `--lang` do not change the reply language. Replies are short: at most two sentences per turn, no preambles and no heavy markdown; option lists, the keyboard, confirmations and progress are drawn by the UI.
+
+## CLI flags (`main.py`)
+
+These are the flags of `python3 /userdata/knulli-rom-agent/main.py`; `--help` output is in English.
+
+| Flag | Value | Effect | Errors |
+|---|---|---|---|
+| `--config PATH` | path | Uses that file instead of `<project>/config.yaml`; a relative path is resolved against the CWD. | Missing, unreadable or not a file: code 2 (also with `--check`). Invalid content: code 1. |
+| `--roms-root PATH` | path | Overrides `paths.roms_root`; normalized to an absolute path against the CWD. | Empty or containing control characters: code 2. |
+| `--state-dir PATH` | path | Overrides `paths.state_dir`; normalized to an absolute path against the CWD, recalculates `paths.temp_dir` when it was derived and moves the log and lock. | Empty or containing control characters: code 2. If it leaves an explicit `temp_dir` outside the new `state_dir`: configuration error, code 1. |
+| `--lang en\|es` | enum | Fixes the interface language for the session (disables `auto`). | Invalid value: code 2. |
+| `--color auto\|always\|never` | enum | Overrides `ui.color`. | Invalid value: code 2. |
+| `--dry-run` | - | Runs the full flow and the same UI without downloading or writing anything. | - |
+| `--no-predictor` | - | Sets `input.predictor` to `false` for the session. | - |
+| `--version` | - | Prints `KnulliROM-Agent 1.0.0` and exits with 0; loads no configuration, imports no `rich` and creates no files, directories or logs. | - |
+| `--check` | - | Runs the English preflight and exits with 0 or 1; imports no `rich`, creates no files or logs and makes no API calls. | Any mandatory failure: code 1. |
+| `-h`, `--help` | - | Prints English CLI help and exits with 0. | - |
+
+- **Mode priority:** `--version` > `--help` > `--check` > normal run or `--dry-run`. `--version` and `--check` can be combined with configuration flags (`--config`, `--roms-root`, `--state-dir`); `--lang` does not affect `--check` output, which is English CLI text.
+- **Exit codes:** `0` success (normal exit via `/exit`, EOF on piped input, `--version`, `--check` with no mandatory failures, `--dry-run` completed); `1` runtime failure (invalid configuration or missing default `config.yaml`, `--check` with a mandatory failure, missing `rich` on a real run, `termios` error, unhandled error); `2` CLI usage error (unknown flag, invalid or missing value, explicit missing `--config`, empty path). Startup errors are printed to stderr in English with an `error: ...` prefix and never show secret values.
+- **`--dry-run`:** not an offline mode (it may read the network for search, metadata and the model), but it does not download or write anything: it creates no `roms_root`, `state_dir`, `tmp`, lock or logs; it does not create or delete `.part` files; it does not clean old partials; it does not extract archives; it does not generate `.m3u` files; it does not add history; it does not persist the learned lexicon; it does not quarantine corrupt files. At download time it prints a localized simulation line with the URL, computed destination path, expected size and resulting free space, treats the download as completed and continues to the final message. It may read configuration, `history.json`, `user_lexicon.json`, lexicons, dictionaries and `disk_usage` on the nearest existing ancestor without creating directories.
+- **`--check` (preflight):** prints one line per check with `[ok]`, `[warn]` or `[fail]`: Python version (`>= 3.10`, mandatory), `rich`, `pygments`, `markdown_it` and `mdurl` modules locatable (mandatory; suggests `scripts/bootstrap.sh` when missing), valid configuration (mandatory, with `file:line:column` and no values), `roms_root`/`state_dir`/`temp_dir` paths using the nearest-existing-ancestor rule (mandatory; reports `"will be created at startup"`), space and minimum reserve (informational; warns below reserve or above 90 % usage), API key presence and source without the value (warns when missing, when it comes from a file or when the file is readable by group/others), HTTPS probe of `archive.org`, the `llm.base_url` host and `pypi.org` (4 s each; any failure is a warning), tools (`vaixterm`, `7z`/`7zr`, `unzip`) and dictionaries, and locale (`LANG`/`LC_ALL` and initial language). It exits with 1 only if there is a mandatory `fail`; `warn` does not change the code. If configuration could not be loaded, path checks use defaults and are marked unverified.
+
+## Quick commands
+
+Typing `/` at the start of the line opens a command dropdown filtered by prefix (folded without accents or case), navigable with Up/Down and completable with Tab (Select); Enter (Start) executes it when the name or alias matches exactly. Names, aliases and usage strings live in `data/commands.json`; Python uses canonical English identifiers (`help`, `systems`, `history`, `cancel`, `clear`, `language`, `space`, `exit`) and English aliases work in any interface language.
+
+If the sent text starts with `/`, it never goes to the model: it is either a recognized command or alias, or the app answers locally with the localized "unknown command" message from `i18n` pointing to `/help` (or `/ayuda` in Spanish). Commands are always resolved locally, without network, LLM or state file access; matching is case-insensitive and trims surrounding spaces. A command with extra arguments (except `/lang`) prints its localized usage and does nothing; for example `/history 5` is invalid usage and changes no state.
+
+The table lists English command names and the localized Spanish command names from `data/commands.json`; these Spanish strings are command names, not prose.
+
+| English command | Alias | Localized Spanish command | Semantics |
+|---|---|---|---|
+| `/help` | - | `/ayuda` | Prints localized help to the transcript: how to open the app keyboard, keys per state, the command and alias list, the current interface language and a note that the agent replies in the user's language. Changes no state except the transcript. |
+| `/systems` | - | `/sistemas` | Prints the known systems from `data/systems.json` (localized name, folder id and BIOS mark) in a compact width-aware table. Read-only. |
+| `/history` | - | `/historial` | With no arguments: prints the last downloads (up to 10, newest to oldest: title, system, size, date and path). If empty, shows a localized message. With arguments (for example `/history 5`) shows localized usage and does nothing. Read-only from the in-memory history. |
+| `/cancel` | - | `/cancelar` | If a worker is active, requests cancellation (like the busy cancel keys) and shows a localizing "cancelling" message. Otherwise, if a selection, confirmation or keyboard is open, closes or discards it and clears pending candidates; if nothing is active, shows the localized "nothing to cancel" message. Never calls the model. |
+| `/clear` | - | `/limpiar` | Session reset: clears the buffer, suggestions, keyboard, dialog, pending candidates, file tokens and the conversation history sent to the model. Attempts to clear the visible screen with `ESC[2J ESC[H ESC[3J` only in live mode (in plain mode it prints a separator line; never uses the alternate screen) and shows a localized "session cleared" message. Does not erase state files, download history, learned lexicon, interface language or configuration. |
+| `/lang` | - | `/idioma` | With no arguments shows the current interface language and usage (`/lang en\|es`). With `en` or `es` switches the interface immediately and fixes the language for the session (disables automatic switching). With `auto` re-enables automatic detection only when `ui.language` is `auto`; if it was fixed by config or `--lang`, replies with localized usage. Any other argument shows localized usage. Does not change the agent reply language and does not write `config.yaml`. |
+| `/space` | - | `/espacio` | Shows free space on the filesystems of `paths.temp_dir` and `paths.roms_root`, the minimum reserve (`min_free_reserve_mb`) and whether the reserve is met, using read-only `check_space`, which resolves the nearest existing ancestor without creating directories and never calls `disk_usage` on a nonexistent path. Also reports the configured path and resolved ancestor. With nonexistent paths it replies without creating anything. With arguments, shows localized usage. |
+| `/exit` | `/quit` | `/salir` | If a worker is active, requests cancellation and waits for completion (same path as a normal cancellation, including `.part` cleanup); if the worker is stuck after the grace period, shows a localized warning, closes in bounded fashion and exits with code 1 after restoring `termios` and stopping `Live`. Then closes the keyboard or dialog, restores `termios`, closes the log and exits with 0. If idle, exits immediately with 0. Does not ask for confirmation and writes no extra state. |
+
+- From the app keyboard, the **Commands/Recents** layer only inserts the command text into the input; it does not execute it. The user sends it with Start and it is resolved by the same command registry.
+- `/cancel`, `/clear` and `/exit` act on UI or worker state; `/help`, `/systems`, `/history` and `/space` only print; `/lang` only changes the interface. None of them calls the LLM client or agent tools.
+- If a confirmation dialog is open, a submitted command is processed as a command and the dialog stays open except for `/cancel`, `/clear` and `/exit`.
+
+## Configuration
+
+### File, YAML subset and strict validation
+
+The default configuration is `<project>/config.yaml`, independent of the CWD. `--config PATH` accepts another path (relative to the CWD). A missing default `config.yaml` is a startup error (code 1); an explicit missing or unreadable `--config` is a usage error (code 2), even with `--check`. Invalid content in a readable file gives code 1.
+
+The app does not use PyYAML at runtime: it parses `config.yaml` with its own strict YAML-subset parser (`core/config.py`). It accepts nested maps with keys `[a-z][a-z0-9_]*`, block sequences of scalars (`- item`), `null`/`~`, `true`/`false` booleans, integers, decimals, double-quoted strings (JSON escapes) or single-quoted strings (`''`), plain scalars, `#` comments and LF or CRLF line endings in UTF-8 without BOM. It rejects with `file:line:column: key.path: message`: tabs, unterminated quotes, duplicate keys (reporting the first line), flow collections (`[ ]`, `{ }`), anchors and aliases (`&`, `*`), tags (`!`), block scalars (`|`, `>`), multiple documents (`---`, `...`), multiline scalars, complex keys, nested lists or lists of maps, invalid indentation and any construct outside the subset. Missing keys take code defaults.
+
+Schema validation is strict:
+
+- **Unknown keys:** rejected with `ConfigError`/`config_error` naming the key path and its `line:column`, never the received value. This includes retired v2 keys (`download.use_aria2c`, `search.web_search.*`, `search.providers`): they are neither accepted nor silently ignored. There are no dead keys in the schema and every example key has an effect.
+- **Types, enums and ranges:** booleans must be booleans (not `"true"` or `1`); integers reject booleans and floats; decimal fields accept integers and convert them; lists must be lists of strings; enums and ranges are the ones shown in `config.yaml` comments. In particular `llm.thinking` accepts `null`, `"adaptive"` or `"disabled"` (default `"adaptive"`), `llm.max_tokens` is between 1024 and 16384, `llm.read_timeout_s` is between 5 and 20 and `llm.timeout_s` is between 1 and 300.
+- **Paths:** `paths.*` must be absolute; relative paths and `~` are rejected. Empty (or absent) `paths.temp_dir` derives `<state_dir>/tmp` and is recalculated when `--state-dir` moves the state; a non-empty explicit `temp_dir` is resolved and must stay inside `state_dir`, otherwise it is a configuration error telling you to empty `paths.temp_dir`. `state_dir` must not be inside `roms_root`, nor `roms_root` inside `state_dir`.
+- **No secrets in errors:** errors show the path, line, column and expected constraint, but never the received value; in particular never `llm.api_key` or keys with `key` or `token` in their name.
+
+### Main defaults
+
+`config.yaml` ships the same defaults with English comments; you can edit your values and leave any key at its default.
+
+| Section | Keys and defaults |
+|---|---|
+| `llm` | `base_url: "https://api.minimax.io/anthropic"`, `api_key: ""`, `api_key_env: "ANTHROPIC_API_KEY"`, `model: "MiniMax-M4"`, `max_tokens: 8192` (1024..16384), `thinking: "adaptive"` (`null \| "adaptive" \| "disabled"`), `effort: "low"` (`null \| "low" \| "medium" \| "high" \| "xhigh" \| "max"`), `timeout_s: 60` (1..300), `read_timeout_s: 10` (5..20), `retries: 2` (0..5), `anthropic_version: "2023-06-01"`. |
+| `ui` | `language: "auto"` (`auto \| en \| es`), `max_results: 3` (1..8), `preferred_regions: ["USA", "World", "Europe"]`, `large_file_mb: 512` (1..65536), `color: "auto"` (`auto \| always \| never`). |
+| `paths` | `roms_root: "/userdata/roms"`, `state_dir: "/userdata/system/knulli-rom-agent"`, `temp_dir: ""` (empty derives `<state_dir>/tmp`), `bios_root: "/userdata/bios"`. |
+| `search` | `max_items: 8` (1..20), `max_files_per_item: 200` (1..500), `max_candidates: 50` (1..100), `page_size: 50` (1..100), `max_pages: 2` (1..5), `query_max_chars: 256` (32..512), `metadata_delay_ms: 250` (0..5000), `cache_max_entries: 64` (1..512), `cache_ttl_s: 3600` (1..86400), `timeout_s: 20` (5..120), `retries: 2` (0..5). `page_size * max_pages` cannot exceed 10000. |
+| `download` | `allowed_hosts: ["archive.org", "*.archive.org"]`, `connect_timeout_s: 20` (1..60), `read_timeout_s: 30` (1..120), `stall_timeout_s: 60` (5..300), `max_attempts: 3` (1..5), `retry_backoff_base_s: 2` (1..60), `retry_backoff_max_s: 60` (1..60), `max_redirects: 5` (0..10), `chunk_size_bytes: 65536` (4096..1048576), `max_download_mb: 2048` (1..16384), `free_space_factor: 1.1` (1.0..3.0), `min_free_reserve_mb: 1024` (0..8192), `cleanup_max_age_h: 24` (1..720). |
+| `download.extract` | `max_zip_entries: 200` (1..10000), `max_extract_file_mb: 1024` (1..8192), `max_extract_total_mb: 2048` (1..16384), `max_extract_ratio: 100` (10..1000), `max_7z_mb: 128` (1..1024). |
+| `input` | `predictor: true` (disable with `--no-predictor`), `max_suggestions: 4` (1..6). |
+| `state` | `history_limit: 200` (10..1000), `user_lexicon_limit: 2000` (100..10000), `max_state_file_bytes: 1048576` (1024..16777216), `log_max_bytes: 1048576` (4096..16777216), `log_backups: 2` (0..10). |
+
+Value precedence: code defaults < `config.yaml` < CLI flags (`--roms-root`, `--state-dir`, `--lang`, `--color`, `--no-predictor`). Environment variables are used only for the API key (the variable named by `llm.api_key_env`) and for the initial locale when `ui.language` is `auto`.
+
+About `llm.thinking`: the default is `"adaptive"` and it is omitted from requests only when `null`. MiniMax documentation warns that MiniMax-M4 rejects `"disabled"` with HTTP 400/422; when that happens the client retries once without `thinking`/`output_config` and caches the capability for that client/model. `llm.max_tokens` counts thinking tokens too; the client defaults to 8192 and never sends `temperature`, `top_p` or `top_k`.
+
+### API key and `.env`
+
+The API key is resolved in this order; an empty or whitespace-only value counts as absent:
+
+1. The environment variable named by `llm.api_key_env` (default `ANTHROPIC_API_KEY`).
+2. A `.env` file next to the `config.yaml` in use and, if it does not define the variable, `<project>/.env`. The first one that defines it wins.
+3. `llm.api_key` inside `config.yaml`.
+
+If there is no key, the app does not fail: it enters no-LLM mode and tells you in one line. The full flow (search, selection, confirmation, download, extraction and saving) keeps working through the local intent, selector and confirmation rules.
+
+To use `.env`, copy `.env.example` to `.env` and fill only what you need:
+
+```dotenv
+# Copy to .env and fill only the variables you need.
+# The app reads this file with its own parser: no shell expansion, no command substitution.
+# Real environment variables take precedence over .env and over config.yaml.
+ANTHROPIC_API_KEY=
+```
+
+The `.env` parser is built in (`load_dotenv`): UTF-8 without BOM; ignores empty lines and `#` comments (with optional leading spaces); accepts an optional `export ` prefix; `NAME=VALUE` with `NAME` `[A-Za-z_][A-Za-z0-9_]*`; it does **not** expand `$VAR`, backticks, command substitution or line continuations. An unquoted value is trimmed and ends at `#` preceded by a space or at end of line; single quotes are literal until the closing quote; double quotes allow only `\\` and `\"` as escapes and after the closing quote only spaces or a comment are allowed. A duplicate variable in the same file is an error with `line:column`. Values with control characters are rejected when used as a key; they are never exported to `os.environ`.
+
+**Precedence and warnings** (once per run, in English in the log and as one localized line in the UI, never with the value):
+
+- If the key comes from `.env` or `config.yaml`, it warns you to prefer the environment variable.
+- If the contributing file has group or other read bits (`st_mode & 0o044`), it warns that exFAT and SMB shares do not enforce Unix permissions and that you should use the environment variable. `--check` reports the source (`env:NAME`, `dotenv:<path>`, `config:<path>` or `missing`) and these warnings without the value.
+- **SMB/exFAT warning:** `/userdata` is shared over SMB (user `root`, default password `root`) and `chmod` does not protect secrets on exFAT. Do not store the key in `/userdata` if the share is exposed: use the environment variable in the session or remove the secret from the share. `config.yaml` and `.env` in `/userdata/knulli-rom-agent` are readable over SMB.
+
+The key is wrapped in an `ApiKey` object whose `repr` and `str` show `<redacted>` and whose only access to the value is `reveal()`. The key is never printed, logged, returned to the model or forwarded on redirects. The `x-api-key`, `Authorization` and `anthropic-version` headers are built only from `reveal()` and validated values without CR/LF or control characters.
+
+## Tools, downloads, systems and BIOS
+
+- **Downloads without `aria2c`:** everything uses the standard-library `urllib` and streams into `<state_dir>/tmp` as `.part` files renamed with `os.replace` when complete. Size and MD5/SHA1 checksums are validated when the candidate reports them, HTML/JSON/XML responses with code 200 and mismatched magic bytes are rejected, and only transient errors are retried honoring `Retry-After`. `.part` files and staging older than `cleanup_max_age_h` (24 h) are cleaned at startup.
+- **Allowed hosts:** `download.allowed_hosts` defaults to `archive.org` and `*.archive.org` only (the wildcard covers subdomains, not the bare domain). Every URL and every redirect must be HTTPS on the standard port, without userinfo, sensitive query strings or IP addresses; downgrades are rejected and sensitive headers are never forwarded. Widening `allowed_hosts` is your decision and is documented as a risk.
+- **Space before downloading and before extracting:** free space is checked on the filesystem of `state_dir`/`roms_root` with the minimum reserve (`min_free_reserve_mb: 1024`) and factor (`free_space_factor: 1.1`). Before extracting, the extracted size is estimated (ZIP central directory or `.7z` listing) and space is checked again; if it does not fit, nothing is extracted. If `/userdata` usage is above 90 %, the help line and the download confirmation show a visible warning.
+- **Device tools:** `unzip` 6.00 and `zipfile` for `.zip`; `7zr` (or `7z` 17.05) only for small `.7z` archives. On this console `7z` fails when run from another directory because it looks for `./7z.so`: it is invoked with `cwd` equal to the resolved binary directory (`Path(which("7z")).resolve().parent`, `/usr/bin` on this device) and `7zr`, which works from any CWD, is preferred. Large `.7z` archives are risky because of memory (1 GB): `extract.max_7z_mb` defaults to 128 MiB and a larger `.7z` or a missing extractor is rejected with a clear alternative. `.rar` files are not supported. `curl`, `wget`, `rsync` and `sha256sum` exist on the device for system tasks; the app does not need `aria2c`. There is no web search in v1.
+- **Systems and extensions:** folder names are KNULLI's (not generic Batocera ones): for example Sega CD is `segacd`. The source of truth is KNULLI's `es_systems.yml`, the live copy `/usr/share/emulationstation/es_systems.cfg` and `/userdata/roms/<system>/_info.txt`; `data/systems.json` uses those names and extensions and distinguishes direct ROM extensions, container extensions (`zip`, `7z`), playlists (`.m3u`), disc descriptors and companion extensions. Verified extensions: `psx`: `cue img mdf pbp toc cbn m3u ccd chd iso`; `psp`: `iso cso pbp chd`; `dreamcast`: `cdi cue gdi chd m3u`; `fbneo`, `mame` and `neogeo`: only `zip`/`7z` (kept packed, never extracted); `ports`: `sh squashfs` (not downloadable). An extension outside the system's list asks for explicit confirmation.
+- **Multi-disc and `.m3u`:** when there are several discs, an `.m3u` is generated with relative paths in numeric order inside the system folder (or next to the discs), never overwriting an existing one: if one exists, a deterministic suffix such as `Base (2).m3u` is used. Files are saved to `/userdata/roms/<system>/`; if the name already exists (case-insensitive comparison because exFAT is case-insensitive) a ` (2)`, ` (3)` suffix is added and nothing is ever silently overwritten.
+- **Arcade systems:** `fbneo`, `mame` and `neogeo` keep the `.zip` or `.7z` intact in the system folder; they are not extracted.
+- **BIOS:** the check uses `data/bios_requirements.json`, derived from the authoritative manifest `/userdata/bios/readme.txt` (which includes subfolders such as `dc/`). It verifies each system's BIOS with its subfolders and ZIP members, not with a simple "there is some file in `/userdata/bios`". If a system's BIOS is missing, the confirmation shows a warning but does not block the download. A missing `readme.txt` or a system that requires no BIOS is not an error. On the verified console the PSX, Sega CD and Dreamcast BIOS files are present; no warnings are shown for those systems.
+- **EmulationStation and `.sh` launchers:** `shGenerator` runs launchers with `/bin/bash <script>` and their stdout/stderr go to `/userdata/system/logs/es_launch_stdout.log` and `es_launch_stderr.log`. EmulationStation rewrites gamelists on start and exit; to refresh use `knulli-es-swissknife --restart` or `/etc/init.d/S31emulationstation restart`. The app does not update ROM gamelists by itself: it tells you when to refresh them or restart ES.
+
+## Space, exFAT and SMB
+
+- **`/userdata`:** exFAT over FUSE (`fuseblk`), 112 GB with only about 4.4 GiB free (97 % used), no symlinks and shared over SMB (`root`/`root`). Space is tight: the prior check with a 1024 MiB reserve and 1.1 factor is mandatory, and a file that does not fit is rejected showing how much is needed and how much is free. If you free space, large downloads become possible again; the installer and the app warn when usage is above 90 %.
+- **`/tmp` is a 487 MB tmpfs:** it is not used for downloads or ROMs. Temporary files go to `<state_dir>/tmp`, on the same filesystem as the destination, and are moved with `os.replace`; `.part` files and staging are cleaned on cancel, on failure and at startup when older than `cleanup_max_age_h` (24 h).
+- **No symlinks or hard links:** symlinks and hard links are not relied upon in `/userdata`; names are validated and writes are atomic (`fsync` when the filesystem supports it, `os.replace` and `.corrupt-*` quarantine for damaged JSON). On exFAT, file `fsync` and `os.replace` may fail or degrade differently on power loss; state is written atomically and recovered through quarantine, but exact durability under power loss is not guaranteed.
+- **Permissions:** `chmod` does not protect secrets on exFAT and POSIX permissions are not preserved. `rsync` is always used with `--no-perms --no-owner --no-group`; the launcher does not depend on the execute bit because ES runs it with `/bin/bash`. The console's SMB share can read `config.yaml`, `.env`, logs and history: do not store secrets there if the share is exposed.
+- **Instance lock:** `state_dir/agent.lock` prevents two instances using an exclusive `flock`, with an `O_CREAT|O_EXCL` fallback carrying PID/time when `flock` is unsupported (`ENOLCK`/`EOPNOTSUPP`, common on some FUSE mounts). An orphan lock is reclaimed only when the PID is dead and it is older than 24 h; a live PID's lock is never stolen. `--dry-run` and `--check` do not acquire the lock.
+
+## Logging and redaction
+
+- The app writes `<state_dir>/agent.log` through a single `RotatingFileHandler` in UTF-8, format `%(asctime)s %(levelname)s %(name)s: %(message)s`, logger `knulli_rom_agent`. It adds no console handler: the UI owns the terminal. Log messages are always in English.
+- Rotation: `state.log_max_bytes` (default 1048576, 1 MiB) and `state.log_backups` (default 2). At most `agent.log`, `agent.log.1` and `agent.log.2` remain (3 files). The log is created only when a real run starts: `--version`, `--check` and `--dry-run` create no files, directories or logs. `--state-dir` moves the log together with state.
+- Redaction: `redact_secret` is applied in the logging filter and before showing errors. It replaces with `[redacted]` the resolved secret (if not empty or `None`) and any value of `Authorization`, `Proxy-Authorization`, `x-api-key`, `api_key`/`api-key` (case-insensitively) and `Bearer <token>`. Request/response bodies and complete headers are never logged: only method, URL without sensitive query, status, sizes and duration.
+- The launcher and bootstrap write their diagnostics to `<state_dir>/launch.log`; EmulationStation captures launcher output in `es_launch_stdout.log` and `es_launch_stderr.log`.
+
+## Security
+
+- **KNULLI default credentials:** SSH comes with user `root` and password `linux`; SMB comes with `root`/`root`. Change the default password and disable SSH, SMB or WiFi if you do not use them. The default SSH host is `KNULLI`.
+- **Secrets:** prefer the environment variable for the API key; `.env` and `config.yaml` under `/userdata` are readable over SMB and `chmod` does not protect them on exFAT. The key is never shown in logs, errors, `--check`, the screen or messages to the model, and is never forwarded on redirects.
+- **Untrusted text:** titles, filenames, metadata, provider errors and pasted text are sanitized (C0/C1 controls, ANSI/OSC, DEL and bidi removed) and always drawn as plain text without interpreting Rich markup.
+- **Mandatory confirmation and provenance:** the model cannot skip confirmation or invent URLs, paths, sizes, filenames or systems. URLs must have been typed by the user or come from canonical candidates; there is a single confirmation gate with an internal single-use approval token that is never shown to the model. `select_candidate` does not download; `download_rom` reuses the current approval only for the same canonical fingerprint (system, URL, filename, title, size, MD5, SHA1 and source). A local file supplied by the user is moved only with an opaque session-issued `file_token`.
+- **Network:** HTTPS only to allowed hosts, no redirects outside the allowlist and no credential forwarding; no `aria2c` and no web search in v1. The `--check` probe sends no authentication and does not call `/v1/messages`.
+
+## Development and tests
+
+- **Dependencies:** at runtime only `rich==15.0.0`, `pygments==2.21.0`, `markdown-it-py==4.4.0` and `mdurl==0.1.2`, pinned in `requirements.txt` and in `requirements.lock` (JSON with `lock_version: 1`, `python_min: "3.10"`, and per package `name`, `version`, `filename`, `url`, `sha256` and `requires_python`). Every wheel is `py3-none-any` with a 64-hex SHA256.
+- **Development-only dependencies (host):** `requirements-dev.txt` includes `-r requirements.txt`, `pytest==9.2.0` and `PyYAML==6.0.2; python_version < "3.14"`. PyYAML is used only as an optional YAML parser oracle in tests; if it is not installed those tests are skipped and the app never imports it at runtime. On Python 3.14 the marker prevents installing PyYAML.
+
+```sh
+python3 -m pip install -r requirements-dev.txt
+python3 -m pytest -q
+```
+
+- **CI:** `.github/workflows/ci.yml` runs the suite on a Python 3.10, 3.12 and 3.14 matrix with `pip install -r requirements-dev.txt` and `python3 -m pytest -q`.
+- **Network-free host:** tests install an `autouse` network guard that blocks sockets, DNS, `urllib`, `http.client` and network helpers spawned as subprocesses (`curl`, `wget`, `rsync`, `ssh`, etc.); only loopback is allowed, and local-server tests use explicit loopback seams. Clocks and waits are fake, and external binaries (`7z`, `7zr`, `vaixterm`, `rsync`) are simulated by scripts in a temporary PATH. No test downloads wheels or frequency lists, and none touches Internet Archive, PyPI or the model endpoint.
+- **On the device:** there is no `pytest` or system `rich`. There you run `scripts/device_smoke.sh` (no mandatory network; `--online` is optional) and the manual "Verify on device" list:
+
+  ```sh
+  sh /userdata/knulli-rom-agent/scripts/device_smoke.sh
+  sh /userdata/knulli-rom-agent/scripts/device_smoke.sh --online
+  ```
+
+  It prints `PASS`/`FAIL` per step, runs with empty `LANG=` and `LC_ALL=`, works inside a `mktemp -d` that it cleans on exit and writes nothing into the project; `--online` is skipped with a clear `SKIP` when there is no network.
+- **Test areas:** beyond configuration, logging, the YAML parser and the network guard, the suite covers input and PTY, the app keyboard, the UI at 64x28/60x20/40x12, commands, the agent, tools, search, download, extraction, state, files, BIOS, systems, bootstrap, installer, device smoke and documentation. `tests/test_policy.py` enforces the language policy, absence of emojis, allowed imports and that no Spanish confirmation words or command aliases are hardcoded in Python.
+
+### Updating versions
+
+Versions are updated by hand: edit `requirements.txt`, update `requirements.lock` (verified version, filename, URL and SHA256) and the relevant test constants; then run the suite and regenerate or fetch the wheels. `scripts/fetch_wheels.py` validates the lock (`lock_version`, `python_min`, `-py3-none-any.whl` names, HTTPS URLs and SHA256), rejects sdists and non-pure wheels, and is idempotent through `vendor/.wheel-lock.json`. `aria2c` and web search remain out of v1.
+
+## Local Git and publishing to GitHub
+
+This project is published at [https://github.com/vdirienzo/knulli-rom-agent](https://github.com/vdirienzo/knulli-rom-agent). To clone it on another PC:
+
+```sh
+git clone https://github.com/vdirienzo/knulli-rom-agent.git
+cd knulli-rom-agent
+```
+
+This section also explains how to create a local Git repository for the project and upload it to GitHub. The repository does not version ROMs, BIOS files, `vendor/`, `.env`, `data/dict/` or caches; the `.gitignore` file at the project root already excludes those artifacts.
+
+### 1. Git requirements and initial configuration
+
+```sh
+git --version
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+If you already have a global Git configuration, skip the two `git config` commands. To configure only this repository, run the same commands without `--global` inside the project directory.
+
+### 2. Review the project before versioning it
+
+```sh
+cd /home/user/Projects/rom-agent
+python3 -m pytest -q
+python3 main.py --check
+test ! -f .env && echo "no local .env file"
+```
+
+Make sure `config.yaml` has `api_key: ""` (the real key belongs in an environment variable or in `.env`, which is not versioned). The root `.gitignore` is:
+
+```gitignore
+# Local dependencies installed by scripts/bootstrap.sh
+vendor/
+.vendor-tmp-*/
+vendor.old.*
+
+# Secrets and local environment files
+.env
+.env.local
+
+# Generated frequency dictionaries (scripts/fetch_dicts.py)
+data/dict/
+
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Logs and local runtime artifacts
+*.log
+*.part
+*.meta
+.state.*
+.superpowers/
+
+# Editor and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+```
+
+If you add new local files that must not be published, add them to `.gitignore` before running `git add`.
+
+### 3. Create the local repository and the first commit
+
+```sh
+cd /home/user/Projects/rom-agent
+
+git init -b main
+# If your Git version does not support -b:
+# git init && git checkout -b main
+
+git status --short --ignored
+git check-ignore -v .env vendor data/dict/en.txt 2>/dev/null || true
+```
+
+Check that `git status --short` lists only project files and that `.env`, `vendor/` and `data/dict/` are ignored. Then stage and create the first commit:
+
+```sh
+git add .
+git status
+git diff --cached --stat
+git commit -m "Initial commit: KnulliROM-Agent 1.0.0"
+git tag -a v1.0.0 -m "KnulliROM-Agent 1.0.0"
+git log --oneline --decorate -1
+```
+
+Before committing, check that `git diff --cached --stat` does not include `.env`, `vendor/`, `data/dict/`, logs or state files. If you staged a secret by mistake, remove it from the index before committing with `git restore --staged <file>`.
+
+### 4. Create the GitHub repository and push
+
+Option A, with GitHub CLI (`gh`):
+
+```sh
+gh --version
+gh auth login
+gh repo create knulli-rom-agent --private --source=. --remote=origin --push
+git push origin v1.0.0
+```
+
+Replace `--private` with `--public` if you want a public repository. The `knulli-rom-agent` name is a suggestion; you can use another name.
+
+Option B, creating an empty repository on the GitHub website (without a README, license or `.gitignore` to avoid conflicts) and connecting it from the terminal:
+
+```sh
+cd /home/user/Projects/rom-agent
+git remote add origin https://github.com/<user>/knulli-rom-agent.git
+# SSH alternative:
+# git remote add origin git@github.com:<user>/knulli-rom-agent.git
+
+git remote -v
+git push -u origin main
+git push origin v1.0.0
+```
+
+Replace `<user>` with your GitHub username. For HTTPS, use a personal access token or `gh auth login`; for SSH, add your key to GitHub. Do not put tokens or passwords inside the remote URL, in files or in commits. If the remote repository already has an initial commit, integrate it first with `git pull --rebase origin main` and then run `git push -u origin main`.
+
+### 5. Verify the publication
+
+```sh
+git status
+git branch -vv
+git log --oneline --decorate -3
+git ls-remote --heads origin
+```
+
+On GitHub, check that all project files are present, that `.env`, `vendor/` and `data/dict/` are absent, and that the **Actions** tab runs `.github/workflows/ci.yml` on Python 3.10, 3.12 and 3.14. With GitHub CLI you can inspect the status with:
+
+```sh
+gh run list --limit 5
+gh release create v1.0.0 --title "KnulliROM-Agent 1.0.0" --notes "First KnulliROM-Agent release."
+```
+
+### 6. Workflow for later changes
+
+```sh
+cd /home/user/Projects/rom-agent
+git switch main
+git pull --ff-only
+
+git switch -c feature/my-change
+# Edit files and test:
+python3 -m pytest -q
+
+git add file1 file2
+git status
+git diff --cached
+git commit -m "Describe the change"
+git push -u origin feature/my-change
+gh pr create --fill
+```
+
+After reviewing and merging the pull request on GitHub, return to `main` with `git switch main && git pull --ff-only`. For a small change in your own repository you can also commit and push directly to `main`, but larger changes are better handled with a branch and a pull request.
+
+### 7. If a secret was exposed
+
+If an API key reached a commit or a push, revoke it and generate a new one first. Deleting the file in a new commit does not remove the secret from history. In a brand-new repository the simplest option is to delete the remote repository, clean the local file, add it to `.gitignore` and recreate the history; if history is already shared, use `git filter-repo` or BFG to purge it, force-push and notify collaborators. Never push `.env`, a `config.yaml` containing an `api_key`, `vendor/` or `data/dict/`.
+
+### 8. Common Git and GitHub issues
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `Author identity unknown` | Missing `user.name` or `user.email` | Run `git config --global user.name` and `git config --global user.email`. |
+| `src refspec main does not match any` | No commits yet or the branch is named `master` | Create the first commit and rename the branch with `git branch -M main`. |
+| `remote origin already exists` | The remote is already configured | Change it with `git remote set-url origin <url>`. |
+| `Support for password authentication was removed` | GitHub no longer accepts account passwords over HTTPS | Use `gh auth login`, a personal access token or SSH. |
+| `Updates were rejected` | The remote has commits that are not local | Integrate with `git pull --rebase origin main` and push again. |
+| `git status` shows `.env` or `vendor/` | The file was already tracked before adding `.gitignore` | Remove it from the index with `git rm -r --cached .env vendor` and commit the change. |
+| The Actions workflow fails | Dependencies or Python version | Check the job log on GitHub; run `python3 -m pytest -q` locally. |
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| The launcher does not appear in Tools/Ports | EmulationStation did not reread `gamelist.xml`, or the launcher landed in the other scripts system | Restart ES with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`). Check whether `KnulliROM-Agent.sh` is in `$roms_dir/tools` or `$roms_dir/ports`; the installer prefers Tools and removes an old Ports launcher. |
+| `rich` missing or incomplete `vendor/` at startup | Interrupted bootstrap or missing wheels | Run `/bin/bash /userdata/knulli-rom-agent/scripts/bootstrap.sh` (or with `--wheel-dir` offline) and inspect `launch.log`. The launcher also retries the bootstrap when `vendor/rich` is missing. |
+| `vaixterm not found` in `launch.log` | The KNULLI build has no `vaixterm` in PATH | Use the SSH fallback: `python3 /userdata/knulli-rom-agent/main.py`. |
+| Configuration error with `file:line:column` | Unknown key, wrong type, invalid enum/range, tab or syntax outside the subset | Fix the indicated key. Retired v2 keys (`download.use_aria2c`, `search.web_search.*`, `search.providers`) are rejected: remove them or migrate to v1 `config.yaml`. Also check that an explicit `paths.temp_dir` stays inside `state_dir`. |
+| The app starts without the LLM or returns 401 | Missing or invalid API key | Export `ANTHROPIC_API_KEY` in the session or create `.env`; check the source with `--check` (no value shown). The app keeps working in local mode. |
+| Warning about `.env`/`config.yaml` permissions | The file is readable by group/others, but exFAT/SMB do not protect permissions | Use the environment variable or remove the secret from the SMB share; do not rely on `chmod`. |
+| "Not enough space" or blocked download | `/userdata` at 97 % used with a 1024 MiB reserve | Free space under `/userdata`; check `/space`. The message shows needed and free space. |
+| `.7z` extraction fails | `7z` run from another CWD, file larger than `max_7z_mb` (128 MiB) or low memory | Prefer `7zr`; the app invokes `7z` with `cwd` in the binary directory. If it exceeds the limit or no extractor exists, it is rejected with an alternative; `.rar` is not supported. |
+| `--check` warns about HTTPS | No network, DNS or TLS on the console | It is a `warn`, not a `fail`: the app can start without network. Check WiFi and date/time if the certificate fails. |
+| Two instances or a stale lock | Another instance is running or an orphan lock remains | Close the other instance. A lock is reclaimed only with a dead PID and after 24 h; if the filesystem does not preserve the PID, remove `state_dir/agent.lock` with the app closed. |
+| The worker hangs and `/exit` returns code 1 | Stuck operation (`WorkerStuckError`) | Check `pgrep 7zr` and `agent.log`; exit attempts a bounded close and restores the terminal. If a VaixTerm kill left an orphan `7zr`, terminate the process and clean old staging. |
+| The terminal looks odd after a crash | VaixTerm killed the child with SIGKILL | Reopen the app; a normal start restores `termios` and cleans old partials. |
+| After reinstalling, the new `config.yaml` is not visible | The installer keeps the existing file | The new file was saved as `/userdata/knulli-rom-agent/config.yaml.new`; review it and replace the old one manually if you want. |
+| The launcher does not pick up changes | ES rereads gamelists on start or exit | Restart ES with `knulli-es-swissknife --restart` and open Tools/Ports with East (A) again. |
+
+## Uninstallation
+
+No `pip` is needed. From the PC or over SSH on the console:
+
+```sh
+# Installation (code, vendor, local config.yaml and .env):
+rm -rf /userdata/knulli-rom-agent
+
+# Optional: state, download history, learned lexicon, logs and temporary files:
+rm -rf /userdata/system/knulli-rom-agent
+
+# Launcher (wherever the installer created it), its icon and its gamelist.xml entry:
+rm -f /userdata/roms/tools/KnulliROM-Agent.sh
+rm -f /userdata/roms/tools/images/knulli-rom-agent.png
+rm -f /userdata/roms/ports/KnulliROM-Agent.sh
+rm -f /userdata/roms/ports/images/knulli-rom-agent.png
+```
+
+Also remove the `KnulliROM-Agent` entry from `$scripts_dir/gamelist.xml` and restart EmulationStation with `knulli-es-swissknife --restart` (or `/etc/init.d/S31emulationstation restart`). Uninstalling never deletes `/userdata/roms` or `/userdata/bios`. If you used an environment variable for the key, nothing is stored on disk; if you used `.env` or `config.yaml`, removing the installation directory removes the secret.
+
+## Legal notice and attribution
+
+- **ROMs:** KnulliROM-Agent does not include or distribute ROMs, BIOS files or copyrighted files. It only helps search, verify and download from sources allowed by configuration (Internet Archive by default). Downloading commercial ROMs is the user's responsibility; respect applicable law and copyright.
+- **Frequency lists (FrequencyWords):** frequency dictionaries derived from FrequencyWords are used under the Creative Commons Attribution-ShareAlike 4.0 International license (CC-BY-SA 4.0), with attribution to FrequencyWords. Pinned source commit `525f9b560de45753a5ea01069454e72e9aa541c6`:
+  - `en`: SHA256 `5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458`
+  - `es`: SHA256 `dcff3ad4316192f4dc4ff7d26e637c6ff314ef1ca0f3f720c5649018a71056c0`
+  Derived works from those lists are distributed under the same CC-BY-SA 4.0 license; this README keeps the attribution.
+- **Domain lexicon and bigrams:** the domain-specific lexicon and command bigrams are dedicated to the public domain under CC0-1.0.
+- **Third-party libraries:** Rich under the MIT license; Pygments under BSD-2-Clause; markdown-it-py under MIT; mdurl under MIT. Exact versions and hashes are in `requirements.lock`.
+
+## Verify on device
+
+Run this list on the Anbernic RG40XX-H console running KNULLI. No results are recorded yet: every item is marked pending and is marked with its real result only after running it. `scripts/device_smoke.sh` covers the automatable subset without `pytest` or mandatory network (`--online` adds an optional real test); the rest is the manual checklist.
+
+| # | Check on KNULLI | Expected result | Status |
+|---|---|---|---|
+| 1 | `rich` `Live` rendering in VaixTerm Scarab `013e685` with `-s 14` (64x28). | Stable panel with no flicker or ghosting; input, suggestions and help visible. If flicker appears, record it and evaluate a static renderer outside v1. | Pending |
+| 2 | Keys with VaixTerm's OSK closed and `LANG=`/`LC_ALL=` empty. | D-pad, Start (CR), Select (TAB), East (`0x7f`) and North (space) behave as expected; West is unused; accented characters and the Spanish n with tilde display and process correctly. | Pending |
+| 3 | App keyboard with the gamepad. | Start on an empty prompt opens it; D-pad navigates; Start types; Select cycles Letters, Accents, Symbols, Commands/Recents and Close; East deletes; North inserts a space; a search can be typed and confirmed without VaixTerm's OSK. | Pending |
+| 4 | Cancellation during an active operation (LLM and download/extraction). | Select or East (and Esc/Ctrl+C over SSH) return to the prompt, delete partials and staging and leave no destination files; `pgrep 7zr` shows no live children. | Pending |
+| 5 | SIGKILL of VaixTerm (Select+Start) mid-download or mid-extraction. | After reopening there are no corrupt files in `roms_root`; state parses; recent partials remain up to 24 h (startup cleanup removes those older than `cleanup_max_age_h`), do not block the destination and are accounted for by the space check; report whether an orphan `7z` remains. | Pending |
+| 6 | Installation and bootstrap on the device. | `install_knulli.sh` copies to `/userdata/knulli-rom-agent`, installs `vendor/` online and offline without `pip` and creates the launcher in Tools (or Ports); `python3 main.py` runs on Python 3.12.8 with only `vendor/`; reinstalling does not erase `/userdata/system/knulli-rom-agent` or an edited `config.yaml`. | Pending |
+| 7 | Real search and download on Internet Archive (for example Metal Gear Solid for PS1). | Candidates with region, size and checksum; redirect to `*.archive.org` accepted and `Range` working; MD5/SHA1 verified when present; clear rejection of disallowed hosts. | Pending |
+| 8 | Systems, BIOS, `.m3u` and arcade. | Destination `/userdata/roms/segacd` (Sega CD); relative `.m3u` for multi-disc games without overwriting an existing one (deterministic suffix `Base (2).m3u`, never silent overwrite); BIOS warning from the manifest derived from `/userdata/bios/readme.txt` (adjust the manifest if the real readme differs); `.zip` for `fbneo`/`mame`/`neogeo` kept intact. | Pending |
+| 9 | Space and exFAT. | With 4.4 GiB free and a 1 GiB reserve, a package that does not fit is rejected showing needed and free space; duplicates differing only in case are detected; `os.replace`/`fsync` work or degrade without error; names are visible over SMB. | Pending |
+| 10 | Real `.7z` and memory. | `7zr` extracts a small `.7z`; if only `7z` exists, it works with `cwd` equal to the binary directory (`Path(which("7z")).resolve().parent`, `/usr/bin` on this device); a file larger than `max_7z_mb` (128 MiB) or without an extractor is rejected with an alternative; measure memory and time. | Pending |
+| 11 | Real MiniMax endpoint. | SSE streaming with text, `thinking: "adaptive"` and `tool_use`; `max_tokens: 8192` and `effort: "low"` accepted; `thinking: "disabled"` documented and 400/422 fallback without `thinking`/`output_config`; `read_timeout_s`/`timeout_s`; latency and cost per turn; 401/429/5xx and timeout as specified; Select/East cancels the stream; local mode works without a key or network. | Pending |
+| 12 | Physical/Bluetooth keyboard, SSH and Ports/Tools. | Arrows, Tab, Esc, Ctrl+C and accented text work; Ctrl+C at the prompt does not close the app; `/exit` restores the terminal; the launcher appears after updating gamelists or restarting EmulationStation and launches VaixTerm without on-screen keyboard options. | Pending |
+| 13 | Lifecycle. | `/history`, `/space` (even with nonexistent `state_dir`/`roms_root`), `/lang` and `--check` with fresh paths work on the device; the log rotates at 1 MiB with 2 backups and does not grow without bound; the instance lock (`flock` or `O_EXCL` fallback on exFAT/FUSE) prevents two instances and reclaims orphans only with a dead PID and after 24 h; uninstalling removes installation, launcher and state. | Pending |
+| 14 | File dates and SMB. | `--check` and installation report real paths and space; files with Unicode or long names are saved and visible over SMB; `gamelist.xml` keeps other entries after `--restart`; an existing `config.yaml` is preserved and the new one stays as `config.yaml.new`. | Pending |

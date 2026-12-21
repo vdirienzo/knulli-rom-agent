@@ -1,0 +1,5154 @@
+{
+  "schema_version": 1,
+  "systems": [
+    {
+      "name": "3do",
+      "aliases": [
+        "3do",
+        "3DO Interactive Multiplayer",
+        "Panasonic 3DO"
+      ],
+      "extensions": [
+        "iso",
+        "chd",
+        "cue"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd",
+        "cue"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "abuse",
+      "aliases": [
+        "abuse"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "adam",
+      "aliases": [
+        "adam"
+      ],
+      "extensions": [
+        "wav",
+        "ddp",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "rom",
+        "col",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "advision",
+      "aliases": [
+        "advision",
+        "Adventure Vision"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "amiga",
+      "aliases": [
+        "amiga",
+        "Commodore Amiga",
+        "Amiga computer"
+      ],
+      "extensions": [],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "amiga1200",
+      "aliases": [
+        "amiga1200",
+        "Amiga AGA",
+        "Amiga 1200",
+        "A1200"
+      ],
+      "extensions": [
+        "adf",
+        "uae",
+        "ipf",
+        "dms",
+        "dmz",
+        "adz",
+        "lha",
+        "hdf",
+        "exe",
+        "m3u",
+        "zip",
+        "raw",
+        "scp"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "amiga1200"
+    },
+    {
+      "name": "amiga500",
+      "aliases": [
+        "amiga500",
+        "Amiga OCS/ECS",
+        "Amiga 500",
+        "A500",
+        "Amiga OCS",
+        "Amiga ECS"
+      ],
+      "extensions": [
+        "adf",
+        "uae",
+        "ipf",
+        "dms",
+        "dmz",
+        "adz",
+        "lha",
+        "hdf",
+        "exe",
+        "m3u",
+        "zip",
+        "raw",
+        "scp"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "amiga500"
+    },
+    {
+      "name": "amigacd32",
+      "aliases": [
+        "amigacd32",
+        "Amiga CD32",
+        "CD32",
+        "Amiga CD-32"
+      ],
+      "extensions": [
+        "bin",
+        "cue",
+        "iso",
+        "chd"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "cue",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "amigacd32"
+    },
+    {
+      "name": "amigacdtv",
+      "aliases": [
+        "amigacdtv",
+        "Amiga CDTV",
+        "CDTV"
+      ],
+      "extensions": [
+        "bin",
+        "cue",
+        "iso",
+        "chd",
+        "m3u"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "amigacdtv"
+    },
+    {
+      "name": "amstradcpc",
+      "aliases": [
+        "amstradcpc",
+        "Amstrad CPC",
+        "CPC",
+        "Amstrad"
+      ],
+      "extensions": [
+        "dsk",
+        "sna",
+        "tap",
+        "cdt",
+        "voc",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "apfm1000",
+      "aliases": [
+        "apfm1000",
+        "M-1000"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "apple2",
+      "aliases": [
+        "apple2",
+        "Apple II"
+      ],
+      "extensions": [
+        "nib",
+        "do",
+        "po",
+        "dsk",
+        "mfi",
+        "dfi",
+        "rti",
+        "edd",
+        "woz",
+        "wav",
+        "zip",
+        "7z",
+        "chd",
+        "hdv",
+        "2mg"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "apple2gs",
+      "aliases": [
+        "apple2gs",
+        "Apple IIGS"
+      ],
+      "extensions": [
+        "2mg",
+        "do",
+        "nib",
+        "po",
+        "dsk",
+        "mfi",
+        "dfi",
+        "rti",
+        "edd",
+        "woz",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqui",
+        "ima",
+        "img",
+        "ufi",
+        "360",
+        "ipf",
+        "dc42",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "img"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "arcadia",
+      "aliases": [
+        "arcadia",
+        "Arcadia 2001"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "archimedes",
+      "aliases": [
+        "archimedes"
+      ],
+      "extensions": [
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "ima",
+        "img",
+        "ufi",
+        "360",
+        "ipf",
+        "adf",
+        "apd",
+        "jfd",
+        "ads",
+        "adm",
+        "adl",
+        "ssd",
+        "bbc",
+        "dsd",
+        "st",
+        "msa",
+        "chd",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd"
+      ],
+      "companion_extensions": [
+        "img",
+        "bin",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "arduboy",
+      "aliases": [
+        "arduboy"
+      ],
+      "extensions": [
+        "hex",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "astrocde",
+      "aliases": [
+        "astrocde",
+        "Astrocade"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atari2600",
+      "aliases": [
+        "atari2600",
+        "Atari 2600",
+        "Atari VCS",
+        "VCS",
+        "2600"
+      ],
+      "extensions": [
+        "a26",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atari5200",
+      "aliases": [
+        "atari5200",
+        "Atari 5200",
+        "5200"
+      ],
+      "extensions": [
+        "rom",
+        "xfd",
+        "atr",
+        "atx",
+        "cdm",
+        "cas",
+        "car",
+        "bin",
+        "a52",
+        "xex",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atari7800",
+      "aliases": [
+        "atari7800",
+        "Atari 7800",
+        "7800"
+      ],
+      "extensions": [
+        "a78",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atari800",
+      "aliases": [
+        "atari800",
+        "Atari 800",
+        "Atari 8-bit",
+        "Atari 8bit"
+      ],
+      "extensions": [
+        "rom",
+        "xfd",
+        "atr",
+        "atx",
+        "cdm",
+        "cas",
+        "car",
+        "bin",
+        "a52",
+        "xex",
+        "zip",
+        "7z",
+        "m3u"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atarist",
+      "aliases": [
+        "atarist",
+        "Atari ST",
+        "ST",
+        "Atari ST/STE"
+      ],
+      "extensions": [
+        "st",
+        "msa",
+        "stx",
+        "dim",
+        "ipf",
+        "m3u",
+        "zip",
+        "7z",
+        "hd",
+        "gemdos"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atom",
+      "aliases": [
+        "atom"
+      ],
+      "extensions": [
+        "wav",
+        "tap",
+        "csw",
+        "uef",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "40t",
+        "atm",
+        "bin",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "atomiswave",
+      "aliases": [
+        "atomiswave",
+        "Sammy Atomiswave"
+      ],
+      "extensions": [
+        "lst",
+        "bin",
+        "dat",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "bbc",
+      "aliases": [
+        "bbc",
+        "BBC Micro"
+      ],
+      "extensions": [
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "ima",
+        "img",
+        "ufi",
+        "360",
+        "ipf",
+        "ssd",
+        "bbc",
+        "dsd",
+        "adf",
+        "ads",
+        "adm",
+        "adl",
+        "fsd",
+        "wav",
+        "tap",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "img",
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "bennugd",
+      "aliases": [
+        "bennugd",
+        "Bennu Game Development"
+      ],
+      "extensions": [
+        "dcb",
+        "dat"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "c128",
+      "aliases": [
+        "c128",
+        "Commodore 128",
+        "C-128"
+      ],
+      "extensions": [
+        "d64",
+        "d81",
+        "prg",
+        "lnx",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "c20",
+      "aliases": [
+        "c20",
+        "Commodore VIC-20",
+        "VIC-20",
+        "VIC20",
+        "VC20"
+      ],
+      "extensions": [
+        "20",
+        "40",
+        "60",
+        "rom",
+        "a0",
+        "b0",
+        "crt",
+        "d64",
+        "d81",
+        "prg",
+        "tap",
+        "t64",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "c64",
+      "aliases": [
+        "c64",
+        "Commodore 64",
+        "C-64"
+      ],
+      "extensions": [
+        "d64",
+        "d71",
+        "d81",
+        "crt",
+        "prg",
+        "tap",
+        "t64",
+        "m3u",
+        "zip",
+        "7z",
+        "nib",
+        "g64"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "camplynx",
+      "aliases": [
+        "camplynx",
+        "Camputers Lynx"
+      ],
+      "extensions": [
+        "wav",
+        "tap",
+        "ldf",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cannonball",
+      "aliases": [
+        "cannonball"
+      ],
+      "extensions": [
+        "cannonball"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cavestory",
+      "aliases": [
+        "cavestory",
+        "Cave Story"
+      ],
+      "extensions": [
+        "exe"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cdi",
+      "aliases": [
+        "cdi",
+        "CD-i",
+        "Philips CD-i",
+        "Philips CDi"
+      ],
+      "extensions": [
+        "chd",
+        "cue",
+        "toc",
+        "nrg",
+        "gdi",
+        "iso",
+        "cdr"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd",
+        "cue",
+        "gdi"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cdogs",
+      "aliases": [
+        "cdogs",
+        "C-Dogs SDL"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cgenius",
+      "aliases": [
+        "cgenius",
+        "Commander Genius"
+      ],
+      "extensions": [
+        "cgenius"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "channelf",
+      "aliases": [
+        "channelf",
+        "Channel-F"
+      ],
+      "extensions": [
+        "zip",
+        "rom",
+        "bin",
+        "chf"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "coco",
+      "aliases": [
+        "coco",
+        "Color Computer"
+      ],
+      "extensions": [
+        "wav",
+        "cas",
+        "dsk",
+        "ccc",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "colecovision",
+      "aliases": [
+        "colecovision",
+        "Coleco Vision",
+        "Coleco"
+      ],
+      "extensions": [
+        "bin",
+        "col",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "commanderx16",
+      "aliases": [
+        "commanderx16",
+        "Commander X16"
+      ],
+      "extensions": [
+        "bas",
+        "img",
+        "prg"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "img"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "corsixth",
+      "aliases": [
+        "corsixth"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "cplus4",
+      "aliases": [
+        "cplus4",
+        "Commodore Plus4",
+        "Plus/4",
+        "Plus 4",
+        "C16"
+      ],
+      "extensions": [
+        "d64",
+        "prg",
+        "tap",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "crvision",
+      "aliases": [
+        "crvision",
+        "CreatiVision"
+      ],
+      "extensions": [
+        "bin",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "devilutionx",
+      "aliases": [
+        "devilutionx",
+        "Diablo"
+      ],
+      "extensions": [
+        "mpq"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "dos",
+      "aliases": [
+        "dos",
+        "Dos (x86)",
+        "MS-DOS",
+        "DOSBox"
+      ],
+      "extensions": [
+        "pc",
+        "dos",
+        "zip",
+        "squashfs",
+        "dosz",
+        "m3u",
+        "iso",
+        "cue"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "dreamcast",
+      "aliases": [
+        "dreamcast",
+        "Sega Dreamcast",
+        "DC"
+      ],
+      "extensions": [
+        "cdi",
+        "cue",
+        "gdi",
+        "chd",
+        "m3u"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "gdi",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "dreamcast"
+    },
+    {
+      "name": "easyrpg",
+      "aliases": [
+        "easyrpg",
+        "RPG Maker",
+        "RPG Maker 2000",
+        "RPG Maker 2003"
+      ],
+      "extensions": [
+        "easyrpg",
+        "squashfs",
+        "zip"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "eduke32",
+      "aliases": [
+        "eduke32"
+      ],
+      "extensions": [
+        "eduke32"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "electron",
+      "aliases": [
+        "electron"
+      ],
+      "extensions": [
+        "wav",
+        "csw",
+        "uef",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "ssd",
+        "bbc",
+        "img",
+        "dsd",
+        "adf",
+        "ads",
+        "adm",
+        "adl",
+        "rom",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "img",
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "emulators",
+      "aliases": [
+        "emulators"
+      ],
+      "extensions": [
+        "sh",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fallout1-ce",
+      "aliases": [
+        "fallout1-ce",
+        "Fallout Community Edition"
+      ],
+      "extensions": [
+        "f1ce"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fallout2-ce",
+      "aliases": [
+        "fallout2-ce",
+        "Fallout 2 Community Edition"
+      ],
+      "extensions": [
+        "f2ce"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fbneo",
+      "aliases": [
+        "fbneo",
+        "Final Burn Neo",
+        "FinalBurn Neo",
+        "FBN",
+        "FB Neo"
+      ],
+      "extensions": [
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": true,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fds",
+      "aliases": [
+        "fds",
+        "Family Computer Disk System",
+        "Famicom Disk System",
+        "Disk System"
+      ],
+      "extensions": [
+        "fds",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "flash",
+      "aliases": [
+        "flash",
+        "Flash Player"
+      ],
+      "extensions": [
+        "swf"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fm7",
+      "aliases": [
+        "fm7",
+        "FM-7"
+      ],
+      "extensions": [
+        "wav",
+        "t77",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fmtowns",
+      "aliases": [
+        "fmtowns",
+        "FM-TOWNS",
+        "FM Towns"
+      ],
+      "extensions": [
+        "bin",
+        "m3u",
+        "cue",
+        "d88",
+        "d77",
+        "xdf",
+        "iso",
+        "chd",
+        "toc",
+        "nrg",
+        "gdi",
+        "cdr",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "1dd",
+        "cqm",
+        "cqi",
+        "dsk",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "chd",
+        "gdi"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "fury",
+      "aliases": [
+        "fury",
+        "Ion Fury"
+      ],
+      "extensions": [
+        "grp"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gamate",
+      "aliases": [
+        "gamate"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gameandwatch",
+      "aliases": [
+        "gameandwatch",
+        "Game and Watch",
+        "Game & Watch",
+        "G&W"
+      ],
+      "extensions": [
+        "mgw",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gamecom",
+      "aliases": [
+        "gamecom",
+        "Game.com"
+      ],
+      "extensions": [
+        "bin",
+        "tgc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gamegear",
+      "aliases": [
+        "gamegear",
+        "Game Gear",
+        "Sega Game Gear",
+        "GG"
+      ],
+      "extensions": [
+        "bin",
+        "gg",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gamepock",
+      "aliases": [
+        "gamepock",
+        "Game Pocket Computer"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gb",
+      "aliases": [
+        "gb",
+        "Game Boy",
+        "GameBoy",
+        "Nintendo Game Boy"
+      ],
+      "extensions": [
+        "gb",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gb2players",
+      "aliases": [
+        "gb2players",
+        "Game Boy (2 players)"
+      ],
+      "extensions": [
+        "gb",
+        "gb2",
+        "gbc2",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gba",
+      "aliases": [
+        "gba",
+        "Game Boy Advance",
+        "GameBoy Advance"
+      ],
+      "extensions": [
+        "gba",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gbc",
+      "aliases": [
+        "gbc",
+        "Game Boy Color",
+        "Game Boy Colour",
+        "GameBoy Color"
+      ],
+      "extensions": [
+        "gbc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gbc2players",
+      "aliases": [
+        "gbc2players",
+        "Game Boy Color (2 players)"
+      ],
+      "extensions": [
+        "gbc",
+        "gb2",
+        "gbc2",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gmaster",
+      "aliases": [
+        "gmaster",
+        "Game Master"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gp32",
+      "aliases": [
+        "gp32"
+      ],
+      "extensions": [
+        "smc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gx4000",
+      "aliases": [
+        "gx4000",
+        "Amstrad GX4000"
+      ],
+      "extensions": [
+        "dsk",
+        "m3u",
+        "cpr",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "gzdoom",
+      "aliases": [
+        "gzdoom"
+      ],
+      "extensions": [
+        "wad",
+        "iwad",
+        "pwad",
+        "gzdoom"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "hcl",
+      "aliases": [
+        "hcl",
+        "Hydra Castle Labyrinth"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "hurrican",
+      "aliases": [
+        "hurrican"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "imageviewer",
+      "aliases": [
+        "imageviewer",
+        "Screenshots"
+      ],
+      "extensions": [
+        "jpg",
+        "jpeg",
+        "png",
+        "bmp",
+        "psd",
+        "tga",
+        "gif",
+        "hdr",
+        "pic",
+        "ppm",
+        "pgm",
+        "mkv",
+        "pdf",
+        "mp4",
+        "avi",
+        "webm"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "intellivision",
+      "aliases": [
+        "intellivision",
+        "Mattel Intellivision",
+        "Inty"
+      ],
+      "extensions": [
+        "int",
+        "bin",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "iortcw",
+      "aliases": [
+        "iortcw",
+        "Return To Castle Wolfenstein"
+      ],
+      "extensions": [
+        "rtcw"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "jaguar",
+      "aliases": [
+        "jaguar",
+        "Atari Jaguar"
+      ],
+      "extensions": [
+        "j64",
+        "jag",
+        "cof",
+        "abs",
+        "rom",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "jaguarcd",
+      "aliases": [
+        "jaguarcd",
+        "Jaguar CD",
+        "Atari Jaguar CD"
+      ],
+      "extensions": [
+        "cue",
+        "cdi",
+        "bigpimg"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "cue"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "laser310",
+      "aliases": [
+        "laser310",
+        "Laser 310"
+      ],
+      "extensions": [
+        "vz",
+        "wav",
+        "cas",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "lcdgames",
+      "aliases": [
+        "lcdgames",
+        "LCD Games"
+      ],
+      "extensions": [
+        "mgw",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "library",
+      "aliases": [
+        "library"
+      ],
+      "extensions": [
+        "jpg",
+        "jpeg",
+        "png",
+        "bmp",
+        "psd",
+        "tga",
+        "gif",
+        "hdr",
+        "pic",
+        "ppm",
+        "pgm",
+        "mkv",
+        "pdf",
+        "mp4",
+        "avi",
+        "webm",
+        "cbz",
+        "mp3",
+        "wav",
+        "ogg",
+        "flac",
+        "mod",
+        "xm",
+        "stm",
+        "s3m",
+        "far",
+        "it",
+        "669",
+        "mtm"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "lowresnx",
+      "aliases": [
+        "lowresnx",
+        "Lowres NX"
+      ],
+      "extensions": [
+        "nx",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "lutro",
+      "aliases": [
+        "lutro"
+      ],
+      "extensions": [
+        "lutro",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "lynx",
+      "aliases": [
+        "lynx",
+        "Atari Lynx"
+      ],
+      "extensions": [
+        "bll",
+        "lnx",
+        "lyx",
+        "o",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "macintosh",
+      "aliases": [
+        "macintosh"
+      ],
+      "extensions": [
+        "dsk",
+        "zip",
+        "7z",
+        "mfi",
+        "dfi",
+        "hfe",
+        "mfm",
+        "td0",
+        "imd",
+        "d77",
+        "d88",
+        "1dd",
+        "cqm",
+        "cqi",
+        "ima",
+        "img",
+        "ufi",
+        "ipf",
+        "dc42",
+        "woz",
+        "2mg",
+        "360",
+        "chd",
+        "cue",
+        "toc",
+        "nrg",
+        "gdi",
+        "iso",
+        "cdr",
+        "hd",
+        "hdv",
+        "hdi"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd",
+        "cue",
+        "gdi"
+      ],
+      "companion_extensions": [
+        "img",
+        "bin",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "mame",
+      "aliases": [
+        "mame",
+        "Multiple Arcade Machine Emulator"
+      ],
+      "extensions": [
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": true,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "mastersystem",
+      "aliases": [
+        "mastersystem",
+        "Master System",
+        "Sega Master System",
+        "SMS"
+      ],
+      "extensions": [
+        "bin",
+        "sms",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "megadrive",
+      "aliases": [
+        "megadrive",
+        "Mega Drive",
+        "Sega Mega Drive",
+        "Genesis",
+        "Sega Genesis",
+        "MD"
+      ],
+      "extensions": [
+        "bin",
+        "gen",
+        "md",
+        "sg",
+        "smd",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "megaduck",
+      "aliases": [
+        "megaduck",
+        "Mega Duck / Cougar Boy"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "moonlight",
+      "aliases": [
+        "moonlight",
+        "Moonlight Embedded"
+      ],
+      "extensions": [
+        "moonlight"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "mpv",
+      "aliases": [
+        "mpv"
+      ],
+      "extensions": [
+        "m3u",
+        "mp3",
+        "flac",
+        "webm",
+        "mkv",
+        "flv",
+        "f4v",
+        "f4p",
+        "f4a",
+        "f4b",
+        "vob",
+        "ogv",
+        "ogg",
+        "gif",
+        "gifv",
+        "mng",
+        "avi",
+        "mov",
+        "qt",
+        "wmv",
+        "yuv",
+        "rm",
+        "rmvb",
+        "viv",
+        "asf",
+        "mp4",
+        "m4v",
+        "m4p",
+        "mpg",
+        "mp2",
+        "mpeg",
+        "mpe",
+        "mpv",
+        "m2v",
+        "svi",
+        "3gp",
+        "3g2",
+        "mxf",
+        "roq",
+        "nsv"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "mrboom",
+      "aliases": [
+        "mrboom"
+      ],
+      "extensions": [
+        "libretro"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "msu-md",
+      "aliases": [
+        "msu-md"
+      ],
+      "extensions": [
+        "md",
+        "zip",
+        "7z",
+        "squashfs"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "msx",
+      "aliases": [
+        "msx"
+      ],
+      "extensions": [],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "msx"
+    },
+    {
+      "name": "msx1",
+      "aliases": [
+        "msx1",
+        "MSX 1",
+        "MSX 1st Generation"
+      ],
+      "extensions": [
+        "dsk",
+        "mx1",
+        "rom",
+        "zip",
+        "7z",
+        "cas",
+        "m3u",
+        "ogv",
+        "openmsx"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "msx1"
+    },
+    {
+      "name": "msx2",
+      "aliases": [
+        "msx2",
+        "MSX 2"
+      ],
+      "extensions": [
+        "dsk",
+        "mx2",
+        "rom",
+        "zip",
+        "7z",
+        "cas",
+        "m3u",
+        "ogv",
+        "openmsx"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "msx2"
+    },
+    {
+      "name": "msx2+",
+      "aliases": [
+        "msx2+",
+        "MSX 2+",
+        "MSX2 Plus",
+        "MSX2+ Turbo"
+      ],
+      "extensions": [
+        "dsk",
+        "mx2",
+        "rom",
+        "zip",
+        "7z",
+        "cas",
+        "m3u",
+        "openmsx"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "msx2+"
+    },
+    {
+      "name": "msxturbor",
+      "aliases": [
+        "msxturbor",
+        "MSX Turbo-R",
+        "MSX Turbo R",
+        "Turbo-R",
+        "TurboR"
+      ],
+      "extensions": [
+        "dsk",
+        "mx2",
+        "rom",
+        "zip",
+        "7z",
+        "openmsx",
+        "m3u"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "msxturbor"
+    },
+    {
+      "name": "multivision",
+      "aliases": [
+        "multivision",
+        "Othello Multivision"
+      ],
+      "extensions": [
+        "bin",
+        "sg",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "n64",
+      "aliases": [
+        "n64",
+        "Nintendo 64",
+        "N-64"
+      ],
+      "extensions": [
+        "z64",
+        "n64",
+        "v64",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "n64dd",
+      "aliases": [
+        "n64dd",
+        "Nintendo 64 Disk Drive",
+        "64DD"
+      ],
+      "extensions": [
+        "z64",
+        "n64",
+        "ndd",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "namco22",
+      "aliases": [
+        "namco22",
+        "Namco System 22"
+      ],
+      "extensions": [
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "naomi",
+      "aliases": [
+        "naomi",
+        "Sega Naomi"
+      ],
+      "extensions": [
+        "lst",
+        "bin",
+        "dat",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "naomi2",
+      "aliases": [
+        "naomi2",
+        "Naomi 2",
+        "Sega Naomi 2"
+      ],
+      "extensions": [
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "nds",
+      "aliases": [
+        "nds",
+        "Nintendo DS",
+        "DS",
+        "Nintendo DS/DS Lite"
+      ],
+      "extensions": [
+        "nds",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "neogeo",
+      "aliases": [
+        "neogeo",
+        "Neo-Geo",
+        "Neo Geo",
+        "AES",
+        "Neo Geo AES"
+      ],
+      "extensions": [
+        "7z",
+        "zip"
+      ],
+      "container_extensions": [
+        "7z",
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": true,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": true,
+      "bios_system": "neogeo"
+    },
+    {
+      "name": "neogeocd",
+      "aliases": [
+        "neogeocd",
+        "Neo-Geo CD",
+        "Neo Geo CD",
+        "NeoGeo CD",
+        "NGCD"
+      ],
+      "extensions": [
+        "cue",
+        "iso",
+        "chd"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "cue",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "neogeocd"
+    },
+    {
+      "name": "nes",
+      "aliases": [
+        "nes",
+        "Nintendo Entertainment System",
+        "Famicom",
+        "Nintendo Famicom",
+        "FC"
+      ],
+      "extensions": [
+        "nes",
+        "unif",
+        "unf",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "ngp",
+      "aliases": [
+        "ngp",
+        "Neo-Geo Pocket",
+        "Neo Geo Pocket",
+        "NeoGeo Pocket"
+      ],
+      "extensions": [
+        "ngp",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "ngpc",
+      "aliases": [
+        "ngpc",
+        "Neo-Geo Pocket Color",
+        "Neo Geo Pocket Color",
+        "NGP Color"
+      ],
+      "extensions": [
+        "ngc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "o2em",
+      "aliases": [
+        "o2em",
+        "Odyssey2"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "odcommander",
+      "aliases": [
+        "odcommander",
+        "OD-Commander"
+      ],
+      "extensions": [
+        "odc"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "openbor",
+      "aliases": [
+        "openbor"
+      ],
+      "extensions": [
+        "pak"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "openjazz",
+      "aliases": [
+        "openjazz",
+        "Jazz Jackrabbit"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pc88",
+      "aliases": [
+        "pc88",
+        "PC-8800"
+      ],
+      "extensions": [
+        "cmt",
+        "d88",
+        "u88",
+        "m3u"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pc98",
+      "aliases": [
+        "pc98",
+        "PC-9800"
+      ],
+      "extensions": [
+        "d98",
+        "zip",
+        "98d",
+        "fdi",
+        "fdd",
+        "2hd",
+        "tfd",
+        "d88",
+        "88d",
+        "hdm",
+        "xdf",
+        "dup",
+        "cmd",
+        "hdi",
+        "thd",
+        "nhd",
+        "hdd",
+        "hdn",
+        "m3u"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pcengine",
+      "aliases": [
+        "pcengine",
+        "PC Engine",
+        "TurboGrafx-16",
+        "TurboGrafx 16",
+        "TG-16",
+        "PCE",
+        "PC Engine / TurboGrafx-16"
+      ],
+      "extensions": [
+        "pce",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pcenginecd",
+      "aliases": [
+        "pcenginecd",
+        "PC Engine CD",
+        "TurboGrafx-CD",
+        "TurboGrafx CD",
+        "PCE CD",
+        "PCE-CD",
+        "TG-CD"
+      ],
+      "extensions": [
+        "pce",
+        "cue",
+        "ccd",
+        "iso",
+        "img",
+        "chd"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "cue",
+        "ccd",
+        "chd"
+      ],
+      "companion_extensions": [
+        "img",
+        "bin",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pdp1",
+      "aliases": [
+        "pdp1",
+        "PDP-1"
+      ],
+      "extensions": [
+        "zip",
+        "7z",
+        "tap",
+        "rim",
+        "drm"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pet",
+      "aliases": [
+        "pet",
+        "Commodore PET"
+      ],
+      "extensions": [
+        "a0",
+        "b0",
+        "crt",
+        "d64",
+        "d81",
+        "prg",
+        "tap",
+        "t64",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pico",
+      "aliases": [
+        "pico",
+        "Sega Pico"
+      ],
+      "extensions": [
+        "bin",
+        "md",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pico8",
+      "aliases": [
+        "pico8",
+        "Pico-8"
+      ],
+      "extensions": [
+        "p8",
+        "png",
+        "m3u"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "plugnplay",
+      "aliases": [
+        "plugnplay",
+        "Plug and Play TV Games"
+      ],
+      "extensions": [
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pokemini",
+      "aliases": [
+        "pokemini",
+        "Pokemon Mini",
+        "Pokémon Mini"
+      ],
+      "extensions": [
+        "min",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "ports",
+      "aliases": [
+        "ports",
+        "Native Ports",
+        "Port games"
+      ],
+      "extensions": [
+        "sh",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": false,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "prboom",
+      "aliases": [
+        "prboom"
+      ],
+      "extensions": [
+        "wad",
+        "iwad",
+        "pwad"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "psp",
+      "aliases": [
+        "psp",
+        "PlayStation Portable",
+        "Sony PSP",
+        "Sony PlayStation Portable"
+      ],
+      "extensions": [
+        "iso",
+        "cso",
+        "pbp",
+        "chd"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "pbp",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "psx",
+      "aliases": [
+        "psx",
+        "PlayStation",
+        "PS1",
+        "PS One",
+        "PSOne",
+        "Sony PlayStation",
+        "PlayStation 1"
+      ],
+      "extensions": [
+        "cue",
+        "img",
+        "mdf",
+        "pbp",
+        "toc",
+        "cbn",
+        "m3u",
+        "ccd",
+        "chd",
+        "iso"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "pbp",
+        "ccd",
+        "chd"
+      ],
+      "companion_extensions": [
+        "img",
+        "bin",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "psx"
+    },
+    {
+      "name": "pv1000",
+      "aliases": [
+        "pv1000",
+        "PV-1000"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "pygame",
+      "aliases": [
+        "pygame"
+      ],
+      "extensions": [
+        "pygame"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "quake",
+      "aliases": [
+        "quake"
+      ],
+      "extensions": [
+        "quake"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "quake2",
+      "aliases": [
+        "quake2",
+        "Quake II"
+      ],
+      "extensions": [
+        "quake2",
+        "zip",
+        "7zip"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "quake3",
+      "aliases": [
+        "quake3",
+        "Quake III"
+      ],
+      "extensions": [
+        "quake3"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "raze",
+      "aliases": [
+        "raze"
+      ],
+      "extensions": [
+        "raze"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "recordings",
+      "aliases": [
+        "recordings"
+      ],
+      "extensions": [
+        "mkv",
+        "mp4",
+        "avi",
+        "webm",
+        "mp3",
+        "wav",
+        "ogg",
+        "flac"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "reminiscence",
+      "aliases": [
+        "reminiscence"
+      ],
+      "extensions": [
+        "rem"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "rott",
+      "aliases": [
+        "rott",
+        "Rise of the Triad"
+      ],
+      "extensions": [
+        "rott"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "samcoupe",
+      "aliases": [
+        "samcoupe",
+        "SAM Coupé"
+      ],
+      "extensions": [
+        "cpm",
+        "dsk",
+        "sad",
+        "mgt",
+        "sdf",
+        "td0",
+        "sbt",
+        "zip"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "satellaview",
+      "aliases": [
+        "satellaview",
+        "BS-X"
+      ],
+      "extensions": [
+        "bs",
+        "smc",
+        "sfc",
+        "zip",
+        "7z",
+        "squashfs"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "saturn",
+      "aliases": [
+        "saturn",
+        "Sega Saturn",
+        "SegaSaturn",
+        "SS"
+      ],
+      "extensions": [
+        "cue",
+        "ccd",
+        "m3u",
+        "chd",
+        "iso",
+        "zip",
+        "mds"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "ccd",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "saturn"
+    },
+    {
+      "name": "scummvm",
+      "aliases": [
+        "scummvm",
+        "Scumm VM"
+      ],
+      "extensions": [
+        "scummvm",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "scv",
+      "aliases": [
+        "scv",
+        "Super Cassette Vision"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "0"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sdlpop",
+      "aliases": [
+        "sdlpop"
+      ],
+      "extensions": [
+        "sdlpop"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sega32x",
+      "aliases": [
+        "sega32x",
+        "32x",
+        "Sega 32X",
+        "Sega 32X / Mega Drive 32X",
+        "Mega Drive 32X"
+      ],
+      "extensions": [
+        "32x",
+        "chd",
+        "smd",
+        "bin",
+        "md",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "segacd",
+      "aliases": [
+        "segacd",
+        "Sega CD",
+        "Mega CD",
+        "Mega-CD",
+        "Sega Mega-CD",
+        "megacd",
+        "Sega-CD"
+      ],
+      "extensions": [
+        "cue",
+        "iso",
+        "chd",
+        "m3u"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [
+        "cue",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": true,
+      "bios_system": "segacd"
+    },
+    {
+      "name": "sg1000",
+      "aliases": [
+        "sg1000",
+        "SG-1000",
+        "Sega SG-1000"
+      ],
+      "extensions": [
+        "bin",
+        "sg",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sgb",
+      "aliases": [
+        "sgb",
+        "Super Game Boy",
+        "Super GameBoy"
+      ],
+      "extensions": [
+        "gb",
+        "gbc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sgb-msu1",
+      "aliases": [
+        "sgb-msu1",
+        "Super Game Boy MSU1",
+        "SGB MSU1",
+        "Super Game Boy MSU-1"
+      ],
+      "extensions": [
+        "gb",
+        "gbc",
+        "zip",
+        "7z",
+        "squashfs"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "snes",
+      "aliases": [
+        "snes",
+        "Super Nintendo Entertainment System",
+        "Super Nintendo",
+        "Super Famicom",
+        "Super NES",
+        "SFC"
+      ],
+      "extensions": [
+        "smc",
+        "fig",
+        "sfc",
+        "gd3",
+        "gd7",
+        "dx2",
+        "bsx",
+        "swc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "snes-msu1",
+      "aliases": [
+        "snes-msu1",
+        "Super Disc System (MSU1)",
+        "SNES MSU1",
+        "MSU1",
+        "Super Disc System",
+        "MSU-1"
+      ],
+      "extensions": [
+        "smc",
+        "sfc",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "socrates",
+      "aliases": [
+        "socrates"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "solarus",
+      "aliases": [
+        "solarus"
+      ],
+      "extensions": [
+        "zip",
+        "solarus"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sonicretro",
+      "aliases": [
+        "sonicretro",
+        "Sonic Retro Engine"
+      ],
+      "extensions": [
+        "son",
+        "scd"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "spectravideo",
+      "aliases": [
+        "spectravideo",
+        "Spectravideo SV-328"
+      ],
+      "extensions": [
+        "zip",
+        "7z",
+        "cas"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "sufami",
+      "aliases": [
+        "sufami",
+        "SuFami Turbo",
+        "Super Famicom Turbo"
+      ],
+      "extensions": [
+        "st",
+        "fig",
+        "bs",
+        "smc",
+        "sfc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "superbroswar",
+      "aliases": [
+        "superbroswar",
+        "Super Mario War"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "supergrafx",
+      "aliases": [
+        "supergrafx",
+        "PC Engine SuperGrafx",
+        "SGX"
+      ],
+      "extensions": [
+        "pce",
+        "sgx",
+        "cue",
+        "ccd",
+        "chd",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "cue",
+        "ccd",
+        "chd"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "supervision",
+      "aliases": [
+        "supervision",
+        "Watara Supervision"
+      ],
+      "extensions": [
+        "sv",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "supracan",
+      "aliases": [
+        "supracan",
+        "Super A'Can"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "systemsp",
+      "aliases": [
+        "systemsp",
+        "Sega System SP"
+      ],
+      "extensions": [
+        "lst",
+        "bin",
+        "dat",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "thextech",
+      "aliases": [
+        "thextech"
+      ],
+      "extensions": [
+        "smbx",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "thomson",
+      "aliases": [
+        "thomson",
+        "Thomson - MO/TO (Theodore)"
+      ],
+      "extensions": [
+        "fd",
+        "sap",
+        "k7",
+        "m7",
+        "m5",
+        "rom",
+        "zip"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "ti99",
+      "aliases": [
+        "ti99",
+        "TI-99"
+      ],
+      "extensions": [
+        "rpk",
+        "wav",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "tic80",
+      "aliases": [
+        "tic80",
+        "TIC-80"
+      ],
+      "extensions": [
+        "tic"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "tools",
+      "aliases": [
+        "tools"
+      ],
+      "extensions": [
+        "sh",
+        "squashfs"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "tutor",
+      "aliases": [
+        "tutor"
+      ],
+      "extensions": [
+        "bin",
+        "wav",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "tyrian",
+      "aliases": [
+        "tyrian"
+      ],
+      "extensions": [
+        "game"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "uzebox",
+      "aliases": [
+        "uzebox"
+      ],
+      "extensions": [
+        "uze"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vaixterm",
+      "aliases": [
+        "vaixterm"
+      ],
+      "extensions": [
+        "vxt"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vc4000",
+      "aliases": [
+        "vc4000",
+        "VC 4000"
+      ],
+      "extensions": [
+        "bin",
+        "rom",
+        "pgm",
+        "tvc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vectrex",
+      "aliases": [
+        "vectrex",
+        "GCE Vectrex"
+      ],
+      "extensions": [
+        "bin",
+        "gam",
+        "vec",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vgmplay",
+      "aliases": [
+        "vgmplay",
+        "Video Game Music Player"
+      ],
+      "extensions": [
+        "vgm",
+        "vgz",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "videopacplus",
+      "aliases": [
+        "videopacplus",
+        "Videopac+ G7400"
+      ],
+      "extensions": [
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "virtualboy",
+      "aliases": [
+        "virtualboy",
+        "Virtual Boy",
+        "VB"
+      ],
+      "extensions": [
+        "vb",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vis",
+      "aliases": [
+        "vis",
+        "Tandy Video Information System"
+      ],
+      "extensions": [
+        "chd",
+        "cue",
+        "toc",
+        "nrg",
+        "gdi",
+        "iso",
+        "cdr"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [
+        "chd",
+        "cue",
+        "gdi"
+      ],
+      "companion_extensions": [
+        "bin",
+        "img",
+        "sub",
+        "raw"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": true,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "vsmile",
+      "aliases": [
+        "vsmile",
+        "V.Smile"
+      ],
+      "extensions": [
+        "u1",
+        "u3",
+        "bin",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "wswan",
+      "aliases": [
+        "wswan",
+        "WonderSwan",
+        "Wonder Swan",
+        "WS",
+        "Bandai WonderSwan"
+      ],
+      "extensions": [
+        "ws",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "wswanc",
+      "aliases": [
+        "wswanc",
+        "WonderSwan Color",
+        "Wonder Swan Color",
+        "WSC"
+      ],
+      "extensions": [
+        "wsc",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "x1",
+      "aliases": [
+        "x1",
+        "Sharp X1"
+      ],
+      "extensions": [
+        "dx1",
+        "zip",
+        "2d",
+        "2hd",
+        "tfd",
+        "d88",
+        "88d",
+        "hdm",
+        "xdf",
+        "dup",
+        "cmd",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "x68000",
+      "aliases": [
+        "x68000",
+        "Sharp X68000",
+        "X68K"
+      ],
+      "extensions": [
+        "dim",
+        "img",
+        "d88",
+        "88d",
+        "hdm",
+        "dup",
+        "2hd",
+        "xdf",
+        "hdf",
+        "cmd",
+        "m3u",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [
+        "m3u"
+      ],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "img"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "xegs",
+      "aliases": [
+        "xegs",
+        "Atari XE Game System"
+      ],
+      "extensions": [
+        "atr",
+        "dsk",
+        "xfd",
+        "bin",
+        "rom",
+        "car",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [
+        "bin"
+      ],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "xrick",
+      "aliases": [
+        "xrick"
+      ],
+      "extensions": [
+        "zip"
+      ],
+      "container_extensions": [
+        "zip"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "zc210",
+      "aliases": [
+        "zc210",
+        "Zelda Classic"
+      ],
+      "extensions": [
+        "qst"
+      ],
+      "container_extensions": [],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "zx81",
+      "aliases": [
+        "zx81",
+        "Sinclair ZX81",
+        "ZX-81"
+      ],
+      "extensions": [
+        "tzx",
+        "p",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    },
+    {
+      "name": "zxspectrum",
+      "aliases": [
+        "zxspectrum",
+        "ZX Spectrum",
+        "Spectrum",
+        "ZX Spectrum 48K",
+        "Sinclair ZX Spectrum",
+        "ZXSpec"
+      ],
+      "extensions": [
+        "tzx",
+        "tap",
+        "z80",
+        "rzx",
+        "scl",
+        "trd",
+        "dsk",
+        "zip",
+        "7z"
+      ],
+      "container_extensions": [
+        "zip",
+        "7z"
+      ],
+      "playlist_extensions": [],
+      "disc_descriptor_extensions": [],
+      "companion_extensions": [],
+      "keep_packed": false,
+      "downloadable": true,
+      "disc_support": false,
+      "bios_required": false,
+      "bios_system": null
+    }
+  ]
+}

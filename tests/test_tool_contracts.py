@@ -1,0 +1,421 @@
+"""Contract tests for the nine tools, provenance and the confirmation gate."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from core.config import ConfigOverrides, load_config
+from core.models import (
+    ConfirmationRequest,
+    DownloadPlan,
+    DownloadRecord,
+    DownloadResult,
+    ProvenanceRegistry,
+    SearchResult,
+    ToolContext,
+)
+from core.state import StateStore
+from core.systems import load_systems
+from i18n import Translator
+from tools import build_tool_registry, tool_schemas, validate_tool_arguments
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+EXPECTED_TOOLS = [
+    "detect_system",
+    "search_roms",
+    "get_pending_candidates",
+    "select_candidate",
+    "download_rom",
+    "save_to_roms_folder",
+    "list_systems",
+    "get_download_history",
+    "check_disk_space",
+]
+
+
+class FakeRunner:
+    def run(self, kind, work, **kwargs):
+        from core.worker import OperationResult
+
+        cancel = SimpleNamespace(is_set=lambda: False, wait=lambda timeout: False)
+        try:
+            value = work(lambda stage, payload=None: None, cancel)
+        except BaseException as exc:
+            return OperationResult("op", "error", error=exc)
+        return OperationResult("op", "ok", value=value)
+
+
+class FakeUI:
+    def __init__(self, answers=None):
+        self.answers = list(answers if answers is not None else [True])
+        self.requests = []
+
+    def confirm(self, details):
+        self.requests.append(details)
+        if not self.answers:
+            return False
+        return bool(self.answers.pop(0))
+
+
+def _setup(tmp_path: Path, *, confirm_answers=None, dry_run=False, read_only=False):
+    cfg = load_config(
+        PROJECT_ROOT / "config.yaml",
+        overrides=ConfigOverrides(
+            roms_root=str(tmp_path / "roms"),
+            state_dir=str(tmp_path / "state"),
+        ),
+    )
+    cfg = replace(
+        cfg,
+        paths=replace(cfg.paths, bios_root=tmp_path / "bios"),
+        download=replace(cfg.download, min_free_reserve_mb=0),
+    )
+    systems = load_systems()
+    state = StateStore(tmp_path / "state", read_only=read_only)
+    provenance = ProvenanceRegistry("session-1")
+    ui = FakeUI(confirm_answers)
+    ctx = ToolContext(
+        cfg=cfg,
+        systems=systems,
+        state=state,
+        ui=ui,
+        runner=FakeRunner(),
+        dry_run=dry_run,
+        provenance=provenance,
+    )
+    ctx.turn_id = "turn-1"
+    ctx.keywords = json.loads((PROJECT_ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
+    registry = build_tool_registry(ctx)
+    return ctx, registry, ui
+
+
+def _candidate(index=1, *, title="Super Mario World (USA)", filename="Super Mario World (USA).sfc", system="snes", url=None, size=1024, md5="abc", sha1=None, bundle=False):
+    from core.models import RomCandidate
+
+    return RomCandidate(
+        identifier=f"item-{index}",
+        system=system,
+        title=title,
+        filename=filename,
+        url=url or f"https://archive.org/download/item-{index}/{filename}",
+        size_bytes=size,
+        region="USA",
+        regions=["USA"],
+        revision=None,
+        disc=None,
+        provider="archive_org",
+        ia_source="original",
+        md5=md5,
+        sha1=sha1,
+        downloads=10,
+        is_archive=filename.lower().endswith(".zip"),
+        is_bundle=bundle,
+        format=filename.rsplit(".", 1)[-1],
+        score=1.0,
+    )
+
+
+def test_schemas_exact_names_order_and_strictness() -> None:
+    schemas = tool_schemas()
+    assert [s["name"] for s in schemas] == EXPECTED_TOOLS
+    assert "web_search" not in [s["name"] for s in schemas]
+    for schema in schemas:
+        assert schema["description"]
+        input_schema = schema["input_schema"]
+        assert input_schema["type"] == "object"
+        assert input_schema["additionalProperties"] is False
+        assert isinstance(input_schema["required"], list)
+        assert "confirmed" not in input_schema["properties"]
+    by_name = {s["name"]: s for s in schemas}
+    assert by_name["select_candidate"]["input_schema"]["properties"]["index"] == {"type": "integer", "minimum": 1}
+    assert by_name["download_rom"]["input_schema"]["properties"]["candidate_index"]["minimum"] == 1
+    token_schema = by_name["save_to_roms_folder"]["input_schema"]["properties"]["file_token"]
+    assert token_schema["pattern"] == "^lf_[A-Za-z0-9_-]+$"
+    assert by_name["get_download_history"]["input_schema"]["properties"]["limit"]["default"] == 10
+
+
+def test_local_validation_rejects_bad_arguments_bool_safe() -> None:
+    for bad in (0, -1, True, False, "1", 1.5, None):
+        normalized, error = validate_tool_arguments("select_candidate", {"index": bad})
+        assert normalized is None
+        assert error == {"error": "invalid_arguments", "hint": "index must be an integer >= 1."}
+    normalized, error = validate_tool_arguments("select_candidate", {"index": 1})
+    assert error is None and normalized == {"index": 1}
+    _, error = validate_tool_arguments("select_candidate", {"index": 1, "extra": 2})
+    assert error["error"] == "invalid_arguments"
+    _, error = validate_tool_arguments("save_to_roms_folder", {"file_token": "../etc/passwd", "system": "snes"})
+    assert error["error"] == "invalid_arguments"
+    _, error = validate_tool_arguments("download_rom", {"candidate_index": False})
+    assert error["error"] == "invalid_arguments"
+    normalized, error = validate_tool_arguments("get_download_history", {})
+    assert error is None and normalized == {"limit": 10}
+    normalized, error = validate_tool_arguments("download_rom", {})
+    assert error is None and normalized == {}
+
+
+def test_detect_and_list_systems_and_disk_space(tmp_path: Path) -> None:
+    ctx, registry, _ = _setup(tmp_path)
+    detection = registry["detect_system"](game_name="Super Mario World")
+    assert detection["system"] == "snes"
+    listing = registry["list_systems"]()
+    names = [item["name"] for item in listing["systems"]]
+    assert names == sorted(names)
+    assert listing["count"] == len(names)
+    ports = next(item for item in listing["systems"] if item["name"] == "ports")
+    assert ports["downloadable"] is False
+    space = registry["check_disk_space"](system="snes", size_bytes=1000)
+    assert "ok" in space and "paths" in space
+    assert all("ok" in path for path in space["paths"])
+    assert not (tmp_path / "roms").exists()
+    err = registry["check_disk_space"](system="nope")
+    assert err["error"] == "unknown_system"
+
+
+def test_search_roms_pending_and_cancel(tmp_path: Path, monkeypatch) -> None:
+    import tools.search as search_module
+
+    ctx, registry, _ = _setup(tmp_path)
+    candidates = [_candidate(1), _candidate(2, title="Other (Europe)", filename="Other (Europe).sfc", url="https://archive.org/download/item-2/Other%20%28Europe%29.sfc")]
+    result = SearchResult(
+        query="mario",
+        system="snes",
+        region=None,
+        provider="archive_org",
+        candidates=candidates,
+        truncated=False,
+        warnings=[],
+    )
+    calls = []
+
+    def fake_search(query, system, region, cfg, systems, provider=None, *, max_results=None, cancel=None):
+        calls.append((query, system, region, max_results))
+        return result
+
+    monkeypatch.setattr(search_module, "search_roms", fake_search)
+    response = registry["search_roms"](query="mario", system="snes")
+    assert response["provider"] == "archive_org"
+    assert response["count"] == min(ctx.cfg.ui.max_results, len(candidates))
+    assert all("url" not in c for c in response["candidates"])
+    assert response["candidates"][0]["index"] == 1
+    assert len(ctx.provenance.get_pending()) == 2
+    pending = registry["get_pending_candidates"]()
+    assert pending["count"] == 2
+    assert pending["local_files"] == []
+    assert calls[0][3] == ctx.cfg.search.max_candidates
+
+    cancelled = SearchResult(query="mario", system="snes", region=None, provider="archive_org", candidates=[], warnings=["cancelled"])
+    monkeypatch.setattr(search_module, "search_roms", lambda *a, **k: cancelled)
+    response = registry["search_roms"](query="mario")
+    assert response == {"error": "cancelled", "hint": "The search was cancelled. Ask the user what to do next."}
+    assert len(ctx.provenance.get_pending()) == 2
+
+
+def test_select_candidate_confirms_without_download_and_reuses_approval(tmp_path: Path, monkeypatch) -> None:
+    import tools.download as download_module
+
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True])
+    ctx.provenance.set_candidates("mario", "snes", [_candidate(1), _candidate(2)])
+    assert registry["select_candidate"](index=0)["error"] == "invalid_arguments"
+    assert registry["select_candidate"](index=999)["error"] == "candidate_not_found"
+    result = registry["select_candidate"](index=1)
+    assert result["status"] == "confirmed"
+    assert "token" not in json.dumps(result).lower()
+    assert len(ui.requests) == 1
+    request = ui.requests[0]
+    assert isinstance(request, ConfirmationRequest)
+    assert request.kind == "download"
+    token = ctx.provenance.get_approval(request.fingerprint)
+    assert token is not None
+
+    captured = {}
+
+    def fake_pipeline(target, *, approval, **kwargs):
+        captured["target"] = target
+        captured["approval"] = approval
+        if approval is not None:
+            ctx.provenance.consume_approval(approval.token_id)
+        return DownloadResult(status="done", path=str(tmp_path / "roms" / "snes" / target.filename), files=[target.filename], size_bytes=target.size_bytes, system=target.system, checksum_verified=True, plan=kwargs.get("plan"))
+
+    monkeypatch.setattr(download_module, "download_rom_pipeline", fake_pipeline)
+    done = registry["download_rom"](candidate_index=1, system="psx", filename="evil.psx")
+    assert done["status"] == "done"
+    assert captured["target"].system == "snes"
+    assert captured["target"].filename == "Super Mario World (USA).sfc"
+    assert captured["approval"] is token
+    assert len(ui.requests) == 1
+    # Token consumed: next call asks again and gets cancelled.
+    ui.answers.append(False)
+    cancelled = registry["download_rom"](candidate_index=1)
+    assert cancelled["error"] == "confirmation_cancelled"
+    assert len(ui.requests) == 2
+    # Rejected fingerprint is not asked again in the same turn.
+    again = registry["download_rom"](candidate_index=1)
+    assert again["error"] == "confirmation_cancelled"
+    assert len(ui.requests) == 2
+
+
+def test_select_candidate_cancel_marks_rejected(tmp_path: Path) -> None:
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[False])
+    ctx.provenance.set_candidates("mario", "snes", [_candidate(1)])
+    result = registry["select_candidate"](index=1)
+    assert result == {"status": "cancelled", "index": 1}
+    assert len(ui.requests) == 1
+    fingerprint = ui.requests[0].fingerprint
+    assert ctx.provenance.is_rejected(fingerprint, "turn-1")
+    assert registry["download_rom"](candidate_index=1)["error"] == "confirmation_cancelled"
+    assert len(ui.requests) == 1
+
+
+def test_download_rom_selector_rules_and_url_provenance(tmp_path: Path, monkeypatch) -> None:
+    import tools.download as download_module
+
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True, True])
+    assert registry["download_rom"]()["error"] == "invalid_arguments"
+    assert registry["download_rom"](candidate_index=1, url="https://archive.org/download/a/b.zip")["error"] == "invalid_arguments"
+    ctx.provenance.set_candidates("mario", "snes", [_candidate(1)])
+    assert registry["download_rom"](candidate_index=999)["error"] == "candidate_not_found"
+    assert registry["download_rom"](candidate_index=0)["error"] == "invalid_arguments"
+    captured = []
+
+    def fake_pipeline(target, *, approval, **kwargs):
+        captured.append(target)
+        if approval is not None:
+            ctx.provenance.consume_approval(approval.token_id)
+        return DownloadResult(status="done", path="/tmp/x", files=[target.filename], size_bytes=1, system=target.system)
+
+    monkeypatch.setattr(download_module, "download_rom_pipeline", fake_pipeline)
+    url = "https://archive.org/download/thing/game.sfc"
+    assert registry["download_rom"](url=url, system="snes")["error"] == "url_not_from_user"
+    ctx.provenance.register_user_input("turn-1", f"please download {url}")
+    denied = registry["download_rom"](url="http://archive.org/download/thing/game.sfc", system="snes")
+    assert denied["error"] == "url_not_from_user"
+    ctx.provenance.register_user_input("turn-1", "http://archive.org/download/thing/game.sfc")
+    assert registry["download_rom"](url="http://archive.org/download/thing/game.sfc", system="snes")["error"] == "url_not_allowed"
+    ctx.provenance.register_user_input("turn-1", "https://evil.example/game.sfc")
+    assert registry["download_rom"](url="https://evil.example/game.sfc", system="snes")["error"] == "url_not_allowed"
+    ok = registry["download_rom"](url=url, system="snes", filename="custom.sfc")
+    assert ok["status"] == "done"
+    assert captured[-1].url == url
+    assert captured[-1].system == "snes"
+    assert captured[-1].filename == "custom.sfc"
+    assert captured[-1].source == "user_url"
+
+
+def test_download_rom_dry_run_returns_plan_without_writes(tmp_path: Path) -> None:
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True], dry_run=True)
+    ctx.provenance.set_candidates("mario", "snes", [_candidate(1)])
+    result = registry["download_rom"](candidate_index=1)
+    assert result["status"] == "dry_run"
+    assert result["system"] == "snes"
+    assert result["path"].endswith("Super Mario World (USA).sfc")
+    assert "staging_dir" not in result
+    assert not (tmp_path / "roms").exists()
+    assert not (tmp_path / "state").exists()
+    assert len(ui.requests) == 1
+
+
+def test_save_to_roms_folder_tokens_and_confirmation(tmp_path: Path) -> None:
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True, True])
+    assert registry["save_to_roms_folder"](file_token="lf_unknown", system="snes")["error"] == "not_available"
+    source = tmp_path / "local.sfc"
+    source.write_bytes(b"rom-data")
+    token = ctx.provenance.register_local_file(source, "turn-1")
+    assert token and token.startswith("lf_")
+    pending = registry["get_pending_candidates"]()
+    assert pending["local_files"] == [{"file_token": token, "filename": "local.sfc", "size_bytes": 8}]
+    assert str(source) not in json.dumps(pending)
+    assert registry["save_to_roms_folder"](file_token="../../local.sfc", system="snes")["error"] == "invalid_arguments"
+    assert registry["save_to_roms_folder"](file_token="lf_unknown", system="snes")["error"] == "invalid_file_token"
+    assert registry["save_to_roms_folder"](file_token=token, system="nope")["error"] == "unknown_system"
+    # Unknown system consumed the token? Register a fresh token for the real move.
+    token2 = ctx.provenance.register_local_file(source, "turn-1")
+    assert token2 and token2 != token
+    result = registry["save_to_roms_folder"](file_token=token2, system="snes")
+    assert result["status"] == "done"
+    assert Path(result["path"]).is_file()
+    assert Path(result["path"]).parent == (tmp_path / "roms" / "snes").resolve()
+    assert len(ui.requests) == 0
+    reused = registry["save_to_roms_folder"](file_token=token2, system="snes")
+    assert reused["error"] == "invalid_file_token"
+    history = ctx.state.load_history()
+    assert len(history) == 1
+    assert history[0].provider == "local"
+
+
+def test_save_to_roms_folder_collision_uses_local_file_confirmation(tmp_path: Path) -> None:
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True])
+    roms_snes = tmp_path / "roms" / "snes"
+    roms_snes.mkdir(parents=True)
+    (roms_snes / "Game.sfc").write_bytes(b"old")
+    source = tmp_path / "Game.sfc"
+    source.write_bytes(b"new-data")
+    token = ctx.provenance.register_local_file(source, "turn-1")
+    result = registry["save_to_roms_folder"](file_token=token, system="snes")
+    assert result["status"] == "done"
+    assert (roms_snes / "Game.sfc").read_bytes() == b"old"
+    assert Path(result["path"]).name != "Game.sfc"
+    assert len(ui.requests) == 1
+    request = ui.requests[0]
+    assert isinstance(request, ConfirmationRequest)
+    assert request.kind == "local_file"
+
+
+def test_save_to_roms_folder_other_session_and_expired(tmp_path: Path) -> None:
+    now = [1000.0]
+    ctx, registry, ui = _setup(tmp_path)
+    ctx.provenance = ProvenanceRegistry("session-1", clock=lambda: now[0])
+    ctx.provenance.current_turn_id = "turn-1"
+    registry = build_tool_registry(ctx)
+    source = tmp_path / "game.sfc"
+    source.write_bytes(b"data")
+    token = ctx.provenance.register_local_file(source, "turn-1")
+    other_source = tmp_path / "other.sfc"
+    other_source.write_bytes(b"other")
+    other = ProvenanceRegistry("session-2")
+    other.register_local_file(other_source, "turn-1")
+    assert other.consume_file_token(token, "session-2") is None
+    assert ctx.provenance.consume_file_token(token, "other-session") is None
+    now[0] += 1000.0
+    assert registry["save_to_roms_folder"](file_token=token, system="snes")["error"] == "invalid_file_token"
+
+
+def test_get_download_history_order_and_limit(tmp_path: Path) -> None:
+    ctx, registry, _ = _setup(tmp_path)
+    for i in range(3):
+        ctx.state.append_download(
+            DownloadRecord(
+                timestamp=f"2026-01-0{i + 1}T00:00:00+00:00",
+                system="snes",
+                title=f"Game {i}",
+                filename=f"game{i}.sfc",
+                path=f"/roms/snes/game{i}.sfc",
+                size_bytes=10,
+                provider="archive_org",
+                source_url="https://archive.org/x",
+            )
+        )
+    result = registry["get_download_history"](limit=2)
+    assert result["count"] == 2
+    assert [r["title"] for r in result["records"]] == ["Game 2", "Game 1"]
+    assert registry["get_download_history"](limit=0)["error"] == "invalid_arguments"
+    assert registry["get_download_history"](limit=51)["error"] == "invalid_arguments"
+
+
+def test_all_errors_are_english_json_shapes(tmp_path: Path) -> None:
+    ctx, registry, _ = _setup(tmp_path)
+    errors = [
+        registry["select_candidate"](index=0),
+        registry["select_candidate"](index=99),
+        registry["download_rom"](),
+        registry["save_to_roms_folder"](file_token="lf_x", system="snes"),
+        registry["check_disk_space"](system="bad"),
+    ]
+    for error in errors:
+        assert set(error) == {"error", "hint"}
+        assert isinstance(error["error"], str) and isinstance(error["hint"], str)
+        assert error["hint"].isascii()

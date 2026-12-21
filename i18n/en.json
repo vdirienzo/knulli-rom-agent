@@ -1,0 +1,328 @@
+{
+  "app": {
+    "name": "KnulliROM-Agent",
+    "prompt": "> ",
+    "ready": "Ready.",
+    "goodbye": "Goodbye."
+  },
+  "errors": {
+    "rich_missing": "The 'rich' package is not available. Run scripts/bootstrap.sh or install the dependencies.",
+    "termios": "Cannot configure the terminal: {message}.",
+    "instance_lock_busy": "Another instance is already running. Close the other window and try again.",
+    "worker_stuck": "The running operation did not stop in time. Close the app and try again.",
+    "internal": "An internal error occurred.",
+    "protocol": "The assistant returned an invalid response. Answering locally.",
+    "config": "Configuration error: {message}.",
+    "config_at": "{source}:{line}:{column}: {key}: {message}.",
+    "config_missing": "Configuration file not found: {path}.",
+    "config_read": "Cannot read configuration file: {path}.",
+    "tool": {
+      "invalid_arguments": "Invalid arguments.",
+      "candidate_not_found": "Candidate not found.",
+      "url_not_from_user": "The URL was not provided by the user.",
+      "url_not_allowed": "The URL host is not allowed.",
+      "unknown_system": "Unknown system.",
+      "confirmation_required": "Confirmation is required.",
+      "confirmation_cancelled": "The confirmation was cancelled.",
+      "not_available": "The requested item is not available.",
+      "invalid_file_token": "The file token is invalid or expired.",
+      "insufficient_space": "Not enough free space.",
+      "unsupported_archive": "Unsupported archive format.",
+      "download_failed": "Download failed.",
+      "cancelled": "Operation cancelled.",
+      "internal_error": "Internal error.",
+      "network_error": "Network error.",
+      "checksum_mismatch": "Checksum mismatch.",
+      "timeout": "The operation timed out."
+    }
+  },
+  "local_mode": {
+    "no_key": "No API key found. Continuing in local mode.",
+    "failure": "The assistant is unavailable. Answering locally.",
+    "notice": "Running in local mode without the assistant.",
+    "fallback": "Continuing with local commands."
+  },
+  "key_warnings": {
+    "env": "API key loaded from the environment variable {env_var}.",
+    "dotenv": "API key loaded from {source}. Prefer the environment variable {env_var}.",
+    "config": "API key loaded from {source}. Prefer the environment variable {env_var}.",
+    "permissions": "The file {source} is readable by group or others. exFAT and SMB shares do not enforce Unix permissions; prefer the environment variable {env_var}."
+  },
+  "commands": {
+    "unknown": "Unknown command. Try /help.",
+    "nothing_to_cancel": "Nothing to cancel.",
+    "cancelling": "Cancelling...",
+    "session_cleared": "Session cleared.",
+    "slash_hint": "Type / to list commands. Use /help for help and /exit to quit.",
+    "prefix_hint": "Type / for commands.",
+    "argument_usage": "Usage: {usage}.",
+    "help": {
+      "label": "Help",
+      "usage": "/help"
+    },
+    "systems": {
+      "label": "Systems",
+      "usage": "/systems"
+    },
+    "history": {
+      "label": "History",
+      "usage": "/history"
+    },
+    "cancel": {
+      "label": "Cancel",
+      "usage": "/cancel"
+    },
+    "clear": {
+      "label": "Clear",
+      "usage": "/clear"
+    },
+    "language": {
+      "label": "Language",
+      "usage": "/language en|es|auto"
+    },
+    "space": {
+      "label": "Space",
+      "usage": "/space"
+    },
+    "exit": {
+      "label": "Exit",
+      "usage": "/exit, /quit"
+    }
+  },
+  "languages": {
+    "en": "English",
+    "es": "Spanish"
+  },
+  "language": {
+    "current": "Interface language: {language}.",
+    "usage": "Usage: /language en|es|auto.",
+    "changed": "Interface language changed to {language}.",
+    "auto": "Automatic language detection enabled.",
+    "auto_enabled": "Automatic language detection enabled.",
+    "fixed": "The interface language is fixed for this session.",
+    "auto_unavailable": "Automatic language is not enabled in the configuration.",
+    "unknown": "Unknown language: {language}. Use en, es or auto."
+  },
+  "help": {
+    "title": "Help",
+    "body": "Help: type / to list commands; aliases work in any interface language. Type /help for this help, /systems for systems, /history for history, /space for disk space, /language en|es|auto for the interface language, /clear to clear the session, /cancel to cancel and /exit to quit. Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose; Select changes layers; East (A) deletes; North (X) inserts a space; Esc closes. In confirmation, Start confirms and Esc or Select cancels. The agent replies in the language of your last natural message.",
+    "header_commands": "Commands",
+    "header_keys": "Keys",
+    "header_notes": "Notes",
+    "aliases": "Aliases",
+    "usage": "Usage",
+    "state_line": "{state}: {keys}",
+    "command_line": "{name} {aliases} - {label} ({usage})",
+    "states": {
+      "normal": "Prompt",
+      "editing": "Editing",
+      "selection": "Selection",
+      "confirmation": "Confirmation",
+      "keyboard": "Keyboard",
+      "busy": "Busy"
+    },
+    "open_keyboard": "Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose.",
+    "keys_note": "Keys depend on the current state:",
+    "notes": {
+      "commands": "Type / to open the command list; aliases work in any interface language.",
+      "usage": "Use /help for this help, /clear to clear the session and /exit to quit.",
+      "search": "Search for a game by title, system or region; paste a direct link if you already have one.",
+      "response": "The agent replies in the language of your last natural message, whatever the interface language is.",
+      "keyboard": "Choose with the D-pad and Start; Select changes layers; Esc closes the keyboard.",
+      "selection": "Choose an option with the arrows, a number, a region or a size word.",
+      "cancel": "Cancel the current operation with East (A), Select, Esc or Ctrl+C.",
+      "download": "Download only content you have the right to use.",
+      "storage": "You have limited space on the console; check /space before downloading.",
+      "language": "Try /language to change the interface without changing the agent reply language.",
+      "clear": "Clear the session with /clear; download history and the learned lexicon are kept.",
+      "exit": "Use /exit when you are done; it closes the app and restores the terminal.",
+      "confirm": "Every download needs your explicit confirmation; the model cannot confirm for you.",
+      "maintenance": "Commands run locally without the model or network."
+    }
+  },
+  "hints": {
+    "normal": "Start: keyboard  Select: suggestion  D-pad: options",
+    "editing": "Start: send  Select: accept  Esc: clear",
+    "selection": "D-pad: choose  Start: confirm  Esc: back",
+    "confirmation": "D-pad: choose  Start: confirm  Esc/Select: cancel",
+    "busy": "East (A) or Select: cancel",
+    "keyboard": "D-pad: move  Start: choose  Select: layer  East (A): delete  North (X): space  Esc: close",
+    "compact": "Start: choose  Select: cancel",
+    "compact_normal": "Start: keyboard  Select: accept",
+    "compact_editing": "Start: send  Select: accept",
+    "compact_confirmation": "Start: confirm  Select: cancel",
+    "compact_keyboard": "D-pad: move Start: choose Select: layer",
+    "use_exit": "Use /exit to quit."
+  },
+  "systems": {
+    "title": "Systems",
+    "empty": "No systems available.",
+    "header_name": "System",
+    "header_folder": "Folder",
+    "header_bios": "BIOS",
+    "bios_yes": "Required",
+    "bios_no": "Not required",
+    "row": "{name} | {folder} | {bios}"
+  },
+  "history": {
+    "title": "Download history",
+    "empty": "No downloads in history.",
+    "header_date": "Date",
+    "header_system": "System",
+    "header_title": "Title",
+    "header_size": "Size",
+    "header_path": "Path",
+    "size_unknown": "Unknown",
+    "entry": "{title} | {system} | {size} | {date} | {path}"
+  },
+  "space": {
+    "title": "Disk space",
+    "header_label": "Location",
+    "header_path": "Path",
+    "header_free": "Free",
+    "header_required": "Required",
+    "header_missing": "Missing",
+    "header_ok": "OK",
+    "resolved_ancestor": "Resolved path: {path}",
+    "configured_path": "Configured path: {path}",
+    "ok": "Enough space for the reserve.",
+    "insufficient": "Not enough space: missing {missing_bytes} bytes.",
+    "summary": "Free: {free_bytes} bytes, required: {required_bytes} bytes, reserve: {reserve_bytes} bytes.",
+    "error": "Could not check disk space.",
+    "empty": "No paths to check.",
+    "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
+    "status_ok": "OK",
+    "status_insufficient": "Missing space"
+  },
+  "selection": {
+    "title": "Candidates",
+    "prompt": "Choose an option by number, name, region or with the arrows.",
+    "candidate_selected": "Selected option: {title}",
+    "invalid": "Invalid option. Choose a valid number or paste a direct link.",
+    "empty": "No candidates to select.",
+    "help": "D-pad: choose  Start: confirm  Esc: back",
+    "number": "Option {index}",
+    "headers": {
+      "index": "#",
+      "title": "Title",
+      "region": "Region",
+      "size": "Size",
+      "source": "Source"
+    },
+    "page_indicator": "{pos}/{total}"
+  },
+  "confirm": {
+    "title": "Confirm action",
+    "prompt": "Confirm this action?",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "help": "Arrows: move  Start: confirm  Select/Esc: cancel",
+    "invalid": "Enter a confirmation word or a cancellation word.",
+    "local_title": "Save local file",
+    "kind_download": "Download",
+    "kind_local_file": "Save local file",
+    "no_warnings": "None",
+    "labels": {
+      "title": "Title",
+      "filename": "File",
+      "system": "System",
+      "region": "Region",
+      "size": "Size",
+      "source": "Source",
+      "destination": "Destination",
+      "free_space": "Free space",
+      "remaining": "Remaining free space",
+      "warnings": "Warnings"
+    }
+  },
+  "warnings": {
+    "large_file": "The file is large ({size_mb} MB; limit {limit_mb} MB).",
+    "bios_missing": "Missing BIOS files for {system}: {files}.",
+    "bundle": "This looks like a bundle or collection, not a single game.",
+    "unknown_extension": "Unknown extension for this system: {extension}.",
+    "collision": "A file named {filename} already exists in {path}; a new name will be used or replacement confirmed.",
+    "m3u_collision": "A playlist already exists: {path}.",
+    "disk_usage": "Disk usage is above 90 percent ({percent}%).",
+    "unknown_extension_confirm": "The file {filename} has an unknown extension; confirm to continue.",
+    "replace_existing": "An existing file {filename} will be replaced.",
+    "region_not_found": "No candidates matched the requested region {region}; showing all results.",
+    "size_unknown": "The file size is unknown."
+  },
+  "keyboard": {
+    "title": "Keyboard",
+    "layers": {
+      "letters": "Letters",
+      "accents": "Accents",
+      "symbols": "Symbols",
+      "commands": "Commands",
+      "close": "Close"
+    },
+    "close": "Close",
+    "cancel": "Cancel",
+    "recent_none": "No recent downloads",
+    "recent_header": "Recent downloads",
+    "commands_header": "Commands",
+    "help": "D-pad: move  Start: choose  Select: layer  East (A): delete  North (X): space  Esc: close",
+    "layer_indicator": "{current}/{total}",
+    "page_indicator": "{pos}/{total}",
+    "empty": "No items"
+  },
+  "busy": {
+    "thinking": "Calling the model...",
+    "searching": "Searching...",
+    "downloading": "Downloading...",
+    "extracting": "Extracting...",
+    "cancelling": "Cancelling...",
+    "working": "Working...",
+    "cancel_help": "East (A) or Select: cancel"
+  },
+  "progress": {
+    "percent": "{percent}%",
+    "download": "{percent}%  {downloaded}/{total}  {speed}/s  ETA {eta}",
+    "indeterminate": "{activity}",
+    "speed": "{speed}/s",
+    "eta_unknown": "--",
+    "eta_seconds": "{seconds}s"
+  },
+  "download": {
+    "starting": "Starting download...",
+    "success": "Saved to {path}.",
+    "success_files": "Saved {count} files to {path}.",
+    "success_playlist": "Playlist: {path}.",
+    "dry_run": "Dry run: would save to {path}.",
+    "cancelled": "Download cancelled.",
+    "failed": "Download failed: {error}.",
+    "failed_generic": "Download failed.",
+    "insufficient_space": "Not enough free space: missing {missing_bytes} bytes.",
+    "checksum_failed": "Checksum verification failed for {filename}.",
+    "gamelist_notice": "Refresh the gamelist or restart EmulationStation to see the change.",
+    "m3u_notice": "Playlist generated: {path}.",
+    "local_success": "Saved local file to {path}."
+  },
+  "local": {
+    "understood": "Understood: {title} ({system}). Searching...",
+    "searching": "Searching...",
+    "no_results": "No good results found. You can paste a direct link.",
+    "unknown": "I did not understand that. Rephrase it or paste a direct link.",
+    "ask_system": "Which system is it for? Choose an option from the list.",
+    "choose_option": "Choose an option by number, name or with the arrows; you can also paste a direct link.",
+    "source_missing": "Paste a direct link to download.",
+    "select_hint": "Choose an option.",
+    "confirm_hint": "Confirm or cancel the action.",
+    "search_hint": "Search for a game by title, system or region.",
+    "fallback": "Answering locally.",
+    "mode_notice": "Local mode active."
+  },
+  "bios": {
+    "warning": "Missing BIOS files for {system}: {files}. You can continue, but the game may not start.",
+    "ok": "BIOS files found for {system}.",
+    "not_required": "No BIOS required for {system}."
+  },
+  "m3u": {
+    "created": "Playlist created: {path}.",
+    "exists": "Playlist already exists: {path}."
+  },
+  "gamelist": {
+    "refresh_notice": "Update the gamelist or restart EmulationStation to see the new game."
+  }
+}

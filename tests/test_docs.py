@@ -1,0 +1,329 @@
+"""Documentation contract tests for the README file and prompt sections."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import main as main_module
+from core.commands import CommandRegistry
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+README = REPO_ROOT / "README.md"
+PROMPT = REPO_ROOT / "PROMPT.md"
+PLAN = REPO_ROOT / "plan.md"
+DOCS_PLAN = REPO_ROOT / "docs" / "plan.md"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install_knulli.sh"
+
+PLACEHOLDER_RE = re.compile(r"\bTO[D]O\b|\bTB[D]\b|\bFIX[M]E\b|\{\{[^}]+\}\}")
+INSTALLER_OPTIONS = {
+    "--host",
+    "--target",
+    "--state-dir",
+    "--roms-dir",
+    "--es-systems",
+    "--scripts-dir",
+    "--wheel-dir",
+    "--env-file",
+    "--skip-bootstrap",
+    "--no-launcher",
+    "--no-restart",
+    "--dry-run",
+}
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _section(text: str, heading: str) -> str:
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == heading:
+            start = index + 1
+            break
+    assert start is not None, heading
+    collected: list[str] = []
+    for line in lines[start:]:
+        if line.startswith("## "):
+            break
+        collected.append(line)
+    return "\n".join(collected)
+
+
+def _subsection(text: str, heading: str) -> str:
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == heading:
+            start = index + 1
+            break
+    assert start is not None, heading
+    collected: list[str] = []
+    for line in lines[start:]:
+        if line.startswith("## ") or line.startswith("### "):
+            break
+        collected.append(line)
+    return "\n".join(collected)
+
+
+def _markdown_bash_blocks(text: str) -> list[str]:
+    return re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
+
+
+def _command_names() -> tuple[list[dict[str, object]], set[str]]:
+    data = json.loads(_read(REPO_ROOT / "data" / "commands.json"))
+    registry = CommandRegistry(path=REPO_ROOT / "data" / "commands.json")
+    loaded = registry.entries()
+    assert len(loaded) == len(data["commands"])
+    tokens: set[str] = set()
+    for entry, command in zip(data["commands"], loaded):
+        assert command.id == entry["id"]
+        assert command.name == entry["name"]
+        assert list(command.aliases) == list(entry["aliases"])
+        tokens.add(command.name)
+        tokens.update(command.aliases)
+    return data["commands"], tokens
+
+
+def _launcher_template_from_installer() -> str:
+    script = _read(INSTALL_SCRIPT)
+    match = re.search(
+        r"LAUNCHER_TEMPLATE=\$\(cat <<'EOF'\n(.*?)\nEOF\n\)",
+        script,
+        re.DOTALL,
+    )
+    assert match is not None, "launcher template heredoc not found"
+    return match.group(1)
+
+
+def _launcher_block_from_readme(text: str) -> str:
+    for block in _markdown_bash_blocks(text):
+        if "# KnulliROM-Agent launcher. EmulationStation runs it with /bin/bash." in block:
+            return block.rstrip("\n")
+    raise AssertionError("launcher block not found")
+
+
+def test_required_documentation_files_exist() -> None:
+    for path in (README, PROMPT, PLAN, DOCS_PLAN):
+        assert path.is_file(), path
+    assert not (REPO_ROOT / "README.en.md").exists(), (
+        "README.en.md must not exist; README.md is the only README"
+    )
+
+
+def test_documentation_has_no_placeholder_markers() -> None:
+    files = [README, PROMPT]
+    files.extend(sorted((REPO_ROOT / "docs").rglob("*.md")))
+    violations: list[str] = []
+    for path in files:
+        for lineno, line in enumerate(_read(path).splitlines(), 1):
+            match = PLACEHOLDER_RE.search(line)
+            if match:
+                violations.append(f"{path.relative_to(REPO_ROOT)}:{lineno}: {match.group(0)}")
+    assert not violations, "\n".join(violations)
+
+
+def test_readme_flags_match_cli_parser() -> None:
+    parser = main_module.build_parser()
+    parser_flags: set[str] = set()
+    for action in parser._actions:
+        for option in action.option_strings:
+            if option.startswith("--") or option == "-h":
+                parser_flags.add(option)
+    assert "--help" in parser_flags
+    assert "--dry-run" in parser_flags
+    section = _section(_read(README), "## CLI flags (`main.py`)")
+    found = set(re.findall(r"--[a-z][a-z0-9-]*", section))
+    if re.search(r"(?<![\w-])-h(?![\w-])", section):
+        found.add("-h")
+    assert found == parser_flags, f"README.md: {sorted(found ^ parser_flags)}"
+
+
+def test_readme_commands_and_aliases_match_data_and_registry() -> None:
+    entries, tokens = _command_names()
+    assert len(entries) == 8
+    section = _section(_read(README), "## Quick commands")
+    mentioned = set(re.findall(r"(?<![\w/])/[a-z][a-z0-9-]*", section))
+    missing = tokens - mentioned
+    assert not missing, f"README.md missing commands: {sorted(missing)}"
+    extra = mentioned - tokens
+    assert not extra, f"README.md extra slash commands: {sorted(extra)}"
+
+
+def test_readme_keyboard_controls_and_cancel_keys_documented() -> None:
+    text = _read(README)
+    for token in ("D-pad", "Start", "Select", "East (A)", "North (X)", "South (B)", "West (Y)"):
+        assert token in text, token
+    assert "Unused" in text
+    for token in ("Esc", "Ctrl+C", "Confirm", "Cancel"):
+        assert token in text, token
+    assert "never with East (A)" in text
+    assert "East (A)" in text
+    for layer in ("Letters", "Accents", "Symbols", "Commands/Recents", "Close"):
+        assert layer in text, layer
+    assert "5-layer" in text
+    assert "OSK" in text
+    for forbidden in ("--osk", "--keyboard", "--layout", "--keys"):
+        assert forbidden not in text
+
+
+def test_device_checklists_have_expected_results_for_each_item() -> None:
+    section = _section(_read(README), "## Verify on device")
+    assert "Expected result" in section
+    assert "Status" in section
+    items: list[tuple[int, str, str]] = []
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not cells or not cells[0].isdigit():
+            continue
+        assert len(cells) >= 4, line
+        items.append((int(cells[0]), cells[1], cells[2]))
+    assert len(items) >= 14, f"README.md: only {len(items)} checklist items"
+    assert [number for number, _check, _expected in items] == list(range(1, len(items) + 1))
+    for number, check, expected in items:
+        assert check, f"README.md: empty check {number}"
+        assert len(expected) >= 20, f"README.md: expected result missing for {number}"
+
+
+def test_readme_attribution_python_eol_and_third_party_licenses() -> None:
+    text = _read(README)
+    for token in (
+        "CC-BY-SA 4.0",
+        "525f9b560de45753a5ea01069454e72e9aa541c6",
+        "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458",
+        "dcff3ad4316192f4dc4ff7d26e637c6ff314ef1ca0f3f720c5649018a71056c0",
+        "CC0-1.0",
+        "Rich",
+        "MIT",
+        "Pygments",
+        "BSD-2-Clause",
+        "markdown-it-py",
+        "mdurl",
+        "FrequencyWords",
+    ):
+        assert token in text, f"README.md: missing {token}"
+    assert "October 2026" in text
+    assert "3.10, 3.12 and 3.14" in text
+
+
+def test_readme_is_english_with_expected_sections() -> None:
+    text = _read(README)
+    assert not (REPO_ROOT / "README.en.md").exists(), (
+        "README.en.md must not exist; README.md is the only README"
+    )
+    for heading in (
+        "## Installation",
+        "## Configuration",
+        "## Troubleshooting",
+        "## Uninstallation",
+        "## Legal notice and attribution",
+        "## Verify on device",
+    ):
+        assert heading in text, heading
+
+
+def test_readme_covers_install_config_and_security_contracts() -> None:
+    text = _read(README)
+    for token in (
+        "scripts/install_knulli.sh",
+        "--host",
+        "KNULLI_HOST",
+        "--wheel-dir",
+        "pip download",
+        "--only-binary=:all:",
+        "KnulliROM-Agent.sh",
+        "knulli-es-swissknife --restart",
+        "config.yaml.new",
+        "download.use_aria2c",
+        "search.web_search",
+        "search.providers",
+        "adaptive",
+        "max_tokens",
+        "read_timeout_s",
+        "min_free_reserve_mb",
+        "ANTHROPIC_API_KEY",
+        ".env",
+        "chmod",
+        "exFAT",
+        "SMB",
+        "vaixterm",
+        "launch.log",
+        "agent.log",
+        "device_smoke.sh",
+        "knulli-rom-agent.png",
+    ):
+        assert token in text, f"README.md: missing {token}"
+
+
+def test_icon_source_exists_and_installer_uses_it() -> None:
+    icon = REPO_ROOT / "data" / "knulli-rom-agent.png"
+    assert icon.is_file()
+    assert icon.stat().st_size > 1000
+    script = _read(INSTALL_SCRIPT)
+    assert "data/knulli-rom-agent.png" in script
+    assert "./images/knulli-rom-agent.png" in script
+    text = _read(README)
+    assert "knulli-rom-agent.png" in text
+    assert "images/" in text
+
+
+def test_installer_options_and_launcher_match_script() -> None:
+    script = _read(INSTALL_SCRIPT)
+    for option in INSTALLER_OPTIONS:
+        assert option in script, option
+    assert "KNULLI_HOST" in script
+    text = _read(README)
+    section = _subsection(text, "### Installer options")
+    documented: set[str] = set()
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        first_cell = line.strip().strip("|").split("|")[0]
+        documented.update(re.findall(r"--[a-z][a-z0-9-]*", first_cell))
+    assert documented == INSTALLER_OPTIONS, f"README.md: {sorted(documented ^ INSTALLER_OPTIONS)}"
+    install_section = _section(text, "## Installation")
+    for line in install_section.splitlines():
+        stripped = line.strip().strip("`")
+        if not re.match(r"^(?:sh\s+)?\S*install_knulli\.sh(?:\s|$)", stripped):
+            continue
+        for option in re.findall(r"--[a-z][a-z0-9-]*", stripped):
+            assert option in INSTALLER_OPTIONS, f"README.md: {option}"
+    for default in (
+        "/userdata/knulli-rom-agent",
+        "/userdata/system/knulli-rom-agent",
+        "/userdata/roms",
+        "/usr/share/emulationstation/es_systems.cfg",
+    ):
+        assert default in section
+    launcher_block = _launcher_block_from_readme(text)
+    expected = (
+        _launcher_template_from_installer()
+        .replace("@APP_DIR@", "/userdata/knulli-rom-agent")
+        .replace("@STATE_DIR@", "/userdata/system/knulli-rom-agent")
+        .rstrip("\n")
+    )
+    assert launcher_block == expected
+
+
+def test_prompt_sections_one_to_twenty() -> None:
+    prompt = _read(PROMPT)
+    numbers = [int(number) for number in re.findall(r"^## (\d+)\.", prompt, re.MULTILINE)]
+    assert numbers == list(range(1, 21))
+
+
+def test_docs_plan_matches_root_plan_bytes() -> None:
+    assert DOCS_PLAN.read_bytes() == PLAN.read_bytes()
+
+
+def test_no_nested_agent_folder_assets_or_vendored_wheels() -> None:
+    assert not (REPO_ROOT / "knulli-rom-agent").exists()
+    assert not (REPO_ROOT / "assets").exists()
+    assert not (REPO_ROOT / "vendor").exists()

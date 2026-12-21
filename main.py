@@ -1,0 +1,146 @@
+"""KnulliROM-Agent command line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import sys
+from typing import Any
+
+from core import PROJECT_ROOT, __version__
+from core.config import ConfigError, ConfigOverrides, load_config
+from core.preflight import exit_code, format_report, run_check
+from utils.text import reconfigure_utf8_stdio
+
+_CONTROL_CHARS = set(range(0x00, 0x20)) | {0x7F}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="main.py",
+        description="KnulliROM-Agent: find, confirm and store ROMs on KNULLI.",
+        add_help=False,
+    )
+    parser.add_argument("--config", metavar="PATH", help="use this configuration file instead of the default config.yaml")
+    parser.add_argument("--roms-root", metavar="PATH", help="override paths.roms_root for this session")
+    parser.add_argument("--state-dir", metavar="PATH", help="override paths.state_dir for this session")
+    parser.add_argument("--lang", choices=("en", "es"), help="force the interface language for this session")
+    parser.add_argument("--color", choices=("auto", "always", "never"), help="override the color mode")
+    parser.add_argument("--dry-run", action="store_true", help="run the full flow without downloading or writing files")
+    parser.add_argument("--no-predictor", action="store_true", help="disable autocomplete suggestions")
+    parser.add_argument("--version", action="store_true", help="print the version and exit")
+    parser.add_argument("--check", action="store_true", help="run read-only preflight checks and exit")
+    parser.add_argument("-h", "--help", action="store_true", help="show this help message and exit")
+    return parser
+
+
+def _print_error(message: str) -> None:
+    print(f"error: {message}", file=sys.stderr)
+
+
+def _clean_path_arg(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if value == "" or any(ord(ch) in _CONTROL_CHARS or 0x80 <= ord(ch) <= 0x9F for ch in value):
+        raise ValueError("path argument must not be empty or contain control characters")
+    return os.path.abspath(value)
+
+
+def _deps_value(deps: Any, name: str, default: Any = None) -> Any:
+    if deps is None:
+        return default
+    if isinstance(deps, dict):
+        return deps.get(name, default)
+    return getattr(deps, name, default)
+
+
+def _ensure_vendor_path() -> None:
+    vendor = PROJECT_ROOT / "vendor"
+    if vendor.is_dir():
+        text = str(vendor)
+        if text not in sys.path:
+            sys.path.insert(0, text)
+
+
+def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
+    reconfigure_utf8_stdio()
+    if sys.version_info < (3, 10):
+        _print_error("Python 3.10 or newer is required")
+        return 2
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code
+        if code is None:
+            return 0
+        return int(code) if isinstance(code, int) else 2
+    if args.version:
+        print(f"KnulliROM-Agent {__version__}")
+        return 0
+    if args.help:
+        parser.print_help()
+        return 0
+    _ensure_vendor_path()
+    try:
+        roms_root = _clean_path_arg(args.roms_root)
+        state_dir = _clean_path_arg(args.state_dir)
+    except ValueError as exc:
+        _print_error(str(exc))
+        return 2
+    overrides = ConfigOverrides(
+        roms_root=roms_root,
+        state_dir=state_dir,
+        lang=args.lang,
+        color=args.color,
+        no_predictor=bool(args.no_predictor),
+    )
+    if args.config is not None:
+        explicit = os.path.abspath(args.config)
+        if not os.path.isfile(explicit) or not os.access(explicit, os.R_OK):
+            _print_error(f"configuration file is not readable: {explicit}")
+            return 2
+        config_arg: str | None = explicit
+    else:
+        config_arg = None
+    if args.check:
+        net_probe = _deps_value(deps, "net_probe")
+        report = run_check(
+            config_path=config_arg,
+            overrides=overrides,
+            env=os.environ,
+            net_probe=net_probe,
+        )
+        print(format_report(report))
+        return exit_code(report)
+    try:
+        cfg = load_config(config_arg, overrides=overrides, project_root=PROJECT_ROOT)
+    except ConfigError as exc:
+        _print_error(str(exc))
+        return 1
+    except Exception:
+        _print_error("could not load configuration")
+        return 1
+    if importlib.util.find_spec("rich") is None:
+        _print_error("rich is not installed; run scripts/bootstrap.sh")
+        return 1
+    try:
+        importlib.import_module("rich")
+    except Exception:
+        _print_error("rich is not installed; run scripts/bootstrap.sh")
+        return 1
+    try:
+        from core.app import run_app
+    except Exception as exc:
+        _print_error(f"could not load application: {type(exc).__name__}")
+        return 1
+    try:
+        return int(run_app(cfg, deps, dry_run=bool(args.dry_run), config_path=config_arg))
+    except Exception as exc:
+        _print_error(f"unhandled application error: {type(exc).__name__}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

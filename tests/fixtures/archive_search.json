@@ -1,0 +1,54 @@
+{
+  "responseHeader": {
+    "status": 0,
+    "QTime": 12
+  },
+  "response": {
+    "numFound": 6,
+    "start": 0,
+    "docs": [
+      {
+        "identifier": "mgs-psx-usa",
+        "title": "Metal Gear Solid (USA)",
+        "item_size": 123456789,
+        "downloads": 5000,
+        "mediatype": "software"
+      },
+      {
+        "identifier": "mgs-psx-europe",
+        "title": "Metal Gear Solid (Europe)",
+        "item_size": 98765432,
+        "downloads": 3200,
+        "mediatype": "data"
+      },
+      {
+        "identifier": "mgs-psx-japan",
+        "title": "Metal Gear Solid (Japan)",
+        "item_size": 87654321,
+        "downloads": 1500,
+        "mediatype": "software"
+      },
+      {
+        "identifier": "mgs-psx-bundle",
+        "title": "Metal Gear Solid Collection Pack (USA)",
+        "item_size": 999999999,
+        "downloads": 9000,
+        "mediatype": "data"
+      },
+      {
+        "identifier": "mgs-psx-bios",
+        "title": "[BIOS] Metal Gear Solid (USA)",
+        "item_size": 1024,
+        "downloads": 99999,
+        "mediatype": "software"
+      },
+      {
+        "identifier": "snes-chrono-7z",
+        "title": "Chrono Trigger (USA)",
+        "item_size": 500000,
+        "downloads": 700,
+        "mediatype": "data"
+      }
+    ]
+  }
+}
