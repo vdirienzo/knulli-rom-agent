@@ -60,7 +60,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         ),
         _schema(
             "search_roms",
-            "Search Internet Archive for ROM candidates and store them as pending options.",
+            "Search Internet Archive for ROM candidates compatible with the target system and store them as pending options.",
             {
                 "query": {"type": "string", "minLength": 1, "maxLength": 200},
                 "system": {"type": ["string", "null"], "maxLength": 40},
@@ -131,6 +131,18 @@ _ORDERED_TOOL_NAMES = [schema["name"] for schema in tool_schemas()]
 
 def _error(code: str, hint: str) -> dict[str, str]:
     return {"error": code, "hint": hint}
+
+
+def _filename_extension(name: str) -> str | None:
+    if not isinstance(name, str) or not name:
+        return None
+    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    if "." not in base:
+        return None
+    stem, extension = base.rsplit(".", 1)
+    if not stem or not extension:
+        return None
+    return extension.casefold()
 
 
 def _invalid(hint: str) -> tuple[None, dict[str, str]]:
@@ -558,11 +570,18 @@ def _handle_download_rom(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         if info is not None and not getattr(info, "downloadable", True):
             return _error("unknown_system", "This system is not available for downloads.")
         hint_name = args.get("filename")
-        raw_name = hint_name if isinstance(hint_name, str) and hint_name.strip() else unquote(os.path.basename(urlsplit(validated_url).path))
+        url_basename = unquote(os.path.basename(urlsplit(validated_url).path))
+        raw_name = hint_name if isinstance(hint_name, str) and hint_name.strip() else url_basename
         try:
             filename = sanitize_filename(raw_name)
         except Exception:
             return _error("invalid_arguments", "filename could not be derived from the URL.")
+        url_extension = _filename_extension(url_basename)
+        if url_extension is not None and _filename_extension(filename) != url_extension:
+            return _error(
+                "invalid_arguments",
+                "filename must keep the file extension from the URL.",
+            )
         title = filename.rsplit(".", 1)[0] if "." in filename else filename
         target = CanonicalTarget(
             url=validated_url,

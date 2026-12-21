@@ -306,6 +306,37 @@ def test_download_rom_selector_rules_and_url_provenance(tmp_path: Path, monkeypa
     assert captured[-1].source == "user_url"
 
 
+def test_download_rom_url_filename_must_keep_url_extension(tmp_path: Path, monkeypatch) -> None:
+    import tools.download as download_module
+
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True])
+    captured = []
+
+    def fake_pipeline(target, *, approval, **kwargs):
+        captured.append(target)
+        if approval is not None:
+            ctx.provenance.consume_approval(approval.token_id)
+        return DownloadResult(
+            status="done",
+            path="/tmp/x",
+            files=[target.filename],
+            size_bytes=1,
+            system=target.system,
+        )
+
+    monkeypatch.setattr(download_module, "download_rom_pipeline", fake_pipeline)
+    url = "https://archive.org/download/thing/game.exe"
+    ctx.provenance.register_user_input("turn-1", url)
+    spoofed = registry["download_rom"](url=url, system="snes", filename="game.sfc")
+    assert spoofed["error"] == "invalid_arguments"
+    missing = registry["download_rom"](url=url, system="snes", filename="game")
+    assert missing["error"] == "invalid_arguments"
+    other = registry["download_rom"](url=url, system="snes", filename="game.zip")
+    assert other["error"] == "invalid_arguments"
+    assert captured == []
+    assert ui.requests == []
+
+
 def test_download_rom_dry_run_returns_plan_without_writes(tmp_path: Path) -> None:
     ctx, registry, ui = _setup(tmp_path, confirm_answers=[True], dry_run=True)
     ctx.provenance.set_candidates("mario", "snes", [_candidate(1)])

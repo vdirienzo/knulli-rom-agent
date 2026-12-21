@@ -1024,6 +1024,7 @@ def test_allowlist_paths() -> None:
         "i18n/en.json",
         "data/bios_requirements.json",
         "data/lexicon/en.txt",
+        "data/skills/rom-search/SKILL.md",
         "tests/test_policy.py",
         "config.yaml",
     ):

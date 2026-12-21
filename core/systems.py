@@ -351,6 +351,22 @@ def load_systems(path: Path | None = None) -> dict[str, SystemInfo]:
     return systems
 
 
+def allowed_system_extensions(info: SystemInfo) -> set[str]:
+    """Return every extension a system accepts for downloads or extraction."""
+    allowed: set[str] = set()
+    for group in (
+        info.extensions,
+        info.container_extensions,
+        info.playlist_extensions,
+        info.disc_descriptor_extensions,
+        info.companion_extensions,
+    ):
+        for extension in group:
+            if isinstance(extension, str) and extension:
+                allowed.add(extension.lower().lstrip("."))
+    return allowed
+
+
 def _lookup_key(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
     stripped = "".join(
@@ -390,6 +406,7 @@ def normalize_system_name(
 __all__ = [
     "SystemInfo",
     "SystemsDataError",
+    "allowed_system_extensions",
     "default_systems_path",
     "load_systems",
     "normalize_system_name",

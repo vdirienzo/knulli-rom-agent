@@ -1689,6 +1689,80 @@ def test_search_roms_filters_rar_bios_and_sanitizes_fake_provider(
     assert "[url]" in warning
 
 
+def test_search_roms_filters_incompatible_system_and_extension(
+    systems: dict[str, SystemInfo],
+) -> None:
+    good = _candidate(
+        title="Good Game",
+        filename="Good Game.sfc",
+        system="snes",
+        identifier="good",
+        format="sfc",
+    )
+    exe_for_snes = _candidate(
+        title="Bad EXE",
+        filename="Bad Game.exe",
+        system="snes",
+        identifier="exe-snes",
+        format="exe",
+    )
+    exe_other_system = _candidate(
+        title="Amiga Game",
+        filename="Amiga Game.exe",
+        system="amiga1200",
+        identifier="exe-amiga",
+        format="exe",
+    )
+    disc_system = _candidate(
+        title="PSX Game",
+        filename="PSX Game.chd",
+        system="psx",
+        identifier="chd-psx",
+        format="chd",
+    )
+    no_extension = _candidate(
+        title="No Suffix",
+        filename="No Suffix",
+        system="snes",
+        identifier="no-suffix",
+        format="sfc",
+    )
+    script = _candidate(
+        title="Script",
+        filename="run.sh",
+        system="snes",
+        identifier="sh",
+        format="sh",
+    )
+    provider = StaticProvider(
+        [good, exe_for_snes, exe_other_system, disc_system, no_extension, script],
+        total_found=6,
+    )
+    cfg = _app_cfg(max_results=50)
+    result = search_roms(
+        "Good Game", "snes", None, cfg, systems, provider=provider, max_results=50
+    )
+    assert [candidate.identifier for candidate in result.candidates] == ["good"]
+
+
+def test_search_roms_allows_exe_for_system_that_declares_it(
+    systems: dict[str, SystemInfo],
+) -> None:
+    cave = _candidate(
+        title="Cave Story",
+        filename="CaveStory.exe",
+        system="cavestory",
+        identifier="cave",
+        format="exe",
+    )
+    provider = StaticProvider([cave])
+    cfg = _app_cfg(max_results=50)
+    result = search_roms(
+        "Cave Story", "cavestory", None, cfg, systems, provider=provider, max_results=50
+    )
+    assert [candidate.identifier for candidate in result.candidates] == ["cave"]
+
+
 def test_search_roms_unknown_or_non_downloadable_system(
     systems: dict[str, SystemInfo],
 ) -> None:
@@ -1734,6 +1808,108 @@ def test_search_roms_system_none_detects_system(
         "Chrono Trigger (USA).zip",
         "Chrono Trigger (USA) (Rev A).sfc",
     }
+
+
+def test_provider_search_system_none_rejects_executable_mismatch(
+    systems: dict[str, SystemInfo],
+) -> None:
+    metadata = {
+        "chrono-mixed": {
+            "files": [
+                {
+                    "name": "Chrono Trigger (USA).sfc",
+                    "size": "1024",
+                    "format": "SNES ROM",
+                    "source": "original",
+                },
+                {
+                    "name": "Chrono Trigger.exe",
+                    "size": "2048",
+                    "format": "EXE",
+                    "source": "original",
+                },
+                {
+                    "name": "Chrono Trigger.sh",
+                    "size": "128",
+                    "format": "SH",
+                    "source": "original",
+                },
+            ]
+        }
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {
+                "response": {
+                    "docs": [
+                        {
+                            "identifier": "chrono-mixed",
+                            "title": "Chrono Trigger",
+                            "downloads": 10,
+                        }
+                    ]
+                }
+            }
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0)
+    candidates = provider.search("Chrono Trigger", None, None, 50, cfg)
+    assert [(candidate.system, candidate.filename) for candidate in candidates] == [
+        ("snes", "Chrono Trigger (USA).sfc")
+    ]
+
+
+def test_provider_search_system_none_requires_unambiguous_extension_match(
+    systems: dict[str, SystemInfo],
+) -> None:
+    metadata = {
+        "mystery-item": {
+            "files": [
+                {
+                    "name": "Mystery Game (USA).cbn",
+                    "size": "100",
+                    "format": "CBN",
+                    "source": "original",
+                },
+                {
+                    "name": "Mystery Game (USA).zip",
+                    "size": "200",
+                    "format": "ZIP",
+                    "source": "original",
+                },
+                {
+                    "name": "Mystery Game (USA).exe",
+                    "size": "300",
+                    "format": "EXE",
+                    "source": "original",
+                },
+            ]
+        }
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {
+                "response": {
+                    "docs": [
+                        {
+                            "identifier": "mystery-item",
+                            "title": "Mystery Game",
+                            "downloads": 5,
+                        }
+                    ]
+                }
+            }
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0)
+    candidates = provider.search("Mystery Game", None, None, 50, cfg)
+    assert [(candidate.system, candidate.filename) for candidate in candidates] == [
+        ("psx", "Mystery Game (USA).cbn")
+    ]
 
 
 # ---------------------------------------------------------------------------

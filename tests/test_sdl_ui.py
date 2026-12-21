@@ -937,7 +937,7 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     provider = FakeProvider(
         [
             _candidate(1, "snes", "Super Mario World (USA)", "smw.sfc", "sfc"),
-            _candidate(2, "nes", "Super Mario Bros. (USA)", "smb.nes", "nes"),
+            _candidate(2, "snes", "Super Mario All-Stars (USA)", "smw2.sfc", "sfc"),
         ]
     )
     tool_response = {
@@ -1001,12 +1001,12 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     assert ui.transcript and ui.transcript[0] == ("user", query)
     texts = " ".join("\n".join(ui.canvas.texts).split())
     assert "Super Mario World (USA)" in texts
-    assert "Super Mario Bros. (USA)" in texts
-    assert "NES" in texts
-    assert "Nintendo Entertainment System" in texts
+    assert "Super Mario All-Stars (USA)" in texts
+    assert "SNES" in texts
+    assert "Super Nintendo Entertainment System" in texts
     assert "Confirm" in texts and "Cancel" in texts
     chosen = ui.selection_options[1]
-    assert chosen.system in ("nes", "snes")
+    assert chosen.system == "snes"
     dry_run_messages = [
         text for kind, text in ui.transcript if kind == "agent" and "Dry run:" in text
     ]
@@ -1014,6 +1014,4 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     assert f"/{chosen.system}/" in dry_run_messages[0]
     assert chosen.filename in dry_run_messages[0]
     assert chosen.title in texts
-    assert "NES" in texts and "SNES" in texts
-    assert "Nintendo Entertainment System" in texts
-    assert "Super Nintendo Entertainment System" in texts
+    assert "SNES" in texts

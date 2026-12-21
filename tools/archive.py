@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.models import DiscGroup, ExtractLimits, ExtractResult
-from core.systems import SystemInfo
+from core.systems import SystemInfo, allowed_system_extensions
 from tools.filesystem import DestinationExistsError, UnsafePathError
 from utils.text import normalize, sanitize_filename, tokenize
 
@@ -102,12 +102,16 @@ def _system_info(system: str, systems: Mapping[str, SystemInfo] | None) -> Syste
 
 
 def _allowed_extensions(info: SystemInfo) -> set[str]:
-    allowed = set(info.extensions)
-    allowed.update(info.container_extensions)
-    allowed.update(info.playlist_extensions)
-    allowed.update(info.disc_descriptor_extensions)
-    allowed.update(info.companion_extensions)
-    return {ext.lower().lstrip(".") for ext in allowed if ext}
+    """Return extensions accepted for entries inside an extracted archive.
+
+    Container extensions are valid outer files but never compatible inner
+    content, so nested ZIP/7z files cannot be extracted as if they were ROMs.
+    """
+    allowed = allowed_system_extensions(info)
+    for extension in getattr(info, "container_extensions", ()) or ():
+        if isinstance(extension, str) and extension:
+            allowed.discard(extension.lower().lstrip("."))
+    return allowed
 
 
 def _safe_member_path(name: str) -> str:
@@ -972,7 +976,7 @@ def extract_archive(
             total_bytes=int(path.stat().st_size),
         )
     if suffix not in {".zip", ".7z"}:
-        if suffix.lstrip(".") in _allowed_extensions(info):
+        if suffix.lstrip(".") in allowed_system_extensions(info):
             return ExtractResult(
                 staging_dir=path.parent,
                 files=[path.name],

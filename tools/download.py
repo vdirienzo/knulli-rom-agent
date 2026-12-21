@@ -1547,18 +1547,9 @@ def download(
 
 
 def _allowed_system_extensions(info: SystemInfo) -> set[str]:
-    allowed: set[str] = set()
-    for group in (
-        info.extensions,
-        info.container_extensions,
-        info.playlist_extensions,
-        info.disc_descriptor_extensions,
-        info.companion_extensions,
-    ):
-        for extension in group:
-            if extension:
-                allowed.add(extension.lower().lstrip("."))
-    return allowed
+    from core.systems import allowed_system_extensions
+
+    return allowed_system_extensions(info)
 
 
 def prepare_download(

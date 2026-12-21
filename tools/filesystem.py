@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from core.models import ValidationResult
-from core.systems import SystemInfo
+from core.systems import SystemInfo, allowed_system_extensions
 from utils.text import sanitize_filename
 
 
@@ -275,12 +275,7 @@ def _allowed_extensions(system: str, systems: Mapping[str, SystemInfo] | None) -
     info = systems.get(system)
     if info is None:
         return None
-    allowed = set(info.extensions)
-    allowed.update(info.container_extensions)
-    allowed.update(info.playlist_extensions)
-    allowed.update(info.disc_descriptor_extensions)
-    allowed.update(info.companion_extensions)
-    return allowed
+    return allowed_system_extensions(info)
 
 
 def validate_rom_file(

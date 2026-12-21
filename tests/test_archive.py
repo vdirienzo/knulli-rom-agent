@@ -303,6 +303,40 @@ def test_extract_zip_flattens_single_root_and_keeps_only_compatible(tmp_path: Pa
     assert not (staging / "cover.jpg").exists()
 
 
+def test_extract_zip_rejects_nested_container_only(tmp_path: Path, systems) -> None:
+    inner = _write_zip(tmp_path / "inner.zip", {"game.sfc": b"payload"})
+    src = _write_zip(
+        tmp_path / "outer.zip",
+        {"nested.zip": inner.read_bytes(), "readme.txt": b"notes"},
+    )
+    with pytest.raises(ArchiveUnsupported, match="no compatible files"):
+        extract_archive(src, tmp_path / "dest", "snes", systems, limits=ExtractLimits())
+    with pytest.raises(ArchiveUnsupported, match="no compatible files"):
+        estimate_extract_bytes(src, "snes", systems, limits=ExtractLimits())
+    assert _staging_dirs(tmp_path / "dest") == []
+
+
+def test_extract_zip_ignores_nested_container_when_valid_rom_present(
+    tmp_path: Path, systems
+) -> None:
+    inner = _write_zip(tmp_path / "inner.zip", {"other.sfc": b"other"})
+    src = _write_zip(
+        tmp_path / "game.zip",
+        {
+            "Nested.zip": inner.read_bytes(),
+            "Game (USA).sfc": b"rom-data",
+            "readme.txt": b"notes",
+        },
+    )
+    dest = tmp_path / "dest"
+    result = extract_archive(src, dest, "snes", systems, limits=ExtractLimits())
+    assert result.kind == "single"
+    assert result.files == ["Game (USA).sfc"]
+    assert result.primary == "Game (USA).sfc"
+    staging = Path(result.staging_dir)
+    assert sorted(p.name for p in staging.iterdir()) == ["Game (USA).sfc"]
+
+
 def test_extract_zip_does_not_flatten_when_top_level_file_breaks_root(tmp_path: Path, systems) -> None:
     src = _write_zip(
         tmp_path / "mixed.zip",

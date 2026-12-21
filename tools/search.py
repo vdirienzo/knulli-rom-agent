@@ -950,6 +950,13 @@ def _file_extension(name: str) -> str | None:
     return ext.lower()
 
 
+def _search_extensions(info: Any) -> set[str]:
+    """Return the normalized searchable extensions of one system."""
+    if info is None:
+        return set()
+    return _normalize_extensions(getattr(info, "extensions", ()) or ())
+
+
 def _is_safe_archive_name(name: str) -> bool:
     if not isinstance(name, str) or not name:
         return False
@@ -1391,21 +1398,36 @@ class ArchiveOrgProvider:
             detection = detect_system(title, systems)
         except Exception:
             detection = None
+        ordered_names: list[str] = []
         if detection is not None and isinstance(getattr(detection, "system", None), str):
-            candidate_name = detection.system
-            info = systems.get(candidate_name)
-            if (
-                info is not None
-                and bool(getattr(info, "downloadable", False))
-                and ext in (getattr(info, "extensions", ()) or ())
-            ):
-                return candidate_name, info
-        for name in sorted(systems):
-            info = systems[name]
+            ordered_names.append(detection.system)
+            for alternative in getattr(detection, "alternatives", None) or []:
+                if isinstance(alternative, Mapping):
+                    name = alternative.get("system")
+                else:
+                    name = getattr(alternative, "system", None)
+                if isinstance(name, str) and name and name not in ordered_names:
+                    ordered_names.append(name)
+        if ordered_names:
+            for name in ordered_names:
+                info = systems.get(name)
+                if info is None:
+                    continue
+                if not bool(getattr(info, "downloadable", False)):
+                    continue
+                if ext in _search_extensions(info):
+                    return name, info
+            # The title map already identified a system family: never remap an
+            # incompatible extension (for example an .exe) to an unrelated system.
+            return None, None
+        matches: list[tuple[str, Any]] = []
+        for name, info in systems.items():
             if not bool(getattr(info, "downloadable", False)):
                 continue
-            if ext in (getattr(info, "extensions", ()) or ()):
-                return name, info
+            if ext in _search_extensions(info):
+                matches.append((name, info))
+        if len(matches) == 1:
+            return matches[0]
         return None, None
 
     def search(
@@ -1451,11 +1473,7 @@ class ArchiveOrgProvider:
             if not bool(getattr(system_info, "downloadable", True)):
                 self._add_warning("not_downloadable")
                 return []
-            allowed_extensions = set(
-                str(ext).lower()
-                for ext in (getattr(system_info, "extensions", ()) or ())
-                if isinstance(ext, str) and ext
-            )
+            allowed_extensions = _search_extensions(system_info)
             if not allowed_extensions:
                 self._add_warning("no_extensions")
                 return []
@@ -1464,9 +1482,7 @@ class ArchiveOrgProvider:
             for info in systems.values():
                 if not bool(getattr(info, "downloadable", False)):
                     continue
-                for ext in getattr(info, "extensions", ()) or ():
-                    if isinstance(ext, str) and ext:
-                        union.add(ext.lower())
+                union.update(_search_extensions(info))
             allowed_extensions = union
 
         max_chars = getattr(cfg, "query_max_chars", 256)
@@ -1836,11 +1852,22 @@ def search_roms(
             or "[bios]" in identifier_safe.casefold()
         ):
             continue
-        format_value = getattr(candidate, "format", None)
         ext = _file_extension(filename)
-        if ext is None and isinstance(format_value, str) and format_value.strip():
-            ext = format_value.strip().lower().lstrip(".")
+        if ext is None:
+            continue
         if ext == "rar":
+            continue
+        effective_system = system if isinstance(system, str) and system else getattr(candidate, "system", None)
+        if not isinstance(effective_system, str) or not effective_system:
+            continue
+        if isinstance(system, str) and system:
+            candidate_system = getattr(candidate, "system", None)
+            if isinstance(candidate_system, str) and candidate_system and candidate_system != system:
+                continue
+        info = systems.get(effective_system) if isinstance(systems, Mapping) else None
+        if info is None or not bool(getattr(info, "downloadable", False)):
+            continue
+        if ext not in _search_extensions(info):
             continue
         if ext == "7z":
             if not seven_zip_checked:
