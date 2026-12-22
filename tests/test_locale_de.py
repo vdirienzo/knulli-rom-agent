@@ -63,6 +63,14 @@ def test_german_catalog_spot_values() -> None:
             "Beenden in {seconds} s. Beliebige Taste dr\u00fccken, um zu bleiben."
         ),
         "diagnostics.title": "Diagnose",
+        "resume.available": (
+            "Ein Teil-Download ist vorhanden ({percent}). Er wird fortgesetzt."
+        ),
+        "history.action_redownload": "Erneut herunterladen",
+        "history.action_delete": "Aus dem Verlauf l\u00f6schen",
+        "history.confirm_delete": (
+            "Diesen Eintrag aus dem Verlauf l\u00f6schen?"
+        ),
     }
     for key, value in expected.items():
         assert de[key] == value, key

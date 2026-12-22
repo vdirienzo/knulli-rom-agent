@@ -183,7 +183,13 @@
     "header_size": "Größe",
     "header_path": "Pfad",
     "size_unknown": "Unbekannt",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Erneut herunterladen",
+    "action_delete": "Aus dem Verlauf l\u00f6schen",
+    "action_cancel": "Abbrechen",
+    "confirm_delete": "Diesen Eintrag aus dem Verlauf l\u00f6schen?",
+    "done_delete": "Eintrag gel\u00f6scht.",
+    "error_redownload": "Dieser Eintrag kann nicht erneut heruntergeladen werden."
   },
   "space": {
     "title": "Speicherplatz",
@@ -342,6 +348,9 @@
     "gamelist_notice": "Die Gamelist aktualisieren oder EmulationStation neu starten, um die Änderung zu sehen.",
     "m3u_notice": "Wiedergabeliste erzeugt: {path}.",
     "local_success": "Lokale Datei unter {path} gespeichert."
+  },
+  "resume": {
+    "available": "Ein Teil-Download ist vorhanden ({percent}). Er wird fortgesetzt."
   },
   "local": {
     "understood": "Verstanden: {title} ({system}). Suche läuft...",
