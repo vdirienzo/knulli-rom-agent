@@ -92,3 +92,27 @@ def test_pt_br_catalog_uses_portuguese_quotes() -> None:
         "O pacote \u201crich\u201d n\u00e3o est\u00e1 dispon\u00edvel. "
         "Execute scripts/bootstrap.sh ou instale as depend\u00eancias."
     )
+
+
+def test_pt_br_m4_spot_values() -> None:
+    pt = _flatten(_read_json(PT_BR_PATH))
+    assert pt["resume.available"] == (
+        "H\u00e1 um download parcial ({percent}). Ele ser\u00e1 retomado."
+    )
+    assert (
+        pt["history.action_redownload"],
+        pt["history.action_delete"],
+    ) == (
+        "Baixar novamente",
+        "Remover do hist\u00f3rico",
+    )
+    assert (
+        pt["history.confirm_delete"],
+        pt["history.done_delete"],
+    ) == (
+        "Remover esta entrada do hist\u00f3rico?",
+        "Entrada removida.",
+    )
+    assert pt["history.error_redownload"] == (
+        "N\u00e3o \u00e9 poss\u00edvel baixar esta entrada novamente."
+    )
