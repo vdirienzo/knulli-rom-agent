@@ -906,10 +906,11 @@ class SdlUI:
         setter = getattr(self.translator, "set_language", None)
         if callable(setter):
             setter(lang)
+        resolved = getattr(self.translator, "language", lang)
         if self.predictor is not None:
             predictor_setter = getattr(self.predictor, "set_language", None)
             if callable(predictor_setter):
-                predictor_setter(lang)
+                predictor_setter(resolved)
         if self.keyboard_open:
             self.picker.set_layer(self.picker.layer)
         self._dirty = True

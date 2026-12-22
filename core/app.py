@@ -1373,7 +1373,7 @@ def run_app(
     settings_bundle: SettingsBundle | None = None,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
-    from i18n import Translator
+    from i18n import SUPPORTED_LANGUAGES, Translator, resolve_initial_language
     from ui.options import Option
 
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
@@ -1427,7 +1427,7 @@ def run_app(
             cfg.ui.language,
             env=os.environ,
             keywords=keywords,
-            fixed=cfg.ui.language in ("en", "es"),
+            fixed=cfg.ui.language in SUPPORTED_LANGUAGES,
         )
     probe_spec = _startup_probe_spec(deps)
     probe_state: dict[str, Any] = {"online": True}
@@ -2040,20 +2040,18 @@ def run_app(
                 elif result.command_id == "language":
                     if result.action == "set_language":
                         target = str(result.params.get("language", "en"))
+                        if target == "auto":
+                            target, _fixed = resolve_initial_language("auto")
                         apply_language = getattr(ui, "apply_language", None)
                         if callable(apply_language):
                             apply_language(target)
-                        elif target == "auto":
-                            translator.enable_auto()
-                            predictor_lang = translator.language
-                            current_predictor = predictor_ref["p"]
-                            if current_predictor is not None:
-                                current_predictor.set_language(predictor_lang)
                         else:
                             translator.set_language(target)
                             current_predictor = predictor_ref["p"]
                             if current_predictor is not None:
-                                current_predictor.set_language(target)
+                                current_predictor.set_language(
+                                    translator.language
+                                )
                         ui.print_transcript(translator.t(result.i18n_key, **result.params))
                 elif result.action == "cancel_worker":
                     if proxy.busy:
@@ -2090,16 +2088,6 @@ def run_app(
             provenance.current_turn_id = turn_id
             provenance.register_user_input(turn_id, text)
             _register_local_paths(text, provenance, turn_id)
-            try:
-                if translator.observe_user_text(text):
-                    current_predictor = predictor_ref["p"]
-                    if current_predictor is not None:
-                        current_predictor.set_language(translator.language)
-                    if hasattr(ui, "set_language"):
-                        # Do not call TerminalUI.set_language here: it fixes the language.
-                        pass
-            except Exception:
-                pass
             pending = provenance.get_pending()
             if pending:
                 selected = select_from_text(text, pending, keywords)

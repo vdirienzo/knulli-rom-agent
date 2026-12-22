@@ -270,6 +270,7 @@ def test_set_language_auto_and_tag(
     controller, ui, _sink, path = _make_controller(tmp_path)
     predictor = FakePredictor()
     ui.predictor = predictor
+    monkeypatch.delenv("LANGUAGE", raising=False)
     monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("LC_MESSAGES", raising=False)
     monkeypatch.setenv("LANG", "es_ES.UTF-8")
@@ -340,9 +341,10 @@ def test_set_predictor_builds_through_the_factory_and_clears_on_off(
 def test_set_language_auto_keeps_ui_translator_and_predictor_languages_equal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("LANGUAGE", raising=False)
     monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("LC_MESSAGES", raising=False)
-    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    monkeypatch.setenv("LANG", "fr_FR.UTF-8")
     ui = FakeUI()
     ui.translator.set_language("en")
     controller = SettingsController(
@@ -357,7 +359,7 @@ def test_set_language_auto_keeps_ui_translator_and_predictor_languages_equal(
     predictor = FakePredictor()
     ui.predictor = predictor
     controller.set("language", "auto")
-    assert ui.translator.language == "es"
+    assert ui.translator.language == "fr"
     assert predictor.languages
     assert predictor.languages[-1] == ui.translator.language
 
@@ -516,14 +518,14 @@ def test_save_failure_keeps_the_value_in_memory_and_raises(
 def test_flag_override_shows_first_and_a_menu_change_wins_for_the_session(
     tmp_path: Path,
 ) -> None:
-    overrides = ConfigOverrides(lang="es", no_predictor=True)
+    overrides = ConfigOverrides(lang="fr", no_predictor=True)
     controller, ui, _sink, path = _make_controller(
         tmp_path,
         overrides=overrides,
         theme_override="matrix",
         predictor_factory=FakePredictor,
     )
-    assert controller.get("language") == "es"
+    assert controller.get("language") == "fr"
     assert controller.get("predictor") is False
     assert controller.get("theme") == "matrix"
     assert not path.exists()
@@ -540,7 +542,7 @@ def test_flag_override_shows_first_and_a_menu_change_wins_for_the_session(
     assert controller.get("theme") == "knulli"
 
     controller.perform("restore_defaults")
-    assert controller.get("language") == "es"
+    assert controller.get("language") == "fr"
     assert controller.get("predictor") is False
     assert controller.get("theme") == "matrix"
     assert not path.exists()

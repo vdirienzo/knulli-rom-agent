@@ -7,15 +7,13 @@ import pytest
 
 import i18n
 from i18n import (
-    AUTO_CONFIDENCE_MIN,
-    AUTO_MARGIN_MIN,
-    AUTO_MIN_TOKENS,
-    AUTO_SWITCH_TURNS,
+    LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
     CatalogFormatError,
     DuplicateKeyError,
     Translator,
     load_catalog_json,
+    normalize_language_tag,
     parse_catalog_json,
     resolve_initial_language,
 )
@@ -24,6 +22,7 @@ from ui.canvas import Canvas
 ROOT = Path(__file__).resolve().parent.parent
 EN_PATH = ROOT / "i18n" / "en.json"
 ES_PATH = ROOT / "i18n" / "es.json"
+LANGUAGES_PATH = ROOT / "i18n" / "languages.json"
 KEYWORDS_PATH = ROOT / "data" / "keywords.json"
 COMMANDS_PATH = ROOT / "data" / "commands.json"
 
@@ -55,65 +54,262 @@ def _delete_dotted(catalog, dotted):
     del current[parts[-1]]
 
 
-def _vocab(keywords, lang):
-    words = set()
-    for word in keywords["detection_stopwords"][lang]:
-        if isinstance(word, str) and word.strip():
-            words.add(i18n.fold_text(word))
-    for group in keywords["intent_verbs"].values():
-        for word in group[lang]:
-            if isinstance(word, str) and word.strip():
-                words.add(i18n.fold_text(word))
-    return words
-
-
-def _distinct_words(keywords, lang, count=4, min_length=3):
-    other = "es" if lang == "en" else "en"
-    other_vocab = _vocab(keywords, other)
-    picked = []
-    seen = set()
-    for word in keywords["detection_stopwords"][lang]:
-        if not isinstance(word, str) or not word.isalpha():
-            continue
-        if len(word) < min_length:
-            continue
-        folded = i18n.fold_text(word)
-        if folded in other_vocab or folded in seen:
-            continue
-        seen.add(folded)
-        picked.append(word)
-        if len(picked) >= count:
-            break
-    return picked
-
-
-def _natural_phrase(keywords, lang, word_count=4):
-    words = _distinct_words(keywords, lang, count=word_count)
-    assert len(words) == word_count
-    return " ".join(words) + " Super Mario World"
-
-
-def _title_with_tag(keywords):
-    tag = None
-    for candidate in keywords["release_tags"]:
-        if i18n.fold_text(candidate) == "usa":
-            tag = candidate
-            break
-    assert tag is not None
-    return f"Super Mario World ({tag})"
+def _write_catalogs(root, catalogs):
+    root.mkdir(parents=True, exist_ok=True)
+    for tag, data in catalogs.items():
+        (root / f"{tag}.json").write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
 
 
 def test_constants_match_specification():
-    assert SUPPORTED_LANGUAGES == ("en", "es")
-    assert AUTO_SWITCH_TURNS == 3
-    assert AUTO_CONFIDENCE_MIN == 0.8
-    assert AUTO_MARGIN_MIN == 0.25
-    assert AUTO_MIN_TOKENS == 2
-    assert i18n.available_languages() == ["en", "es"]
+    assert SUPPORTED_LANGUAGES == ("en", "es", "fr", "de", "it", "pt-BR")
+    assert i18n.available_languages() == list(SUPPORTED_LANGUAGES)
+    assert set(LANGUAGE_NAMES) == set(SUPPORTED_LANGUAGES)
+    assert LANGUAGE_NAMES == {
+        "en": "English",
+        "es": "Espa\u00f1ol",
+        "fr": "Fran\u00e7ais",
+        "de": "Deutsch",
+        "it": "Italiano",
+        "pt-BR": "Portugu\u00eas (Brasil)",
+    }
+
+
+def test_normalize_language_tag_variants():
+    assert normalize_language_tag("en") == "en"
+    assert normalize_language_tag("es") == "es"
+    assert normalize_language_tag("fr-CA") == "fr"
+    assert normalize_language_tag("fr_CA.UTF-8") == "fr"
+    assert normalize_language_tag("de-AT") == "de"
+    assert normalize_language_tag("it-CH") == "it"
+    assert normalize_language_tag("es-419") == "es"
+    assert normalize_language_tag("en_US.UTF-8") == "en"
+    assert normalize_language_tag("pt") == "pt-BR"
+    assert normalize_language_tag("pt_BR") == "pt-BR"
+    assert normalize_language_tag("pt-BR") == "pt-BR"
+    assert normalize_language_tag("pt-PT") == "pt-BR"
+    assert normalize_language_tag("pt_BR.UTF-8") == "pt-BR"
+    assert normalize_language_tag("pt_PT.UTF-8@euro") == "pt-BR"
+    for value in ("C", "POSIX", "C.UTF-8", "", "   ", "xx", "xx-YY"):
+        assert normalize_language_tag(value) is None, value
+
+
+def test_resolve_initial_language_env_order_and_fallback():
+    for tag in SUPPORTED_LANGUAGES:
+        assert resolve_initial_language(tag, {}) == (tag, True)
+    assert resolve_initial_language("fr_CA", {}) == ("fr", True)
+    assert resolve_initial_language("pt_BR.UTF-8", {}) == ("pt-BR", True)
+    assert resolve_initial_language("de-AT", {}) == ("de", True)
+    assert resolve_initial_language("pt-PT", {}) == ("pt-BR", True)
+
+    assert resolve_initial_language(None, {}) == ("es", False)
+    assert resolve_initial_language("", {}) == ("es", False)
+    assert resolve_initial_language("auto", {}) == ("es", False)
+    assert resolve_initial_language("auto", {"LANGUAGE": "de:en"}) == (
+        "de",
+        False,
+    )
+    assert resolve_initial_language("auto", {"LANGUAGE": "fr_FR:de"}) == (
+        "fr",
+        False,
+    )
+    assert resolve_initial_language(
+        "auto", {"LANGUAGE": "", "LC_ALL": "pt_BR.UTF-8"}
+    ) == ("pt-BR", False)
+    assert resolve_initial_language("auto", {"LANG": "fr_FR.UTF-8"}) == (
+        "fr",
+        False,
+    )
+    assert resolve_initial_language(
+        "auto",
+        {"LC_ALL": "it_IT.UTF-8", "LC_MESSAGES": "de_DE.UTF-8", "LANG": "fr_FR.UTF-8"},
+    ) == ("it", False)
+    assert resolve_initial_language(
+        "auto",
+        {"LC_ALL": "", "LC_MESSAGES": "de_DE.UTF-8", "LANG": "fr_FR.UTF-8"},
+    ) == ("de", False)
+    assert resolve_initial_language(
+        "auto", {"LC_ALL": "", "LC_MESSAGES": "", "LANG": "fr_FR.UTF-8"}
+    ) == ("fr", False)
+    assert resolve_initial_language("auto", {"LC_ALL": "C", "LANG": "en_US"}) == (
+        "es",
+        False,
+    )
+    assert resolve_initial_language("auto", {"LC_ALL": "POSIX"}) == ("es", False)
+    assert resolve_initial_language(
+        "auto", {"LANGUAGE": "xx_YY", "LANG": "de_DE.UTF-8"}
+    ) == ("de", False)
+    with pytest.raises(ValueError):
+        resolve_initial_language("xx", {})
+    with pytest.raises(ValueError):
+        Translator("xx")
+
+
+def test_lazy_catalog_loading(tmp_path, monkeypatch):
+    catalog_dir = tmp_path / "i18n"
+    _write_catalogs(
+        catalog_dir,
+        {
+            "en": {
+                "greeting": "Hello",
+                "only_english": "English only",
+                "items": {"one": "{count} item", "other": "{count} items"},
+                "units": {
+                    "b": "B",
+                    "kib": "KiB",
+                    "mib": "MiB",
+                    "gib": "GiB",
+                    "tib": "TiB",
+                    "mb": "MB",
+                },
+            },
+            "fr": {
+                "greeting": "Bonjour",
+                "units": {
+                    "b": "o",
+                    "kib": "Kio",
+                    "mib": "Mio",
+                    "gib": "Gio",
+                    "tib": "Tio",
+                    "mb": "Mo",
+                },
+            },
+        },
+    )
+    calls = []
+    real_load_catalog = i18n.load_catalog
+
+    def tracking_load_catalog(lang):
+        calls.append(lang)
+        return real_load_catalog(lang)
+
+    monkeypatch.setattr(i18n, "I18N_DIR", catalog_dir)
+    monkeypatch.setattr(i18n, "load_catalog", tracking_load_catalog)
+
+    translator = Translator("en")
+    assert "fr" not in calls
+    assert translator._catalogs == {}
+    assert translator.t("greeting") == "Hello"
+    assert "fr" not in calls
+
+    translator.set_language("fr")
+    assert translator.language == "fr"
+    assert translator.fixed is True
+    assert translator.t("greeting") == "Bonjour"
+    assert translator.t("only_english") == "English only"
+    assert translator.t("missing.key") == "missing.key"
+    assert translator.units() == {
+        "b": "o",
+        "kib": "Kio",
+        "mib": "Mio",
+        "gib": "Gio",
+        "tib": "Tio",
+        "mb": "Mo",
+    }
+
+    missing = Translator("de")
+    assert missing.t("greeting") == "Hello"
+    assert missing.t("missing.key") == "missing.key"
+
+
+def test_plural_lookup_falls_back_to_other_then_english(tmp_path, monkeypatch):
+    catalog_dir = tmp_path / "i18n"
+    _write_catalogs(
+        catalog_dir,
+        {
+            "en": {
+                "items": {"one": "{count} item", "other": "{count} items"},
+                "bags": {"other": "{count} bags"},
+                "solo": "solo English",
+            },
+            "es": {
+                "items": {"other": "{count} elementos"},
+            },
+            "pt": {"base_only": "Base {count}", "items": {"one": "1 item base"}},
+            "pt-BR": {
+                "exact_only": "Exact {count}",
+                "items": {"one": "1 item", "other": "{count} itens"},
+            },
+        },
+    )
+    monkeypatch.setattr(i18n, "I18N_DIR", catalog_dir)
+
+    spanish = Translator("es")
+    assert spanish.tn("items", 0) == "0 elementos"
+    assert spanish.tn("items", 1) == "1 elementos"
+    assert spanish.tn("items", 1, count=1) == "1 elementos"
+    assert spanish.tn("items", count=2) == "2 elementos"
+    assert spanish.tn("items", 2) == "2 elementos"
+
+    german = Translator("de")
+    assert german.tn("items", 1) == "1 item"
+    assert german.tn("items", 2) == "2 items"
+    assert german.tn("bags", 1) == "1 bags"
+    assert german.tn("missing", 1) == "missing"
+
+    brazilian = Translator("pt-BR")
+    assert brazilian.t("exact_only", count=3) == "Exact 3"
+    assert brazilian.t("base_only", count=4) == "Base 4"
+    assert brazilian.t("solo") == "solo English"
+    assert brazilian.tn("items", 2) == "2 itens"
+    assert brazilian.tn("items", 1) == "1 item"
+
+
+def test_set_language_auto_resolves_without_fixing(monkeypatch):
+    monkeypatch.delenv("LANGUAGE", raising=False)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", "fr_FR.UTF-8")
+    translator = Translator("en")
+    assert translator.language == "en"
+    assert translator.fixed is True
+
+    translator.set_language("auto")
+    assert translator.language == "fr"
+    assert translator.fixed is False
+
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    translator.set_language("auto")
+    assert translator.language == "de"
+    assert translator.fixed is False
+
+    translator.set_language("pt_BR.UTF-8")
+    assert translator.language == "pt-BR"
+    assert translator.fixed is True
+    with pytest.raises(ValueError):
+        translator.set_language("xx")
+
+    explicit_env = Translator("auto", env={"LANG": "it_IT.UTF-8"})
+    assert explicit_env.language == "it"
+    assert explicit_env.fixed is False
+    explicit_env.set_language("en")
+    assert explicit_env.fixed is True
+    explicit_env.set_language("auto")
+    assert explicit_env.language == "it"
+    assert explicit_env.fixed is False
+
+
+def test_translator_initial_language_auto_and_explicit():
+    translator = Translator("auto", env={})
+    assert translator.language == "es"
+    assert translator.fixed is False
+    english = Translator("auto", env={"LC_ALL": "en_US.UTF-8"})
+    assert english.language == "en"
+    explicit = Translator("en")
+    assert explicit.language == "en"
+    assert explicit.fixed is True
+    explicit.set_language("fr_CA")
+    assert explicit.language == "fr"
+    assert explicit.fixed is True
+    explicit.set_language("es")
+    assert explicit.language == "es"
+    assert Translator("es").available_languages() == list(SUPPORTED_LANGUAGES)
+    assert i18n.available_languages() == list(SUPPORTED_LANGUAGES)
 
 
 def test_catalog_files_have_no_bom_and_are_strict_utf8_json():
-    for path in (EN_PATH, ES_PATH, COMMANDS_PATH, KEYWORDS_PATH):
+    for path in (EN_PATH, ES_PATH, LANGUAGES_PATH, COMMANDS_PATH, KEYWORDS_PATH):
         raw = path.read_bytes()
         assert not raw.startswith(b"\xef\xbb\xbf"), path
         decoded = raw.decode("utf-8")
@@ -157,7 +353,7 @@ def test_catalog_has_no_emojis():
         (0xFE00, 0xFE0F),
         (0x1F1E6, 0x1F1FF),
     )
-    for path in (EN_PATH, ES_PATH):
+    for path in (EN_PATH, ES_PATH, LANGUAGES_PATH):
         text = path.read_text(encoding="utf-8")
         for char in text:
             code = ord(char)
@@ -363,7 +559,7 @@ def test_translation_fallback_to_english_then_key(caplog):
     assert any("errors.internal" in record.getMessage() for record in caplog.records)
 
     missing_file_translator = Translator("en")
-    assert missing_file_translator.available_languages() == ["en", "es"]
+    assert missing_file_translator.available_languages() == list(SUPPORTED_LANGUAGES)
 
 
 def test_interpolation_and_missing_placeholders_do_not_crash():
@@ -381,231 +577,6 @@ def test_interpolation_and_missing_placeholders_do_not_crash():
     assert extra == "An internal error occurred."
     missing_key = translator.t("no.such.key", name="x")
     assert missing_key == "no.such.key"
-
-
-def test_resolve_initial_language_precedence_and_locale_fallback():
-    assert resolve_initial_language("en", {}) == ("en", True)
-    assert resolve_initial_language("es", {}) == ("es", True)
-    assert resolve_initial_language("auto", {}) == ("es", False)
-    assert resolve_initial_language("auto", {"LANG": "es_AR.UTF-8"}) == (
-        "es",
-        False,
-    )
-    assert resolve_initial_language("auto", {"LANG": "en_US.UTF-8"}) == (
-        "en",
-        False,
-    )
-    assert resolve_initial_language(
-        "auto",
-        {"LC_ALL": "en_GB.UTF-8", "LC_MESSAGES": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"},
-    ) == ("en", False)
-    assert resolve_initial_language(
-        "auto",
-        {"LC_ALL": "", "LC_MESSAGES": "en_US.UTF-8", "LANG": "es_ES.UTF-8"},
-    ) == ("en", False)
-    assert resolve_initial_language(
-        "auto", {"LC_ALL": "", "LC_MESSAGES": "", "LANG": "es_ES.UTF-8"}
-    ) == ("es", False)
-    assert resolve_initial_language("auto", {"LC_ALL": "C", "LANG": "en_US"}) == (
-        "es",
-        False,
-    )
-    assert resolve_initial_language("auto", {"LC_ALL": "POSIX"}) == ("es", False)
-    assert resolve_initial_language("auto", {"LANG": "fr_FR.UTF-8"}) == (
-        "es",
-        False,
-    )
-    with pytest.raises(ValueError):
-        resolve_initial_language("fr", {})
-    with pytest.raises(ValueError):
-        Translator("fr")
-
-
-def test_translator_initial_language_auto_and_explicit():
-    translator = Translator("auto", env={})
-    assert translator.language == "es"
-    assert translator.fixed is False
-    assert translator.auto_enabled is True
-    english = Translator("auto", env={"LC_ALL": "en_US.UTF-8"})
-    assert english.language == "en"
-    explicit = Translator("en")
-    assert explicit.language == "en"
-    assert explicit.fixed is True
-    assert explicit.auto_enabled is False
-    with pytest.raises(ValueError):
-        explicit.set_language("fr")
-    explicit.set_language("es")
-    assert explicit.language == "es"
-
-
-def test_detect_language_scores_and_ambiguous_input():
-    keywords = _read_json(KEYWORDS_PATH)
-    translator = Translator("auto", env={}, keywords=keywords)
-    english_text = _natural_phrase(keywords, "en", 4)
-    spanish_text = _natural_phrase(keywords, "es", 4)
-    lang, confidence = translator.detect_language(english_text)
-    assert lang == "en"
-    assert 0.8 <= confidence <= 1.0
-    lang, confidence = translator.detect_language(spanish_text)
-    assert lang == "es"
-    assert 0.8 <= confidence <= 1.0
-
-    en_word = _distinct_words(keywords, "en", 1)[0]
-    es_word = _distinct_words(keywords, "es", 1)[0]
-    assert translator.detect_language(f"{en_word} {es_word}") == (None, 0.0)
-    assert translator.detect_language("") == (None, 0.0)
-    assert translator.detect_language("   ...") == (None, 0.0)
-    assert translator.detect_language("Mario 123") == (None, 0.0)
-
-    accented_spanish = "\u00bf" + spanish_text + "?"
-    lang, confidence = translator.detect_language(accented_spanish)
-    assert lang == "es"
-    assert confidence >= AUTO_CONFIDENCE_MIN
-
-
-def test_auto_switch_requires_three_consecutive_qualifying_turns():
-    keywords = _read_json(KEYWORDS_PATH)
-    english_text = _natural_phrase(keywords, "en", 4)
-    translator = Translator("auto", env={}, keywords=keywords)
-    assert translator.language == "es"
-    assert translator.observe_user_text(english_text) is False
-    assert translator.observe_user_text(english_text) is False
-    assert translator.language == "es"
-    assert translator.observe_user_text(english_text) is True
-    assert translator.language == "en"
-    assert translator.observe_user_text(english_text) is False
-
-    spanish_text = _natural_phrase(keywords, "es", 4)
-    assert translator.observe_user_text(spanish_text) is False
-    assert translator.observe_user_text(spanish_text) is False
-    assert translator.observe_user_text(spanish_text) is True
-    assert translator.language == "es"
-
-
-def test_auto_switch_same_language_and_doubtful_turns_reset_counter():
-    keywords = _read_json(KEYWORDS_PATH)
-    english_text = _natural_phrase(keywords, "en", 4)
-    spanish_text = _natural_phrase(keywords, "es", 4)
-    translator = Translator("auto", env={}, keywords=keywords)
-    translator.observe_user_text(english_text)
-    translator.observe_user_text(english_text)
-    translator.observe_user_text(spanish_text)
-    assert translator.observe_user_text(english_text) is False
-    assert translator.observe_user_text(english_text) is False
-    assert translator.language == "es"
-    assert translator.observe_user_text(english_text) is True
-    assert translator.language == "en"
-
-    other = Translator("auto", env={}, keywords=keywords)
-    other.observe_user_text(english_text)
-    other.observe_user_text(english_text)
-    en_word = _distinct_words(keywords, "en", 1)[0]
-    es_word = _distinct_words(keywords, "es", 1)[0]
-    assert other.observe_user_text(f"{en_word} {es_word}") is False
-    assert other.observe_user_text(english_text) is False
-    assert other.observe_user_text(english_text) is False
-    assert other.language == "es"
-    assert other.observe_user_text(english_text) is True
-    assert other.language == "en"
-
-
-def test_auto_switch_resets_on_commands_urls_paths_titles_and_short_text():
-    keywords = _read_json(KEYWORDS_PATH)
-    commands = _read_json(COMMANDS_PATH)["commands"]
-    english_text = _natural_phrase(keywords, "en", 4)
-    non_natural = [
-        "",
-        "   ",
-        commands[0]["name"],
-        commands[0]["name"] + " mario",
-        "https://example.com/game.bin",
-        "http://archive.org/download/item/file.zip",
-        "game.zip",
-        "/tmp/game",
-        "roms/snes/game.zip",
-        _title_with_tag(keywords),
-        _title_with_tag(keywords) + " (Rev 1)",
-        "Super Mario World (v1.1)",
-        "Super Mario World [T+Eng]",
-        "Super Mario World",
-        "The Legend of Zelda",
-        _distinct_words(keywords, "en", 1)[0],
-    ]
-    for text in non_natural:
-        translator = Translator("auto", env={}, keywords=keywords)
-        assert translator.is_natural_text(text) is False, text
-        for _ in range(5):
-            assert translator.observe_user_text(text) is False, text
-        assert translator.language == "es", text
-
-    for bad in ("https://example.com/game.bin", "game.zip", _title_with_tag(keywords)):
-        translator = Translator("auto", env={}, keywords=keywords)
-        translator.observe_user_text(english_text)
-        translator.observe_user_text(english_text)
-        assert translator.observe_user_text(bad) is False
-        assert translator.observe_user_text(english_text) is False
-        assert translator.observe_user_text(english_text) is False
-        assert translator.language == "es"
-        assert translator.observe_user_text(english_text) is True
-        assert translator.language == "en"
-
-
-def test_auto_switch_thresholds_confidence_and_margin(monkeypatch):
-    keywords = _read_json(KEYWORDS_PATH)
-    translator = Translator("auto", env={}, keywords=keywords)
-    en_words = _distinct_words(keywords, "en", 5)
-    es_words = _distinct_words(keywords, "es", 2)
-    mixed_low_confidence = " ".join(en_words[:3] + es_words) + " Super Mario World"
-    for _ in range(4):
-        assert translator.observe_user_text(mixed_low_confidence) is False
-    assert translator.language == "es"
-
-    stable = Translator("auto", env={}, keywords=keywords)
-    high_confidence = " ".join(en_words[:5] + es_words[:1]) + " Super Mario World"
-    lang, confidence = stable.detect_language(high_confidence)
-    assert lang == "en"
-    assert confidence >= AUTO_CONFIDENCE_MIN
-    monkeypatch.setattr(i18n, "AUTO_MARGIN_MIN", 0.99)
-    for _ in range(4):
-        assert stable.observe_user_text(high_confidence) is False
-    assert stable.language == "es"
-
-
-def test_fixed_and_explicit_languages_never_auto_switch():
-    keywords = _read_json(KEYWORDS_PATH)
-    english_text = _natural_phrase(keywords, "en", 4)
-    spanish_text = _natural_phrase(keywords, "es", 4)
-
-    fixed_auto = Translator(
-        "auto", env={"LANG": "es_ES.UTF-8"}, keywords=keywords, fixed=True
-    )
-    assert fixed_auto.language == "es"
-    assert fixed_auto.fixed is True
-    for _ in range(5):
-        assert fixed_auto.observe_user_text(english_text) is False
-    assert fixed_auto.language == "es"
-
-    explicit_en = Translator("en", keywords=keywords)
-    for _ in range(5):
-        assert explicit_en.observe_user_text(spanish_text) is False
-    assert explicit_en.language == "en"
-
-    explicit_es = Translator("es", keywords=keywords)
-    for _ in range(5):
-        assert explicit_es.observe_user_text(english_text) is False
-    assert explicit_es.language == "es"
-
-    changed = Translator("auto", env={}, keywords=keywords)
-    changed.set_language("en")
-    for _ in range(4):
-        assert changed.observe_user_text(spanish_text) is False
-    assert changed.language == "en"
-    changed.enable_auto()
-    assert changed.observe_user_text(spanish_text) is False
-    assert changed.observe_user_text(spanish_text) is False
-    assert changed.language == "en"
-    assert changed.observe_user_text(spanish_text) is True
-    assert changed.language == "es"
 
 
 def test_all_translation_literals_used_in_i18n_code_exist():

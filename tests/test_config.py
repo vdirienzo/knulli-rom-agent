@@ -101,6 +101,23 @@ def test_yaml_crlf_and_quoted_values() -> None:
     assert parsed == {"a": "x # y", "b": "it's", "c": "plain#glued"}
 
 
+def test_ui_language_accepts_all_supported_tags() -> None:
+    for tag in ("auto", "en", "es", "fr", "de", "it", "pt-BR"):
+        cfg = _load_text(f'ui:\n  language: "{tag}"\n')
+        assert cfg.ui.language == tag
+
+
+def test_language_override_accepts_supported_tags_only() -> None:
+    base = load_config(PROJECT_ROOT / "config.yaml")
+    for tag in ("en", "es", "fr", "de", "it", "pt-BR"):
+        cfg = config_module.apply_overrides(base, ConfigOverrides(lang=tag))
+        assert cfg.ui.language == tag
+    with pytest.raises(ConfigError):
+        config_module.apply_overrides(base, ConfigOverrides(lang="xx"))
+    with pytest.raises(ConfigError):
+        config_module.apply_overrides(base, ConfigOverrides(lang="auto"))
+
+
 def test_defaults_and_required_values() -> None:
     cfg = load_config(PROJECT_ROOT / "config.yaml")
     assert isinstance(cfg, AppConfig)
@@ -274,7 +291,7 @@ def test_retired_and_unknown_keys_are_rejected_without_values() -> None:
         "llm:\n  base_url: \"http://example.org\"\n",
         "llm:\n  base_url: \"https://user:pass@example.org\"\n",
         "llm:\n  api_key_env: \"bad-name\"\n",
-        "ui:\n  language: \"fr\"\n",
+        "ui:\n  language: \"xx\"\n",
         "ui:\n  max_results: 9\n",
         "ui:\n  preferred_regions:\n    - USA\n    - usa\n",
         "ui:\n  color: \"sometimes\"\n",

@@ -37,18 +37,8 @@ SETTINGS_SCHEMA_VERSION = 1
 SETTINGS_FILENAME = "settings.json"
 SETTINGS_ENV_VAR = "KNULLI_ROM_AGENT_SETTINGS"
 
-LANGUAGES = ("en", "es", "fr", "de", "it", "pt-BR")
-# Endonyms; these names are never translated.  The Spanish name is assembled
-# from chr(0x00F1) because the language policy scanner rejects Spanish
-# accented characters inside application string literals.
-LANGUAGE_NAMES: dict[str, str] = {
-    "en": "English",
-    "es": "Espa" + chr(0x00F1) + "ol",
-    "fr": "Français",
-    "de": "Deutsch",
-    "it": "Italiano",
-    "pt-BR": "Português (Brasil)",
-}
+LANGUAGES = i18n.SUPPORTED_LANGUAGES
+LANGUAGE_NAMES: dict[str, str] = i18n.LANGUAGE_NAMES
 
 IDLE_TIMEOUTS = (0, 60, 300, 600, 1800)
 DEFAULT_IDLE_TIMEOUT = 300
@@ -121,6 +111,9 @@ def _valid_language(value: Any) -> str:
         raise _InvalidField("expected a string")
     if value == "auto" or value in i18n.SUPPORTED_LANGUAGES:
         return value
+    normalized = i18n.normalize_language_tag(value)
+    if normalized is not None and normalized in i18n.SUPPORTED_LANGUAGES:
+        return normalized
     raise _InvalidField("unknown language")
 
 

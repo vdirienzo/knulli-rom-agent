@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+import i18n
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _IDENT_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -839,7 +841,13 @@ def _build_config(
     )
 
     ui_raw = _section(data, "ui", ("language", "max_results", "preferred_regions", "large_file_mb", "color"), positions, source)
-    language = _enum(ui_raw.get("language", UIConfig.language), ("auto", "en", "es"), source, positions, ("ui", "language"))
+    language = _enum(
+        ui_raw.get("language", UIConfig.language),
+        ("auto", *i18n.SUPPORTED_LANGUAGES),
+        source,
+        positions,
+        ("ui", "language"),
+    )
     max_results = _int(ui_raw.get("max_results", UIConfig.max_results), source, positions, ("ui", "max_results"), 1, 8)
     preferred = _str_list(
         ui_raw.get("preferred_regions", list(UIConfig.preferred_regions)),
@@ -1052,7 +1060,13 @@ def _apply_overrides(
             raise _schema_error(source, positions, ("paths", "state_dir"), "override must be a non-empty path without controls")
         state_dir = Path(os.path.abspath(value))
     if overrides.lang is not None:
-        language = _enum(overrides.lang, ("en", "es"), source, positions, ("ui", "language"))
+        language = _enum(
+            overrides.lang,
+            i18n.SUPPORTED_LANGUAGES,
+            source,
+            positions,
+            ("ui", "language"),
+        )
         ui = replace(ui, language=language)
     if overrides.color is not None:
         color = _enum(overrides.color, ("auto", "always", "never"), source, positions, ("ui", "color"))

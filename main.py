@@ -64,6 +64,7 @@ def _local_paths_for_pc(cfg: Any, args: argparse.Namespace, env: Any = None) -> 
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from i18n import SUPPORTED_LANGUAGES
     from ui.theme import THEME_NAMES
 
     parser = argparse.ArgumentParser(
@@ -74,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", metavar="PATH", help="use this configuration file instead of the default config.yaml")
     parser.add_argument("--roms-root", metavar="PATH", help="override paths.roms_root for this session")
     parser.add_argument("--state-dir", metavar="PATH", help="override paths.state_dir for this session")
-    parser.add_argument("--lang", choices=("en", "es"), help="force the interface language for this session")
+    parser.add_argument("--lang", choices=SUPPORTED_LANGUAGES, help="force the interface language for this session")
     parser.add_argument("--color", choices=("auto", "always", "never"), help="override the color mode")
     parser.add_argument("--theme", choices=THEME_NAMES, metavar="NAME", help="use this color theme for this session without saving it")
     parser.add_argument("--settings", metavar="PATH", help="read and write settings in this file instead of the state directory")

@@ -383,6 +383,10 @@ class SettingsController:
         language = getattr(ui_translator, "language", None)
         if not isinstance(language, str) or language not in i18n.SUPPORTED_LANGUAGES:
             language = self._resolve_language(value)
+        if self._translator is not ui_translator:
+            translator_setter = getattr(self._translator, "set_language", None)
+            if callable(translator_setter):
+                translator_setter(language)
         setter = getattr(self._current_predictor(), "set_language", None)
         if callable(setter):
             setter(language)
@@ -390,10 +394,11 @@ class SettingsController:
     @staticmethod
     def _resolve_language(value: str) -> str:
         """Return the tag a language value resolves to; ``auto`` uses the env."""
-        if value != "auto":
-            return value
-        language, _fixed = i18n.resolve_initial_language("auto")
-        return language
+        if value == "auto":
+            language, _fixed = i18n.resolve_initial_language("auto")
+            return language
+        normalized = i18n.normalize_language_tag(value)
+        return normalized or value
 
     def _current_language(self) -> str:
         ui_translator = getattr(self._ui, "translator", None)
