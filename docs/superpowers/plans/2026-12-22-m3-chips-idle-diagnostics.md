@@ -219,15 +219,36 @@
 - [ ] **Step 4: Verify** `python3 -m pytest -q tests/test_settings_controller.py tests/test_settings.py tests/test_policy.py`.
 
 ### Task 8: French catalog M3 keys (`i18n/fr.json`)
+
+**Files:** modify `i18n/fr.json` and `tests/test_locale_fr.py`.
+
+**Interfaces:** add every M3 key of Task 5 (the list is now in `i18n/en.json`: `settings.show_battery/show_clock/idle_timeout/idle_never/idle_minutes/diagnostics/export_report/clear_history/clear_lexicon/discard_partials/confirm_clear_history/confirm_clear_lexicon/confirm_discard/done_clear_history/done_clear_lexicon/done_discard/done_report/error_report/diagnostics_running`, `idle.warning`, and the whole `diagnostics` object) to the French catalog with identical placeholders; follow French rules already used in that catalog (imperative or `vous`, `’`, `« … »`, U+00A0 before `; : ! ?` and `%`, `Mo`, `{size} Mo`, no U+202F, NFC, no emoji). Values must be real French translations (the validator rejects values identical to English unless allowlisted).
+
+- [ ] Add the keys, run `python3 scripts/check_i18n.py --lang fr` until clean, add at least four spot checks to `tests/test_locale_fr.py` (`settings.show_battery`, `settings.idle_timeout`, `idle.warning`, `diagnostics.title`; use `\uXXXX` escapes for non-ASCII literals), run `python3 -m pytest -q tests/test_locale_fr.py tests/test_policy.py`.
+
 ### Task 9: German catalog M3 keys (`i18n/de.json`)
+
+**Files:** modify `i18n/de.json` and `tests/test_locale_de.py`.
+
+**Interfaces:** add the same M3 key list from `i18n/en.json` (see Task 8) to the German catalog with identical placeholders; follow German rules already used in that catalog (impersonal/infinitive, `„…“`, `AN`/`AUS`, `MB`, `{size} MB`, no U+202F, NFC, no emoji). Values must be real German translations (the validator rejects values identical to English unless allowlisted).
+
+- [ ] Add the keys, run `python3 scripts/check_i18n.py --lang de` until clean, add at least four spot checks to `tests/test_locale_de.py` (`settings.show_battery`, `settings.idle_timeout`, `idle.warning`, `diagnostics.title`; `\uXXXX` escapes), run `python3 -m pytest -q tests/test_locale_de.py tests/test_policy.py`.
+
 ### Task 10: Italian catalog M3 keys (`i18n/it.json`)
+
+**Files:** modify `i18n/it.json` and `tests/test_locale_it.py`.
+
+**Interfaces:** add the same M3 key list from `i18n/en.json` (see Task 8) to the Italian catalog with identical placeholders; follow Italian rules already used in that catalog (`tu`/infinitive, `’`, `«…»`, `SÌ`/`NO`, `MB`, `{size} MB`, no U+202F, NFC, no emoji). Values must be real Italian translations (the validator rejects values identical to English unless allowlisted).
+
+- [ ] Add the keys, run `python3 scripts/check_i18n.py --lang it` until clean, add at least four spot checks to `tests/test_locale_it.py`, run `python3 -m pytest -q tests/test_locale_it.py tests/test_policy.py`.
+
 ### Task 11: Brazilian Portuguese catalog M3 keys (`i18n/pt-BR.json`)
 
-**Files per task:** the catalog named above plus its `tests/test_locale_<tag>.py` spot checks.
+**Files:** modify `i18n/pt-BR.json` and `tests/test_locale_pt_br.py`.
 
-**Interfaces per task:** add every M3 key of Task 5 (same list from `i18n/en.json`) to the language catalog with the same placeholders, following the language rules already established by that catalog (register, typography, units `Mo`/`MB` etc., no `U+202F`, NFC). Values must be actual translations (not identical to English except the `UNTRANSLATABLE` keys allowed by `scripts/check_i18n.py`, which are listed in `i18n/en.json` such as `OK`, `Internet Archive`/`Internet Archive`? use the validator to confirm).
+**Interfaces:** add the same M3 key list from `i18n/en.json` (see Task 8) to the Brazilian Portuguese catalog with identical placeholders; follow pt-BR rules already used in that catalog (`você`, `“…”`, `SIM`/`NÃO`, `MB`, `{size} MB`, no U+202F, NFC, no emoji). Values must be real Portuguese translations (the validator rejects values identical to English unless allowlisted).
 
-- [ ] Add the keys, run `python3 scripts/check_i18n.py --lang <tag>` until clean, extend `tests/test_locale_<tag>.py` with at least four spot checks (`settings.show_battery`, `settings.idle_timeout`, `idle.warning`, `diagnostics.title`), run `python3 -m pytest -q tests/test_locale_<tag>.py tests/test_policy.py`.
+- [ ] Add the keys, run `python3 scripts/check_i18n.py --lang pt-BR` until clean, add at least four spot checks to `tests/test_locale_pt_br.py`, run `python3 -m pytest -q tests/test_locale_pt_br.py tests/test_policy.py`.
 
 ---
 
