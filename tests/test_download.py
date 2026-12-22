@@ -40,6 +40,7 @@ from tools.download import (
     _installed_title_match,
     check_space,
     cleanup_stale_partials,
+    discard_partial_downloads,
     download,
     download_rom_pipeline,
     ensure_approval,
@@ -2939,3 +2940,60 @@ def test_execute_download_with_operation_runner_emits_progress_on_main_thread(
         assert any(data.get("downloaded_bytes") == len(payload) for _, _, data in emit_calls)
         assert not runner.busy
         runner.close()
+
+
+# ---------------------------------------------------------------------------
+# Discard partial downloads
+# ---------------------------------------------------------------------------
+
+
+def test_discard_partial_downloads_removes_part_and_meta_and_counts(
+    tmp_path: Path,
+) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    for name in ("game.sfc.part", "game.sfc.part.meta", "other.meta", "orphan.part"):
+        (temp_dir / name).write_bytes(b"x")
+    (temp_dir / "kept.txt").write_bytes(b"keep")
+    removed = discard_partial_downloads(temp_dir)
+    assert removed == 4
+    assert sorted(p.name for p in temp_dir.iterdir()) == ["kept.txt"]
+    assert discard_partial_downloads(temp_dir) == 0
+
+
+def test_discard_partial_downloads_missing_directory_returns_zero(tmp_path: Path) -> None:
+    assert discard_partial_downloads(tmp_path / "missing") == 0
+
+
+def test_discard_partial_downloads_ignores_symlinks_and_directories(
+    tmp_path: Path,
+) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    outside = tmp_path / "outside.part"
+    outside.write_bytes(b"keep")
+    subdir = temp_dir / "folder.part"
+    subdir.mkdir()
+    (subdir / "nested.part").write_bytes(b"nested")
+    link = temp_dir / "link.part"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        link = None
+    link_meta = temp_dir / "meta.part.meta"
+    try:
+        link_meta.symlink_to(outside)
+    except OSError:
+        link_meta = None
+    assert discard_partial_downloads(temp_dir) == 0
+    assert subdir.is_dir()
+    assert (subdir / "nested.part").exists()
+    assert outside.read_bytes() == b"keep"
+    if link is not None:
+        assert link.is_symlink()
+    if link_meta is not None:
+        assert link_meta.is_symlink()
+    # A regular file alongside them is still removed.
+    (temp_dir / "real.part").write_bytes(b"x")
+    assert discard_partial_downloads(temp_dir) == 1
+    assert not (temp_dir / "real.part").exists()

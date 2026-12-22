@@ -276,6 +276,40 @@ def cleanup_stale_partials(
     return removed
 
 
+def discard_partial_downloads(temp_dir: str | os.PathLike[str]) -> int:
+    """Remove every regular .part and .meta file directly inside temp_dir."""
+    directory = Path(temp_dir)
+    try:
+        directory_stat = os.lstat(directory)
+    except OSError:
+        return 0
+    if stat.S_ISLNK(directory_stat.st_mode) or not stat.S_ISDIR(directory_stat.st_mode):
+        return 0
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            entry_stat = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISLNK(entry_stat.st_mode):
+            continue
+        if not stat.S_ISREG(entry_stat.st_mode):
+            continue
+        name = entry.name
+        if not (name.endswith(".part") or name.endswith(".meta")):
+            continue
+        try:
+            os.unlink(entry.path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 # ---------------------------------------------------------------------------
 # Download helpers
 # ---------------------------------------------------------------------------
@@ -2866,6 +2900,7 @@ __all__ = [
     "check_space",
     "cleanup_staging_dirs",
     "cleanup_stale_partials",
+    "discard_partial_downloads",
     "download",
     "download_rom_pipeline",
     "ensure_approval",
