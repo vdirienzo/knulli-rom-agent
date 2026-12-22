@@ -1,0 +1,479 @@
+{
+  "app": {
+    "name": "KnulliROM-Agent",
+    "prompt": "> ",
+    "ready": "Pronto.",
+    "goodbye": "Até logo."
+  },
+  "errors": {
+    "rich_missing": "O pacote “rich” não está disponível. Execute scripts/bootstrap.sh ou instale as dependências.",
+    "termios": "Não é possível configurar o terminal: {message}.",
+    "instance_lock_busy": "Outra instância já está em execução. Feche a outra janela e tente novamente.",
+    "instance_lock_failed": "Não foi possível preparar o diretório de estado: {path}.",
+    "worker_stuck": "A operação em execução não parou a tempo. Feche o aplicativo e tente novamente.",
+    "internal": "Ocorreu um erro interno.",
+    "protocol": "O assistente retornou uma resposta inválida. Respondendo localmente.",
+    "config": "Erro de configuração: {message}.",
+    "config_at": "{source}:{line}:{column}: {key}: {message}.",
+    "config_missing": "Arquivo de configuração não encontrado: {path}.",
+    "config_read": "Não é possível ler o arquivo de configuração: {path}.",
+    "tool": {
+      "invalid_arguments": "Argumentos inválidos.",
+      "candidate_not_found": "Candidato não encontrado.",
+      "url_not_from_user": "A URL não foi fornecida por você.",
+      "url_not_allowed": "O host da URL não é permitido.",
+      "unknown_system": "Sistema desconhecido.",
+      "confirmation_required": "Confirmação necessária.",
+      "confirmation_cancelled": "A confirmação foi cancelada.",
+      "not_available": "O item solicitado não está disponível.",
+      "invalid_file_token": "O token de arquivo é inválido ou expirou.",
+      "insufficient_space": "Não há espaço livre suficiente.",
+      "unsupported_archive": "Formato de arquivo não suportado.",
+      "download_failed": "Falha ao baixar.",
+      "cancelled": "Operação cancelada.",
+      "internal_error": "Erro interno.",
+      "network_error": "Erro de rede.",
+      "checksum_mismatch": "A soma de verificação não corresponde.",
+      "timeout": "A operação excedeu o tempo limite."
+    }
+  },
+  "local_mode": {
+    "no_key": "Nenhuma chave de API encontrada. Continuando no modo local.",
+    "failure": "O assistente não está disponível. Respondendo localmente.",
+    "notice": "Executando no modo local sem o assistente.",
+    "fallback": "Continuando com os comandos locais."
+  },
+  "key_warnings": {
+    "env": "Chave de API carregada da variável de ambiente {env_var}.",
+    "dotenv": "Chave de API carregada de {source}. Prefira a variável de ambiente {env_var}.",
+    "config": "Chave de API carregada de {source}. Prefira a variável de ambiente {env_var}.",
+    "permissions": "O arquivo {source} pode ser lido pelo grupo ou por outros. exFAT e compartilhamentos SMB não aplicam permissões Unix; prefira a variável de ambiente {env_var}."
+  },
+  "commands": {
+    "unknown": "Comando desconhecido. Tente /help.",
+    "nothing_to_cancel": "Nada para cancelar.",
+    "cancelling": "Cancelando...",
+    "session_cleared": "Sessão limpa.",
+    "slash_hint": "Digite / para listar os comandos. Use /help para ajuda e /exit para sair.",
+    "prefix_hint": "Digite / para ver os comandos.",
+    "argument_usage": "Uso: {usage}.",
+    "help": {
+      "label": "Ajuda",
+      "usage": "/help (alias /ayuda)"
+    },
+    "systems": {
+      "label": "Sistemas",
+      "usage": "/systems (alias /sistemas)"
+    },
+    "history": {
+      "label": "Histórico",
+      "usage": "/history (alias /historial)"
+    },
+    "cancel": {
+      "label": "Cancelar",
+      "usage": "/cancel (alias /cancelar)"
+    },
+    "clear": {
+      "label": "Limpar",
+      "usage": "/clear (alias /limpiar)"
+    },
+    "language": {
+      "label": "Idioma",
+      "usage": "/lang en|es|fr|de|it|pt-BR|auto"
+    },
+    "space": {
+      "label": "Espaço",
+      "usage": "/space (alias /espacio)"
+    },
+    "exit": {
+      "label": "Sair",
+      "usage": "/exit, /quit (alias /salir)"
+    }
+  },
+  "languages": {
+    "en": "Inglês",
+    "es": "Espanhol"
+  },
+  "language": {
+    "current": "Idioma da interface: {language}.",
+    "usage": "Uso: /lang en|es|fr|de|it|pt-BR|auto.",
+    "changed": "Idioma da interface alterado para {language}.",
+    "auto": "Idioma da interface definido como {language}.",
+    "auto_enabled": "Detecção automática de idioma ativada.",
+    "fixed": "O idioma da interface está fixo para esta sessão.",
+    "auto_unavailable": "O idioma automático não está ativado na configuração.",
+    "unknown": "Idioma desconhecido: {language}. Use en, es, fr, de, it, pt-BR ou auto."
+  },
+  "help": {
+    "title": "Ajuda",
+    "body": "Ajuda: digite / para listar os comandos; os aliases funcionam em qualquer idioma da interface. Digite /help para esta ajuda, /systems para os sistemas, /history para o histórico, /space para o espaço em disco, /lang en|es|fr|de|it|pt-BR|auto para o idioma da interface (English, Español, Français, Deutsch, Italiano ou Português (Brasil)), /clear para limpar a sessão, /cancel para cancelar e /exit para sair. Pressione Start com a linha vazia para abrir o teclado na tela; use o D-pad para mover e Start para escolher; Select troca as camadas; Leste (A) apaga; Norte (X) insere um espaço; Esc fecha. Na confirmação, Start confirma e Esc ou Select cancela. O agente responde no idioma da sua última mensagem natural.",
+    "header_commands": "Comandos",
+    "header_keys": "Teclas",
+    "header_notes": "Notas",
+    "aliases": "Alias",
+    "usage": "Uso",
+    "state_line": "{state}: {keys}",
+    "command_line": "{name} {aliases} - {label} ({usage})",
+    "states": {
+      "normal": "Entrada",
+      "editing": "Edição",
+      "selection": "Seleção",
+      "confirmation": "Confirmação",
+      "keyboard": "Teclado",
+      "busy": "Ocupado"
+    },
+    "open_keyboard": "Pressione Start com a linha vazia para abrir o teclado na tela; use o D-pad para mover e Start para escolher.",
+    "keys_note": "As teclas dependem do estado atual:",
+    "notes": {
+      "commands": "Digite / para abrir a lista de comandos; os aliases funcionam em qualquer idioma da interface.",
+      "usage": "Use /help para esta ajuda, /clear para limpar a sessão e /exit para sair.",
+      "search": "Pesquise um jogo por título, sistema ou região; cole um link direto se já tiver um.",
+      "response": "O agente responde no idioma da sua última mensagem natural, independentemente do idioma da interface.",
+      "keyboard": "Escolha com o D-pad e Start; Select troca as camadas; Esc fecha o teclado.",
+      "selection": "Escolha uma opção com as setas, um número, uma região ou uma palavra de tamanho.",
+      "cancel": "Cancele a operação atual com Leste (A), Select, Esc ou Ctrl+C.",
+      "download": "Baixe apenas conteúdo que você tem o direito de usar.",
+      "storage": "Você tem espaço limitado no console; verifique /space antes de baixar.",
+      "language": "Experimente /lang para alterar a interface sem alterar o idioma de resposta do agente.",
+      "clear": "Limpe a sessão com /clear; o histórico de downloads e o léxico aprendido são mantidos.",
+      "exit": "Use /exit ou a aba Sair do teclado na tela (Sair do aplicativo) quando terminar; isso fecha o aplicativo e restaura o terminal.",
+      "confirm": "Todo download precisa da sua confirmação explícita; o modelo não pode confirmar por você.",
+      "maintenance": "Os comandos são executados localmente, sem modelo nem rede."
+    }
+  },
+  "hints": {
+    "normal": "Start: teclado  Select: sugestão  D-pad: opções",
+    "editing": "Start: enviar  Select: aceitar  Esc: limpar",
+    "selection": "D-pad: escolher  Start: confirmar  Esc: voltar",
+    "confirmation": "D-pad: escolher  Start: confirmar  Esc/Select: cancelar",
+    "busy": "Leste (A) ou Select: cancelar",
+    "keyboard": "D-pad: mover  Start: escolher  Select: camada  Leste (A): apagar  Norte (X): espaço  Esc: fechar",
+    "compact": "Start: escolher  Select: cancelar",
+    "compact_normal": "Start: teclado  Select: aceitar",
+    "compact_editing": "Start: enviar  Select: aceitar",
+    "compact_confirmation": "Start: confirmar  Select: cancelar",
+    "compact_keyboard": "D-pad: mover Start: escolher Select: camada",
+    "use_exit": "Use /exit para sair.",
+    "settings_move": "Mover",
+    "settings_change": "Alterar",
+    "settings_select": "Selecionar",
+    "settings_back": "Voltar",
+    "settings_page": "Página"
+  },
+  "systems": {
+    "title": "Sistemas",
+    "empty": "Nenhum sistema disponível.",
+    "header_name": "Sistema",
+    "header_folder": "Pasta",
+    "header_bios": "BIOS",
+    "bios_yes": "Obrigatório",
+    "bios_no": "Não obrigatório",
+    "row": "{name} | {folder} | {bios}"
+  },
+  "history": {
+    "title": "Histórico de downloads",
+    "empty": "Nenhum download no histórico.",
+    "header_date": "Data",
+    "header_system": "Sistema",
+    "header_title": "Título",
+    "header_size": "Tamanho",
+    "header_path": "Caminho",
+    "size_unknown": "Desconhecido",
+    "entry": "{title} | {system} | {size} | {date} | {path}"
+  },
+  "space": {
+    "title": "Espaço em disco",
+    "header_label": "Localização",
+    "header_path": "Caminho",
+    "header_free": "Livre",
+    "header_required": "Necessário",
+    "header_missing": "Faltando",
+    "header_ok": "Estado",
+    "resolved_ancestor": "Caminho resolvido: {path}",
+    "configured_path": "Caminho configurado: {path}",
+    "ok": "Há espaço suficiente para a reserva.",
+    "insufficient": "Não há espaço livre suficiente: faltam {missing}.",
+    "summary": "Livre: {free}. Necessário: {required}. Reserva: {reserve}.",
+    "error": "Não foi possível verificar o espaço em disco.",
+    "empty": "Nenhum caminho para verificar.",
+    "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
+    "status_ok": "OK",
+    "status_insufficient": "Falta espaço"
+  },
+  "selection": {
+    "title": "Candidatos",
+    "group_header": "{system} ({count})",
+    "prompt": "Escolha uma opção por número, nome, região ou com as setas.",
+    "candidate_selected": "Opção selecionada: {title}",
+    "invalid": "Opção inválida. Escolha um número válido ou cole um link direto.",
+    "empty": "Nenhum candidato para selecionar.",
+    "help": "D-pad: escolher  Start: confirmar  Esc: voltar",
+    "number": "Opção {index}",
+    "headers": {
+      "index": "#",
+      "title": "Título",
+      "region": "Região",
+      "size": "Tamanho",
+      "source": "Origem"
+    },
+    "page_indicator": "{pos}/{total}"
+  },
+  "confirm": {
+    "title": "Confirmar ação",
+    "prompt": "Confirmar esta ação?",
+    "confirm": "Confirmar",
+    "cancel": "Cancelar",
+    "help": "Setas: mover  Start: confirmar  Select/Esc: cancelar",
+    "invalid": "Digite uma palavra de confirmação ou de cancelamento.",
+    "local_title": "Salvar arquivo local",
+    "kind_download": "Download de arquivo",
+    "kind_local_file": "Salvar arquivo local",
+    "no_warnings": "Nenhum",
+    "labels": {
+      "title": "Título",
+      "filename": "Arquivo",
+      "system": "Sistema",
+      "region": "Região",
+      "size": "Tamanho",
+      "source": "Origem",
+      "destination": "Destino",
+      "free_space": "Espaço livre",
+      "remaining": "Espaço livre restante",
+      "warnings": "Avisos"
+    }
+  },
+  "warnings": {
+    "large_file": "O arquivo é grande ({size}; limite {limit}).",
+    "bios_missing": "Faltam arquivos de BIOS para {system}: {files}.",
+    "bundle": "Isso parece um pacote ou coleção, não um jogo individual.",
+    "unknown_extension": "Extensão desconhecida para este sistema: {extension}.",
+    "collision": "Um arquivo chamado {filename} já existe em {path}; um novo nome será usado ou a substituição será confirmada.",
+    "m3u_collision": "Já existe uma lista de reprodução: {path}.",
+    "disk_usage": "O uso do disco está acima de 90% ({percent}).",
+    "unknown_extension_confirm": "O arquivo {filename} tem uma extensão desconhecida; confirme para continuar.",
+    "replace_existing": "Um arquivo existente {filename} será substituído.",
+    "region_not_found": "Nenhum candidato corresponde à região solicitada {region}; mostrando todos os resultados.",
+    "size_unknown": "O tamanho do arquivo é desconhecido.",
+    "installed": "Já está na biblioteca: {filename}"
+  },
+  "keyboard": {
+    "title": "Teclado",
+    "enter": "Enter",
+    "space": "Espaço",
+    "layers": {
+      "letters": "Letras",
+      "accents": "Acentos",
+      "symbols": "Símbolos",
+      "commands": "Comandos",
+      "close": "Sair"
+    },
+    "close": "Fechar teclado",
+    "quit": "Sair do aplicativo",
+    "cancel": "Cancelar",
+    "recent_none": "Nenhum download recente",
+    "recent_header": "Downloads recentes",
+    "commands_header": "Comandos",
+    "help": "D-pad: mover  Start: escolher  Select: camada  Leste (A): apagar  Norte (X): espaço  Esc: fechar",
+    "layer_indicator": "{current}/{total}",
+    "page_indicator": "{pos}/{total}",
+    "empty": "Nenhum item"
+  },
+  "startup": {
+    "title": "Iniciando o KnulliROM-Agent",
+    "subtitle": "Preparando o buscador de ROMs e os controles",
+    "hint": "O console está carregando; aguarde um momento.",
+    "stage": {
+      "ui": "Abrindo a interface da tela...",
+      "data": "Carregando sistemas e ajustes...",
+      "files": "Verificando pastas e limpando arquivos temporários...",
+      "tools": "Preparando as ferramentas de busca e download...",
+      "network": "Verificando a conexão com a Internet...",
+      "ready": "Pronto"
+    },
+    "offline_title": "Sem conexão com a Internet",
+    "offline_body": "Nenhuma conexão com a Internet foi detectada ao iniciar o aplicativo.",
+    "offline_detail": "Sem conexão, o aplicativo não poderá buscar nem baixar ROMs.",
+    "offline_hint": "Conecte o console ao WiFi e tente novamente; se ainda não houver rede, abra o aplicativo novamente.",
+    "offline_short": "Sem conexão com a Internet: as buscas e os downloads falharão até o console ficar conectado."
+  },
+  "busy": {
+    "thinking": "Consultando o modelo...",
+    "searching": "Buscando...",
+    "downloading": "Baixando...",
+    "extracting": "Extraindo...",
+    "cancelling": "Cancelando...",
+    "working": "Trabalhando...",
+    "cancel_help": "Leste (A) ou Select: cancelar"
+  },
+  "progress": {
+    "percent": "{percent}",
+    "download": "{percent} · {downloaded}/{total} · {speed} · {eta}",
+    "indeterminate": "{activity}",
+    "speed": "{speed}",
+    "eta_unknown": "--",
+    "eta_seconds": "{eta}"
+  },
+  "units": {
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB",
+    "tib": "TiB",
+    "mb": "MB"
+  },
+  "download": {
+    "starting": "Iniciando o download...",
+    "success": "Salvo em {path}.",
+    "success_files": {
+      "one": "{count} arquivo salvo em {path}.",
+      "other": "{count} arquivos salvos em {path}."
+    },
+    "success_playlist": "Lista de reprodução: {path}.",
+    "dry_run": "Simulação: seria salvo em {path}.",
+    "cancelled": "Download cancelado.",
+    "failed": "Falha ao baixar: {error}.",
+    "failed_generic": "Falha ao baixar.",
+    "insufficient_space": "Não há espaço livre suficiente: faltam {missing}.",
+    "checksum_failed": "Falha na soma de verificação de {filename}.",
+    "gamelist_notice": "Atualize a gamelist ou reinicie o EmulationStation para ver a mudança.",
+    "m3u_notice": "Lista de reprodução gerada: {path}.",
+    "local_success": "Arquivo local salvo em {path}."
+  },
+  "local": {
+    "understood": "Entendido: {title} ({system}). Buscando...",
+    "searching_title": "Buscando {title} ({system})...",
+    "searching_all": "Buscando {title} em todos os consoles...",
+    "searching": "Buscando...",
+    "no_results": "Nenhum bom resultado encontrado. Você pode colar um link direto.",
+    "unknown": "Não entendi isso. Reformule ou cole um link direto.",
+    "ask_system": "Para qual sistema é? Escolha uma opção da lista.",
+    "choose_option": "Escolha uma opção por número, nome ou com as setas; você também pode colar um link direto.",
+    "source_missing": "Cole um link direto para baixar.",
+    "select_hint": "Escolha uma opção.",
+    "confirm_hint": "Confirme ou cancele a ação.",
+    "search_hint": "Pesquise um jogo por título, sistema ou região.",
+    "fallback": "Respondendo localmente.",
+    "mode_notice": "Modo local ativo."
+  },
+  "bios": {
+    "warning": "Faltam arquivos de BIOS para {system}: {files}. Você pode continuar, mas o jogo pode não iniciar.",
+    "ok": "Arquivos de BIOS encontrados para {system}.",
+    "not_required": "Nenhuma BIOS é necessária para {system}."
+  },
+  "m3u": {
+    "created": "Lista de reprodução criada: {path}.",
+    "exists": "A lista de reprodução já existe: {path}."
+  },
+  "gamelist": {
+    "refresh_notice": "Atualize a gamelist ou reinicie o EmulationStation para ver o novo jogo."
+  },
+  "canvas": {
+    "tagline": "Assistente de ROMs para KNULLI",
+    "disk": "Disco {percent}",
+    "you": "Você",
+    "ready_title": "Qual jogo você está procurando?",
+    "ready_body": "Digite o título do jogo e pressione Start. Busque em todos os consoles por padrão, ou escolha Automático ou um sistema. Você também pode colar um link direto.",
+    "placeholder": "Digite o título do jogo...",
+    "input_label": "Título do jogo",
+    "home": {
+      "system_label": "Sistema",
+      "system_all_consoles": "Todos os consoles",
+      "system_auto": "Automático",
+      "system_auto_hint": "Automático (detectar pelo título)",
+      "system_title": "Escolher sistema",
+      "system_all": "Ver todos os sistemas...",
+      "system_group_arcade": "Arcade",
+      "system_group_consoles": "Consoles de jogos",
+      "search": "Buscar",
+      "history": "Histórico",
+      "exit": "Sair",
+      "settings": "Ajustes"
+    },
+    "selection": {
+      "subtitle": "Escolha a versão que você deseja baixar.",
+      "group_position": "{system} · {position} de {total}",
+      "index": "{pos} de {total}",
+      "folder": "Pasta"
+    },
+    "dat": {
+      "badge": "Verificado por DAT"
+    },
+    "keyboard": {
+      "title": "Teclado na tela"
+    },
+    "progress": {
+      "speed": "Velocidade",
+      "eta": "Tempo restante",
+      "received": "Recebido",
+      "total": "Total"
+    },
+    "buttons": {
+      "dpad": "D-pad",
+      "east": "A",
+      "south": "B",
+      "north": "X",
+      "west": "Y",
+      "l1r1": "L1/R1",
+      "start": "Start",
+      "select": "Select"
+    },
+    "actions": {
+      "move": "Mover",
+      "choose": "Escolher",
+      "back": "Voltar",
+      "type": "Digitar",
+      "edit": "Editar",
+      "send": "Enviar",
+      "delete": "Apagar",
+      "clear": "Limpar",
+      "space": "Espaço",
+      "layer": "Camada",
+      "commands": "Comandos",
+      "download": "Baixar",
+      "scroll": "Rolar",
+      "close": "Fechar",
+      "search": "Buscar",
+      "system": "Sistema",
+      "history": "Histórico",
+      "exit": "Sair",
+      "page": "Página"
+    },
+    "help": {
+      "overview": "Digite o título do jogo com o teclado na tela e pressione Start: o aplicativo pesquisa no Internet Archive, mostra candidatos e pede confirmação antes de salvar uma ROM. Escolha o sistema na lista suspensa somente se Automático não o detectar.",
+      "controls_title": "Controles na tela",
+      "line_prompt": "Início: o D-pad se move entre o campo de busca, o seletor de sistema e as ações; A edita, Start busca, Select abre a lista de sistemas e Y alterna as camadas do teclado.",
+      "line_keyboard": "Teclado: o D-pad se move, A digita a tecla destacada, B apaga, X insere um espaço, Y troca as camadas, Start envia e Select vai para os comandos.",
+      "line_selection": "Candidatos: o D-pad para cima e para baixo move a seleção, A a escolhe e B volta. O painel à direita mostra o sistema da ROM selecionada.",
+      "line_confirm": "Confirmação: A confirma o download e B o cancela. Todo download precisa de confirmação explícita.",
+      "line_busy": "Enquanto uma operação está em andamento, B ou A a cancela."
+    },
+    "errors": {
+      "no_display": "Não foi possível abrir a interface SDL2: {message}. No SSH, use --ui tui."
+    }
+  },
+  "settings": {
+    "title": "Ajustes",
+    "language": "Idioma",
+    "language_auto": "Automático",
+    "theme": "Tema",
+    "max_results": "Resultados por busca",
+    "region": "Região preferida",
+    "predictor": "Autocompletar",
+    "dats": "Verificação DAT",
+    "large_file_mb": "Aviso de arquivo grande",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Restaurar padrões",
+    "on": "SIM",
+    "off": "NÃO",
+    "status_saved": "Salvo",
+    "status_save_error": "Não foi possível salvar os ajustes.",
+    "status_error": "Não foi possível concluir a ação.",
+    "status_read_only": "Modo somente leitura: as alterações não são salvas.",
+    "status_read_only_action": "Esta ação não está disponível no modo somente leitura.",
+    "confirm_title": "Confirmar",
+    "confirm_restore": "Restaurar os ajustes padrão?",
+    "confirm_cancel": "Cancelar",
+    "confirm_ok": "Confirmar",
+    "done_restore": "Ajustes padrão restaurados."
+  }
+}
