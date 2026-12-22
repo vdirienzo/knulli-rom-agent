@@ -1,0 +1,440 @@
+"""Live application and persistence of the changes made in the settings menu.
+
+The controller owns the in-memory ``Settings`` of one run.  Every menu change
+is validated, applied to the running application and then persisted in
+``settings.json``.  The effective configuration is
+``apply_overrides(apply_settings(file_cfg, settings), cli_overrides)`` where a
+row the menu changed in this session wins over the command-line flag that
+fixes it; the next run with the same flag shows the flag value again.
+
+Nothing is written in read-only mode: the value stays applied in memory and
+``restore_defaults`` is refused.  ``config.yaml`` is never written.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import fields, replace
+from pathlib import Path
+from typing import Any, Callable
+
+import i18n
+from core.config import AppConfig, ConfigOverrides, apply_overrides
+from core.settings import (
+    DEFAULT_THEME,
+    LANGUAGE_NAMES,
+    LARGE_FILE_CHOICES,
+    MAX_RESULTS_RANGE,
+    THEME_NAMES,
+    Settings,
+    SettingsError,
+    SettingsReadOnlyError,
+    apply_settings,
+    clear_settings,
+    save_settings,
+)
+from ui.theme import THEME_LABELS
+
+LOGGER = logging.getLogger(__name__)
+
+_KEYWORDS_PATH = Path(__file__).resolve().parent.parent / "data" / "keywords.json"
+# The regions the menu offers first, in this order.
+_HEAD_REGIONS = ("USA", "World", "Europe")
+# The range config.yaml and the store accept for ui.large_file_mb; the menu
+# offers the smaller set of LARGE_FILE_CHOICES.
+_LARGE_FILE_RANGE = (1, 65536)
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Menu rows whose Settings field has another name.
+_FIELD_BY_KEY = {"region": "preferred_region", "dats": "dats_enabled"}
+
+
+def _canonical_regions() -> tuple[str, ...]:
+    """Return the canonical region names of data/keywords.json."""
+    try:
+        data = json.loads(_KEYWORDS_PATH.read_text(encoding="utf-8"))
+        regions = data["regions"]["en"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        LOGGER.warning("Could not read the canonical regions: %s", exc)
+        return _HEAD_REGIONS
+    if not isinstance(regions, dict):
+        LOGGER.warning("The canonical regions of data/keywords.json are not a map")
+        return _HEAD_REGIONS
+    names = tuple(name for name in regions if isinstance(name, str) and name)
+    return names or _HEAD_REGIONS
+
+
+class SettingsController:
+    """Apply and persist the changes made in the settings menu."""
+
+    ROW_KEYS = (
+        "language",
+        "theme",
+        "max_results",
+        "region",
+        "predictor",
+        "dats",
+        "large_file_mb",
+        "show_battery",
+        "show_clock",
+        "idle_timeout",
+    )
+    ACTION_KEYS = (
+        "diagnostics",
+        "export_report",
+        "clear_history",
+        "clear_lexicon",
+        "discard_partials",
+        "restore_defaults",
+    )
+
+    # A build offers only the rows whose effects exist: show_battery,
+    # show_clock, idle_timeout and the maintenance actions arrive later.
+    _ROW_KINDS: dict[str, str] = {
+        "language": "choice",
+        "theme": "choice",
+        "max_results": "stepper",
+        "region": "choice",
+        "predictor": "toggle",
+        "dats": "toggle",
+        "large_file_mb": "choice",
+    }
+    _VALUE_ROWS = (
+        "language",
+        "theme",
+        "max_results",
+        "region",
+        "predictor",
+        "dats",
+        "large_file_mb",
+    )
+    _ACTIONS = ("restore_defaults",)
+
+    def __init__(
+        self,
+        *,
+        file_cfg: AppConfig,
+        cli_overrides: ConfigOverrides | None = None,
+        settings: Settings | None = None,
+        settings_path: str | Path,
+        read_only: bool = False,
+        translator: Any,
+        ui: Any,
+        cfg_sink: Callable[[AppConfig], None],
+        predictor_factory: Callable[[], Any] | None = None,
+        dat_store: Any = None,
+        state_store: Any = None,
+        diagnostics_runner: Any = None,
+        theme_override: str | None = None,
+    ) -> None:
+        self._file_cfg = file_cfg
+        self._cli_overrides = (
+            ConfigOverrides() if cli_overrides is None else cli_overrides
+        )
+        self._settings = Settings() if settings is None else settings
+        self._settings_path = Path(settings_path)
+        self._read_only = bool(read_only)
+        self._translator = translator
+        self._ui = ui
+        self._cfg_sink = cfg_sink
+        self._predictor_factory = predictor_factory
+        self._dat_store = dat_store
+        # Reserved for the maintenance actions of a later milestone.
+        self._state_store = state_store
+        self._diagnostics_runner = diagnostics_runner
+        self._theme_override = theme_override
+        self._regions = _canonical_regions()
+        self._menu_changed: set[str] = set()
+        self._predictor: Any = None
+        self._pending_save = False
+        self._theme = self._start_theme()
+        self._cfg = self._compute_cfg()
+
+    # ------------------------------------------------------------------
+    # Read-only views
+    # ------------------------------------------------------------------
+
+    @property
+    def cfg(self) -> AppConfig:
+        """Return the effective configuration of this session."""
+        return self._cfg
+
+    @property
+    def settings(self) -> Settings:
+        """Return the in-memory settings; the given instance is updated in place."""
+        return self._settings
+
+    @property
+    def read_only(self) -> bool:
+        """Return whether the store refuses to write."""
+        return self._read_only
+
+    def rows(self) -> list[tuple[str, str]]:
+        """Return the (key, kind) pairs of the rows this build offers."""
+        rows = [(key, self._ROW_KINDS[key]) for key in self._VALUE_ROWS]
+        rows.extend((action, "action") for action in self._ACTIONS)
+        return rows
+
+    def get(self, key: str) -> Any:
+        """Return the effective value of one row; an action row has none."""
+        if key in self._ACTIONS:
+            return None
+        if key not in self._ROW_KINDS:
+            raise KeyError(key)
+        if key == "theme":
+            return self._theme
+        cfg = self._cfg
+        if key == "language":
+            return cfg.ui.language
+        if key == "max_results":
+            return cfg.ui.max_results
+        if key == "region":
+            regions = cfg.ui.preferred_regions
+            return regions[0] if regions else None
+        if key == "predictor":
+            return cfg.input.predictor
+        if key == "dats":
+            return cfg.search.dats_enabled
+        return cfg.ui.large_file_mb
+
+    def choices(self, key: str) -> list[tuple[Any, str]]:
+        """Return the (value, label) pairs one row can take."""
+        if key in self._ACTIONS:
+            return []
+        if key not in self._ROW_KINDS:
+            raise KeyError(key)
+        current = self.get(key)
+        if key == "language":
+            pairs = [("auto", self._translator.t("settings.language_auto"))]
+            pairs.extend(
+                (tag, LANGUAGE_NAMES.get(tag, tag)) for tag in i18n.SUPPORTED_LANGUAGES
+            )
+            return self._offer_current_first(
+                pairs, current, lambda value: LANGUAGE_NAMES.get(value, str(value))
+            )
+        if key == "theme":
+            pairs = [(name, THEME_LABELS.get(name, name)) for name in THEME_NAMES]
+            return self._offer_current_first(
+                pairs, current, lambda value: THEME_LABELS.get(value, str(value))
+            )
+        if key == "max_results":
+            low, high = MAX_RESULTS_RANGE
+            pairs = [(value, str(value)) for value in range(low, high + 1)]
+            return self._offer_current_first(pairs, current, str)
+        if key == "region":
+            others = sorted(
+                name for name in self._regions if name not in _HEAD_REGIONS
+            )
+            pairs = [(name, name) for name in (*_HEAD_REGIONS, *others)]
+            return self._offer_current_first(pairs, current, str)
+        if key in ("predictor", "dats"):
+            pairs = [
+                (True, self._translator.t("settings.on")),
+                (False, self._translator.t("settings.off")),
+            ]
+            return self._offer_current_first(
+                pairs,
+                current,
+                lambda value: self._translator.t(
+                    "settings.on" if value else "settings.off"
+                ),
+            )
+        pairs = [
+            (value, self._translator.t("settings.large_file_value", size=value))
+            for value in LARGE_FILE_CHOICES
+        ]
+        return self._offer_current_first(
+            pairs,
+            current,
+            lambda value: self._translator.t("settings.large_file_value", size=value),
+        )
+
+    # ------------------------------------------------------------------
+    # Changes
+    # ------------------------------------------------------------------
+
+    def set(self, key: str, value: Any) -> None:
+        """Apply one change live and persist it.
+
+        A failed save leaves the value applied in memory and raises
+        ``SettingsError``; the next successful change retries the save.
+        """
+        if key not in self._ROW_KINDS:
+            raise ValueError(f"unknown settings row: {key!r}")
+        validated = self._validate(key, value)
+        setattr(self._settings, _FIELD_BY_KEY.get(key, key), validated)
+        self._menu_changed.add(key)
+        if key == "theme":
+            self._theme = validated
+        self._cfg = self._compute_cfg()
+        self._cfg_sink(self._cfg)
+        self._apply_effect(key, validated)
+        self._save()
+
+    def perform(self, action: str) -> None:
+        """Run one action of the rows this build offers."""
+        if action not in self._ACTIONS:
+            raise ValueError(f"unknown settings action: {action!r}")
+        if self._read_only:
+            raise SettingsReadOnlyError(
+                f"{action} is not available in read-only mode"
+            )
+        if action == "restore_defaults":
+            self._restore_defaults()
+
+    def flush(self) -> None:
+        """Retry a save that failed earlier; a no-op when nothing is pending."""
+        if self._read_only or not self._pending_save:
+            return
+        self._save()
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _known_theme(name: Any) -> str | None:
+        if isinstance(name, str) and name in THEME_NAMES:
+            return name
+        return None
+
+    def _start_theme(self) -> str:
+        return (
+            self._known_theme(self._theme_override)
+            or self._known_theme(self._settings.theme)
+            or DEFAULT_THEME
+        )
+
+    def _overrides(self) -> ConfigOverrides:
+        """Return the command-line overrides the menu has not overridden."""
+        overrides = self._cli_overrides
+        if "language" in self._menu_changed:
+            overrides = replace(overrides, lang=None)
+        if "predictor" in self._menu_changed:
+            overrides = replace(overrides, no_predictor=False)
+        return overrides
+
+    def _compute_cfg(self) -> AppConfig:
+        return apply_overrides(
+            apply_settings(self._file_cfg, self._settings), self._overrides()
+        )
+
+    @staticmethod
+    def _offer_current_first(
+        pairs: list[tuple[Any, str]],
+        current: Any,
+        label: Callable[[Any], str],
+    ) -> list[tuple[Any, str]]:
+        """Return the pairs, with a current value outside them offered first."""
+        if current is None:
+            return list(pairs)
+        for value, _text in pairs:
+            if value == current and type(value) is type(current):
+                return list(pairs)
+        return [(current, label(current))] + list(pairs)
+
+    @staticmethod
+    def _int_in_range(key: str, value: Any, low: int, high: int) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{key} must be an integer")
+        if not low <= value <= high:
+            raise ValueError(f"{key} must be between {low} and {high}")
+        return value
+
+    def _validate(self, key: str, value: Any) -> Any:
+        """Return the accepted value of one row or raise ``ValueError``."""
+        if key == "language":
+            if isinstance(value, str) and (
+                value == "auto" or value in i18n.SUPPORTED_LANGUAGES
+            ):
+                return value
+            raise ValueError(f"unsupported language: {value!r}")
+        if key == "theme":
+            if isinstance(value, str) and value in THEME_NAMES:
+                return value
+            raise ValueError(f"unknown theme: {value!r}")
+        if key == "max_results":
+            return self._int_in_range(key, value, *MAX_RESULTS_RANGE)
+        if key == "region":
+            if (
+                isinstance(value, str)
+                and 1 <= len(value) <= 32
+                and not _CONTROL_RE.search(value)
+            ):
+                return value
+            raise ValueError(f"invalid region: {value!r}")
+        if key in ("predictor", "dats"):
+            if isinstance(value, bool):
+                return value
+            raise ValueError(f"{key} must be a boolean")
+        return self._int_in_range(key, value, *_LARGE_FILE_RANGE)
+
+    def _apply_effect(self, key: str, value: Any) -> None:
+        if key == "language":
+            self._apply_language(value)
+        elif key == "theme":
+            self._ui.set_theme(value)
+        elif key == "predictor":
+            self._apply_predictor(value)
+        elif key == "dats" and self._dat_store is not None:
+            self._dat_store.set_enabled(value)
+
+    def _apply_language(self, value: str) -> None:
+        self._ui.apply_language(value)
+        setter = getattr(self._current_predictor(), "set_language", None)
+        if callable(setter):
+            setter(self._resolve_language(value))
+
+    @staticmethod
+    def _resolve_language(value: str) -> str:
+        """Return the tag a language value resolves to; ``auto`` uses the env."""
+        if value != "auto":
+            return value
+        language, _fixed = i18n.resolve_initial_language("auto")
+        return language
+
+    def _current_predictor(self) -> Any:
+        if self._predictor is not None:
+            return self._predictor
+        return getattr(self._ui, "predictor", None)
+
+    def _apply_predictor(self, enabled: bool) -> None:
+        predictor: Any = None
+        if enabled and self._predictor_factory is not None:
+            try:
+                predictor = self._predictor_factory()
+            except Exception as exc:  # the menu must stay usable
+                LOGGER.warning(
+                    "Could not build the predictor: %s", exc.__class__.__name__
+                )
+                predictor = None
+        self._predictor = predictor
+        self._ui.set_predictor(predictor)
+
+    def _save(self) -> None:
+        if self._read_only:
+            return
+        try:
+            save_settings(self._settings_path, self._settings)
+        except SettingsError:
+            self._pending_save = True
+            raise
+        self._pending_save = False
+
+    def _restore_defaults(self) -> None:
+        clear_settings(self._settings_path)
+        for field in fields(Settings):
+            setattr(self._settings, field.name, None)
+        self._menu_changed.clear()
+        self._pending_save = False
+        self._theme = self._start_theme()
+        self._cfg = self._compute_cfg()
+        self._cfg_sink(self._cfg)
+        self._apply_effect("language", self._cfg.ui.language)
+        self._apply_effect("theme", self._theme)
+        self._apply_effect("predictor", self._cfg.input.predictor)
+        self._apply_effect("dats", self._cfg.search.dats_enabled)
+
+
+__all__ = ["SettingsController"]
