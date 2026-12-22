@@ -1106,7 +1106,10 @@ class SdlUI:
         except Exception:
             self._set_settings_status("settings.status_error", "error")
         else:
-            self._set_settings_status("settings.status_saved", "ok")
+            if getattr(self.settings_controller, "read_only", False):
+                self._set_settings_status("settings.status_read_only", "ok")
+            else:
+                self._set_settings_status("settings.status_saved", "ok")
 
     def _settings_perform(self, action: str) -> None:
         runner = getattr(self.settings_controller, "perform", None)

@@ -113,7 +113,7 @@ class FakeController:
         self.calls.append(("set", key, value))
         self.values[key] = value
         if self.read_only:
-            raise SettingsReadOnlyError("read-only mode")
+            return
         if self.save_error:
             raise SettingsError("could not save settings.json")
 
@@ -443,21 +443,27 @@ def test_settings_read_only_status_is_shown_once() -> None:
 
     ui.handle_action("right")
     ui.handle_action("right")
-    assert ui.settings_status == "settings.status_read_only_action"
-    assert ui.settings_status_kind == "error"
+    assert ui.settings_status == "settings.status_read_only"
+    assert ui.settings_status_kind == "ok"
     assert controller.get("language") == "auto"
-    message = ui.translator.t("settings.status_read_only_action")
+    message = ui.translator.t("settings.status_read_only")
+    saved = ui.translator.t("settings.status_saved")
     texts = render(ui)
     assert texts.count(message) == 1
+    assert saved not in texts
 
-    # A refused action shows the same single status line.
+    # A refused action shows the read-only action status once.
     focus_row(ui, 7)
     ui.handle_action("east")
     ui.handle_action("right")
     ui.handle_action("east")
     assert controller.calls[-1] == ("perform", "restore_defaults")
     assert ui.settings_status == "settings.status_read_only_action"
-    assert render(ui).count(message) == 1
+    assert ui.settings_status_kind == "error"
+    action_message = ui.translator.t("settings.status_read_only_action")
+    texts = render(ui)
+    assert texts.count(action_message) == 1
+    assert saved not in texts
 
 
 def test_settings_close_retries_a_pending_save() -> None:
