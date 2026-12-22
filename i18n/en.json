@@ -183,7 +183,13 @@
     "header_size": "Size",
     "header_path": "Path",
     "size_unknown": "Unknown",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Download again",
+    "action_delete": "Delete from history",
+    "action_cancel": "Cancel",
+    "confirm_delete": "Delete this entry from the history?",
+    "done_delete": "Entry deleted.",
+    "error_redownload": "This entry cannot be downloaded again."
   },
   "space": {
     "title": "Disk space",
@@ -342,6 +348,9 @@
     "gamelist_notice": "Refresh the gamelist or restart EmulationStation to see the change.",
     "m3u_notice": "Playlist generated: {path}.",
     "local_success": "Saved local file to {path}."
+  },
+  "resume": {
+    "available": "A partial download exists ({percent}). It will be resumed."
   },
   "local": {
     "understood": "Understood: {title} ({system}). Searching...",

@@ -100,6 +100,35 @@ M3_SPOT_VALUES = {
     "diagnostics.title": ("Diagnostics", "Diagn\u00f3stico"),
 }
 
+M4_KEY_PLACEHOLDERS = {
+    "resume.available": ("percent",),
+    "history.action_redownload": (),
+    "history.action_delete": (),
+    "history.action_cancel": (),
+    "history.confirm_delete": (),
+    "history.done_delete": (),
+    "history.error_redownload": (),
+}
+
+M4_SPOT_VALUES = {
+    "resume.available": (
+        "A partial download exists ({percent}). It will be resumed.",
+        "Existe una descarga parcial ({percent}). Se reanudar\u00e1.",
+    ),
+    "history.action_redownload": ("Download again", "Descargar de nuevo"),
+    "history.action_delete": ("Delete from history", "Borrar del historial"),
+    "history.action_cancel": ("Cancel", "Cancel" + "ar"),
+    "history.confirm_delete": (
+        "Delete this entry from the history?",
+        "\u00bfBorrar esta entrada del historial?",
+    ),
+    "history.done_delete": ("Entry deleted.", "Entrada borrada."),
+    "history.error_redownload": (
+        "This entry cannot be downloaded again.",
+        "Esta entrada no se puede volver a descargar.",
+    ),
+}
+
 EXPECTED_UNITS = {
     "units.b": "B",
     "units.kib": "KiB",
@@ -298,6 +327,38 @@ def test_m3_settings_row_labels_fit_300px_in_normal() -> None:
                 key,
                 label,
             )
+
+
+def test_m4_keys_exist_in_both_catalogs_with_expected_placeholders() -> None:
+    en = _flatten(_read_json(EN_PATH))
+    es = _flatten(_read_json(ES_PATH))
+    for key, expected in M4_KEY_PLACEHOLDERS.items():
+        assert key in en, f"en missing {key}"
+        assert key in es, f"es missing {key}"
+        assert isinstance(en[key], str) and en[key].strip(), ("en", key)
+        assert isinstance(es[key], str) and es[key].strip(), ("es", key)
+        assert tuple(_placeholders(en[key])) == expected, ("en", key)
+        assert tuple(_placeholders(es[key])) == expected, ("es", key)
+
+
+def test_m4_nested_catalogs_have_matching_shape() -> None:
+    en_raw = _read_json(EN_PATH)
+    es_raw = _read_json(ES_PATH)
+    assert isinstance(en_raw.get("resume"), dict)
+    assert isinstance(es_raw.get("resume"), dict)
+    assert set(en_raw["resume"]) == set(es_raw["resume"])
+    assert isinstance(en_raw.get("history"), dict)
+    assert isinstance(es_raw.get("history"), dict)
+    assert set(en_raw["history"]) == set(es_raw["history"])
+
+
+def test_m4_spot_values_are_localized() -> None:
+    en = _flatten(_read_json(EN_PATH))
+    es = _flatten(_read_json(ES_PATH))
+    for key, (english, spanish) in M4_SPOT_VALUES.items():
+        assert en.get(key) == english, key
+        assert es.get(key) == spanish, key
+        assert es[key] != en[key], key
 
 
 def test_settings_hint_labels_fit_their_budget() -> None:

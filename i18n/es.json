@@ -183,7 +183,13 @@
     "header_size": "Tamaño",
     "header_path": "Ruta",
     "size_unknown": "Desconocido",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Descargar de nuevo",
+    "action_delete": "Borrar del historial",
+    "action_cancel": "Cancelar",
+    "confirm_delete": "¿Borrar esta entrada del historial?",
+    "done_delete": "Entrada borrada.",
+    "error_redownload": "Esta entrada no se puede volver a descargar."
   },
   "space": {
     "title": "Espacio en disco",
@@ -342,6 +348,9 @@
     "gamelist_notice": "Actualizá la gamelist o reiniciá EmulationStation para ver el cambio.",
     "m3u_notice": "Se generó la lista de reproducción: {path}.",
     "local_success": "Archivo local guardado en {path}."
+  },
+  "resume": {
+    "available": "Existe una descarga parcial ({percent}). Se reanudará."
   },
   "local": {
     "understood": "Entendido: {title} ({system}). Buscando...",
