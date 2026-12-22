@@ -887,6 +887,33 @@ def test_keyboard_help_localized_and_fits_compact() -> None:
         assert "west" not in "\n".join(lines).lower()
 
 
+def test_keyboard_accents_layer_paginates_at_60x20_and_fits_at_40x12() -> None:
+    from ui.keyboard import ACCENTS
+
+    ui, _console = make_ui(width=60, height=20)
+    ui.open_keyboard()
+    ui.handle_key(Key("tab"))
+    assert ui.picker.layer == "accents"
+    lines = snapshot_lines(ui)
+    assert_widths(lines, 60)
+    assert len(lines) <= 20
+    text = "\n".join(lines)
+    assert ui.translator.t("keyboard.page_indicator", pos=1, total=29) in text
+    for glyph in ACCENTS:
+        assert glyph in text
+
+    compact, _console = make_ui(width=40, height=12)
+    compact.open_keyboard()
+    compact.handle_key(Key("tab"))
+    assert compact.picker.layer == "accents"
+    lines = snapshot_lines(compact)
+    assert_widths(lines, 40)
+    assert len(lines) <= 12
+    text = "\n".join(lines)
+    for glyph in ACCENTS:
+        assert glyph in text
+
+
 # ----------------------------------------------------------------------
 # Selection modal
 # ----------------------------------------------------------------------

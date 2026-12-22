@@ -12,11 +12,11 @@ LAYERS = ("letters", "accents", "symbols", "commands", "close")
 # Rows are ordered as a QWERTY keyboard: 10, 9 and 7 letters.
 LETTERS = tuple("qwertyuiopasdfghjklzxcvbnm")
 LETTER_ROWS = (10, 9, 7)
-ACCENTS = tuple(chr(code) for code in (0x00E1, 0x00E9, 0x00ED, 0x00F3, 0x00FA, 0x00FC, 0x00F1))
+ACCENTS = tuple("á à â ä ã ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü ß œ".split())
 SYMBOLS = tuple("0123456789-_./:()[]+'\"")
 _TYPING_LAYERS = ("letters", "accents", "symbols")
 _ACTION_KINDS = ("space", "submit", "close", "quit", "cancel")
-_GRID_COLUMNS = {"accents": 4, "symbols": 6}
+_GRID_COLUMNS = {"accents": 7, "symbols": 6}
 
 
 @dataclass(frozen=True)

@@ -1371,7 +1371,7 @@ def draw_system_dropdown(canvas: Canvas, theme: Theme, translator: Any, ui: Any)
 # On-screen keyboard
 # ---------------------------------------------------------------------------
 
-_GRID_COLUMNS = {"accents": 4, "symbols": 6}
+_GRID_COLUMNS = {"accents": 7, "symbols": 6}
 _LAYER_ORDER = ("letters", "accents", "symbols", "commands", "close")
 
 
