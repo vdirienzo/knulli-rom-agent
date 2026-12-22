@@ -182,7 +182,7 @@
     "header_title": "Titolo",
     "header_size": "Dimensione",
     "header_path": "Percorso",
-    "size_unknown": "Sconosciuto",
+    "size_unknown": "Sconosciuta",
     "entry": "{title} | {system} | {size} | {date} | {path}"
   },
   "space": {
@@ -232,7 +232,7 @@
     "local_title": "Salva file locale",
     "kind_download": "Scaricamento",
     "kind_local_file": "Salva file locale",
-    "no_warnings": "Nessuna",
+    "no_warnings": "Nessuno",
     "labels": {
       "title": "Titolo",
       "filename": "Nome file",

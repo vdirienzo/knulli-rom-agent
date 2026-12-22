@@ -277,6 +277,15 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _is_safe_char(char: str) -> bool:
     if not isinstance(char, str) or not char:
         return False
@@ -1202,6 +1211,7 @@ class TerminalUI:
     def _confirmation_warnings(self, details: ConfirmationDetails) -> list[str]:
         warnings: list[str] = []
         seen: set[str] = set()
+        covered: set[str] = set()
 
         def add(text: str) -> None:
             cleaned = sanitize_untrusted(text, max_len=400)
@@ -1224,6 +1234,7 @@ class TerminalUI:
                     limit=format_mb_for(self.translator, limit_mb),
                 )
             )
+            covered.add("large_file")
 
         bios = details.bios
         bios_missing: list[str] = []
@@ -1264,9 +1275,11 @@ class TerminalUI:
                     files=files,
                 )
             )
+            covered.add("bios_missing")
 
         if details.bundle:
             add(self._t("warnings.bundle"))
+            covered.add("bundle")
 
         if details.unknown_extension:
             extension = ""
@@ -1290,6 +1303,7 @@ class TerminalUI:
                         ),
                     )
                 )
+            covered.add("unknown_extension")
 
         if details.collision:
             path = details.dest_dir or "?"
@@ -1306,6 +1320,7 @@ class TerminalUI:
                     path=sanitize_untrusted(str(path), max_len=200),
                 )
             )
+            covered.add("collision")
 
         if details.m3u:
             path = details.m3u
@@ -1319,6 +1334,7 @@ class TerminalUI:
                     path=sanitize_untrusted(str(path), max_len=200),
                 )
             )
+            covered.add("m3u_collision")
 
         percent = _extract_percent(details.disk_usage)
         if percent is None:
@@ -1338,11 +1354,97 @@ class TerminalUI:
                     percent=self._format_percent(percent),
                 )
             )
+            covered.add("disk_usage")
 
         for raw in details.warnings:
             token = str(raw)
             code, _sep, rest = token.partition(":")
-            if code == "installed":
+            if code in covered:
+                continue
+            if code == "large_file":
+                parts = rest.split(":")
+                size_raw = parts[0] if parts else "?"
+                limit_raw = parts[1] if len(parts) > 1 else limit_mb
+                size_value = _to_float(size_raw)
+                limit_value = _to_float(limit_raw)
+                size_text = (
+                    format_mb_for(self.translator, size_value)
+                    if size_value is not None
+                    else sanitize_untrusted(size_raw, max_len=40)
+                )
+                limit_text = (
+                    format_mb_for(self.translator, limit_value)
+                    if limit_value is not None
+                    else sanitize_untrusted(str(limit_raw), max_len=40)
+                )
+                add(
+                    self._t(
+                        "warnings.large_file",
+                        size=size_text,
+                        limit=limit_text,
+                    )
+                )
+                covered.add(code)
+            elif code == "disk_usage":
+                raw_percent = rest or "90"
+                percent_value = _to_float(raw_percent)
+                if percent_value is not None:
+                    percent_text = self._format_percent(percent_value)
+                else:
+                    percent_text = sanitize_untrusted(raw_percent, max_len=20)
+                add(self._t("warnings.disk_usage", percent=percent_text))
+                covered.add(code)
+            elif code == "bundle":
+                add(self._t("warnings.bundle"))
+                covered.add(code)
+            elif code == "unknown_extension":
+                extension = rest or "?"
+                add(
+                    self._t(
+                        "warnings.unknown_extension",
+                        extension=sanitize_untrusted(extension, max_len=30),
+                    )
+                )
+                covered.add(code)
+            elif code == "collision":
+                filename, _sep2, path = rest.partition(":")
+                add(
+                    self._t(
+                        "warnings.collision",
+                        filename=sanitize_untrusted(filename or "?", max_len=120),
+                        path=sanitize_untrusted(
+                            path or details.dest_dir or "?", max_len=200
+                        ),
+                    )
+                )
+                covered.add(code)
+            elif code == "m3u_collision":
+                add(
+                    self._t(
+                        "warnings.m3u_collision",
+                        path=sanitize_untrusted(
+                            rest or details.dest_dir or "?", max_len=200
+                        ),
+                    )
+                )
+                covered.add(code)
+            elif code == "bios_missing":
+                files = ", ".join(
+                    part
+                    for part in sanitize_untrusted(rest, max_len=200).split(",")
+                    if part
+                ) or "?"
+                add(
+                    self._t(
+                        "warnings.bios_missing",
+                        system=sanitize_untrusted(
+                            str(details.system or ""), max_len=80
+                        ),
+                        files=files,
+                    )
+                )
+                covered.add(code)
+            elif code == "installed":
                 filename = sanitize_untrusted(
                     rest or details.filename or "?", max_len=120
                 )

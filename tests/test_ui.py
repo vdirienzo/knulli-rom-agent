@@ -1342,6 +1342,123 @@ def test_disk_usage_warning_in_help_line_when_above_ninety() -> None:
     assert warning not in snapshot_text(ui)
 
 
+def test_confirmation_localizes_real_plan_warning_tokens() -> None:
+    raw_warnings = [
+        "large_file:600:512",
+        "bundle",
+        "bios_missing:bios.bin",
+        "collision:game.zip:/userdata/roms/snes",
+        "m3u_collision:/userdata/roms/psx/game.m3u",
+        "disk_usage:97",
+    ]
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        units = translator.units()
+        target = CanonicalTarget(
+            url="https://archive.org/download/item/game.zip",
+            system="snes",
+            filename="game.zip",
+            size_bytes=600 * 1024 * 1024,
+            title="Game",
+            source="archive_org",
+        )
+        space = SpaceCheck(
+            ok=True,
+            same_filesystem=True,
+            download_bytes=600 * 1024 * 1024,
+            extract_bytes=0,
+            reserve_bytes=0,
+            required_bytes=600 * 1024 * 1024,
+            free_bytes=4 * 1024 ** 3,
+            missing_bytes=0,
+        )
+        bios = BiosStatus(
+            system="snes",
+            bios_required=True,
+            ok=False,
+            required=["bios.bin"],
+            present=[],
+            missing=["bios.bin"],
+        )
+        plan = DownloadPlan(
+            target=target,
+            system="snes",
+            filename="game.zip",
+            dest_dir="/userdata/roms/snes",
+            url=target.url,
+            size_bytes=600 * 1024 * 1024,
+            space=space,
+            bios=bios,
+            warnings=raw_warnings,
+            needs_confirmation=True,
+        )
+        request = plan.confirmation_request()
+        assert request.details["warnings"] == raw_warnings
+
+        ui, _console = make_ui(lang=lang, large_file_mb=512)
+        ui.open_confirmation(request)
+        rendered = ui._confirmation_warnings(ui.confirmation)
+        expected = [
+            translator.t(
+                "warnings.large_file",
+                size=format_mb(600, lang, units=units),
+                limit=format_mb(512, lang, units=units),
+            ),
+            translator.t(
+                "warnings.bios_missing",
+                system="snes",
+                files="bios.bin",
+            ),
+            translator.t("warnings.bundle"),
+            translator.t(
+                "warnings.collision",
+                filename="game.zip",
+                path="/userdata/roms/snes",
+            ),
+            translator.t(
+                "warnings.m3u_collision",
+                path="/userdata/roms/psx/game.m3u",
+            ),
+            translator.t(
+                "warnings.disk_usage",
+                percent=format_percent(97, lang),
+            ),
+        ]
+        assert len(rendered) == len(expected), (lang, rendered)
+        normalized_rendered = [" ".join(item.split()) for item in rendered]
+        for warning in expected:
+            normalized_warning = " ".join(warning.split())
+            assert normalized_warning in normalized_rendered, (
+                lang,
+                warning,
+                rendered,
+            )
+        for raw in raw_warnings:
+            assert raw not in rendered, (lang, raw, rendered)
+        assert "bundle" not in rendered, (lang, rendered)
+        joined = " | ".join(rendered)
+        for marker in (
+            "large_file:",
+            "bios_missing:",
+            "collision:",
+            "m3u_collision:",
+            "disk_usage:",
+        ):
+            assert marker not in joined, (lang, marker, joined)
+        if lang == "es":
+            assert "bundle" not in joined, joined
+        shown = " ".join(snapshot_text(ui).split())
+        for marker in (
+            "large_file:",
+            "bios_missing:",
+            "collision:",
+            "m3u_collision:",
+            "disk_usage:",
+        ):
+            assert marker not in shown, (lang, marker, shown)
+        assert " ".join(expected[0].split()) in shown
+
+
 def test_confirmation_localizes_installed_warning_at_all_geometries() -> None:
     filename = "Old Game (USA).sfc"
     for lang in ("en", "es"):

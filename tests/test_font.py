@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import re
 import struct
 import subprocess
 import sys
@@ -9,10 +11,25 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FONT_PATH = PROJECT_ROOT / "data" / "ui_font.bin"
 LICENSE_PATH = PROJECT_ROOT / "data" / "ui_font.OFL.txt"
 GENERATOR = PROJECT_ROOT / "tools" / "gen_font.py"
+FONT_DIR = Path("/usr/share/fonts/truetype/jetbrains-mono")
+REQUIRED_FONT_FILES = (
+    "JetBrainsMono-Regular.ttf",
+    "JetBrainsMono-Bold.ttf",
+    "JetBrainsMono-ExtraBold.ttf",
+)
+GENERATOR_AVAILABLE = importlib.util.find_spec("PIL") is not None and all(
+    (FONT_DIR / name).is_file() for name in REQUIRED_FONT_FILES
+)
+GENERATOR_SKIP = pytest.mark.skipif(
+    not GENERATOR_AVAILABLE,
+    reason="Pillow or JetBrains Mono fonts are not installed",
+)
 
 FONT_HEADER = struct.Struct("<HHHHI")
 GLYPH_HEADER = struct.Struct("<IHhhHHH")
@@ -145,6 +162,7 @@ def _run_generator(*args: object) -> subprocess.CompletedProcess[str]:
     )
 
 
+@GENERATOR_SKIP
 def test_existing_glyphs_are_byte_identical_after_generation(
     tmp_path: Path,
 ) -> None:
@@ -228,13 +246,20 @@ def test_ui_font_blob_contains_the_new_codepoints() -> None:
         assert not missing, (face.name, missing)
 
 
+@GENERATOR_SKIP
 def test_check_reports_calibration_without_writing(tmp_path: Path) -> None:
     source = tmp_path / "source.bin"
     source.write_bytes(FONT_PATH.read_bytes())
     before = source.read_bytes()
     result = _run_generator("--source", source, "--check")
     assert result.returncode == 0, result.stderr + result.stdout
-    assert "match" in result.stdout.lower()
+    match = re.search(
+        r"calibration: (\d+)/(\d+) stored glyphs matched",
+        result.stdout,
+    )
+    assert match is not None, result.stdout
+    assert match.group(1) == "1665", result.stdout
+    assert match.group(2) == "1665", result.stdout
     assert source.read_bytes() == before
 
 

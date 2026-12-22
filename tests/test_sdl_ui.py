@@ -995,6 +995,27 @@ def test_confirmation_localizes_raw_warning_tokens() -> None:
     assert "large_file:600" not in rendered
 
 
+def test_confirmation_disk_usage_token_with_non_numeric_payload_falls_back() -> None:
+    for lang in ("en", "es"):
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["disk_usage:abc"],
+            }
+        )
+        expected = ui.translator.t("warnings.disk_usage", percent="abc")
+        warnings = ui._rendered_warnings
+        assert expected in warnings
+        assert not any("disk_usage:" in item for item in warnings)
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "disk_usage:" not in rendered
+
+
 def test_confirmation_localizes_installed_warning_token() -> None:
     for lang in ("en", "es"):
         ui = make_ui(lang=lang)
