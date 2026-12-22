@@ -393,6 +393,44 @@ class StateStore:
         }
         self._atomic_write(self.history_path, payload)
 
+    def clear_history(self) -> None:
+        """Remove every stored history record, preserving the file schema."""
+        if self.read_only:
+            return
+        if not self.history_path.exists():
+            return
+        payload = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
+            "records": [],
+        }
+        self._atomic_write(self.history_path, payload)
+
+    def delete_history_entry(self, index: int) -> bool:
+        """Delete a record by its newest-first display index.
+
+        Returns True only when a record was removed. ROM files are never touched.
+        """
+        if self.read_only:
+            return False
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or index < 0
+        ):
+            return False
+        if not self.history_path.exists():
+            return False
+        records = self._load_history_items()
+        if index >= len(records):
+            return False
+        del records[len(records) - 1 - index]
+        payload = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
+            "records": records,
+        }
+        self._atomic_write(self.history_path, payload)
+        return True
+
     # Learned lexicon -----------------------------------------------------
 
     def _validate_lexicon(self, data: Any) -> None:
@@ -578,6 +616,18 @@ class StateStore:
         payload = {
             "schema_version": LEXICON_SCHEMA_VERSION,
             "words": ordered,
+        }
+        self._atomic_write(self.lexicon_path, payload)
+
+    def clear_lexicon(self) -> None:
+        """Remove every learned word, preserving the file schema."""
+        if self.read_only:
+            return
+        if not self.lexicon_path.exists():
+            return
+        payload = {
+            "schema_version": LEXICON_SCHEMA_VERSION,
+            "words": [],
         }
         self._atomic_write(self.lexicon_path, payload)
 
