@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -22,7 +24,9 @@ from typing import Any, Callable
 import i18n
 from core.config import AppConfig, ConfigOverrides, apply_overrides
 from core.settings import (
+    DEFAULT_IDLE_TIMEOUT,
     DEFAULT_THEME,
+    IDLE_TIMEOUTS,
     LANGUAGE_NAMES,
     LARGE_FILE_CHOICES,
     MAX_RESULTS_RANGE,
@@ -35,6 +39,7 @@ from core.settings import (
     save_settings,
     validate_region,
 )
+from tools.download import discard_partial_downloads
 from ui.theme import THEME_LABELS
 from utils.text import format_mb_for
 
@@ -89,8 +94,7 @@ class SettingsController:
         "restore_defaults",
     )
 
-    # A build offers only the rows whose effects exist: show_battery,
-    # show_clock, idle_timeout and the maintenance actions arrive later.
+    # A build offers only the rows whose effects exist.
     _ROW_KINDS: dict[str, str] = {
         "language": "choice",
         "theme": "choice",
@@ -99,6 +103,9 @@ class SettingsController:
         "predictor": "toggle",
         "dats": "toggle",
         "large_file_mb": "choice",
+        "show_battery": "toggle",
+        "show_clock": "toggle",
+        "idle_timeout": "choice",
     }
     _VALUE_ROWS = (
         "language",
@@ -108,8 +115,18 @@ class SettingsController:
         "predictor",
         "dats",
         "large_file_mb",
+        "show_battery",
+        "show_clock",
+        "idle_timeout",
     )
-    _ACTIONS = ("restore_defaults",)
+    _ACTIONS = (
+        "diagnostics",
+        "export_report",
+        "clear_history",
+        "clear_lexicon",
+        "discard_partials",
+        "restore_defaults",
+    )
 
     def __init__(
         self,
@@ -127,6 +144,8 @@ class SettingsController:
         dat_store: Any = None,
         state_store: Any = None,
         diagnostics_runner: Any = None,
+        report_writer: Callable[[threading.Event], Path] | None = None,
+        temp_dir: Path | None = None,
         theme_override: str | None = None,
     ) -> None:
         self._file_cfg = file_cfg
@@ -142,9 +161,9 @@ class SettingsController:
         self._predictor_factory = predictor_factory
         self._predictor_sink = predictor_sink
         self._dat_store = dat_store
-        # Reserved for the maintenance actions of a later milestone.
         self._state_store = state_store
         self._diagnostics_runner = diagnostics_runner
+        self._report_writer = report_writer
         self._theme_override = theme_override
         self._regions = _canonical_regions()
         self._menu_changed: set[str] = set()
@@ -152,6 +171,13 @@ class SettingsController:
         self._pending_save = False
         self._theme = self._start_theme()
         self._cfg = self._compute_cfg()
+        self._temp_dir = (
+            Path(temp_dir)
+            if temp_dir is not None
+            else Path(self._cfg.paths.effective_temp_dir)
+        )
+        self.last_action_key = ""
+        self.last_action_params: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Read-only views
@@ -171,6 +197,23 @@ class SettingsController:
     def read_only(self) -> bool:
         """Return whether the store refuses to write."""
         return self._read_only
+
+    @property
+    def diagnostics_runner(self) -> Any:
+        """Return the injected diagnostics runner, if any."""
+        return self._diagnostics_runner
+
+    @property
+    def report_writer(self) -> Callable[[threading.Event], Path] | None:
+        """Return the injected report writer, if any."""
+        return self._report_writer
+
+    def apply_initial(self) -> None:
+        """Apply the startup theme, chip flags and idle timeout to the UI."""
+        self._apply_effect("theme", self.get("theme"))
+        self._apply_effect("show_battery", self.get("show_battery"))
+        self._apply_effect("show_clock", self.get("show_clock"))
+        self._apply_effect("idle_timeout", self.get("idle_timeout"))
 
     def rows(self) -> list[tuple[str, str]]:
         """Return the (key, kind) pairs of the rows this build offers."""
@@ -198,6 +241,15 @@ class SettingsController:
             return cfg.input.predictor
         if key == "dats":
             return cfg.search.dats_enabled
+        if key == "show_battery":
+            value = self._settings.show_battery
+            return False if value is None else value
+        if key == "show_clock":
+            value = self._settings.show_clock
+            return False if value is None else value
+        if key == "idle_timeout":
+            value = self._settings.idle_timeout
+            return DEFAULT_IDLE_TIMEOUT if value is None else value
         return cfg.ui.large_file_mb
 
     def choices(self, key: str) -> list[tuple[Any, str]]:
@@ -230,7 +282,7 @@ class SettingsController:
             )
             pairs = [(name, name) for name in (*_HEAD_REGIONS, *others)]
             return self._offer_current_first(pairs, current, str)
-        if key in ("predictor", "dats"):
+        if key in ("predictor", "dats", "show_battery", "show_clock"):
             pairs = [
                 (True, self._translator.t("settings.on")),
                 (False, self._translator.t("settings.off")),
@@ -242,6 +294,17 @@ class SettingsController:
                     "settings.on" if value else "settings.off"
                 ),
             )
+        if key == "idle_timeout":
+            pairs = []
+            for value in IDLE_TIMEOUTS:
+                if value == 0:
+                    label = self._translator.t("settings.idle_never")
+                else:
+                    label = self._translator.t(
+                        "settings.idle_minutes", minutes=value // 60
+                    )
+                pairs.append((value, label))
+            return pairs
         pairs = [
             (value, format_mb_for(self._translator, value))
             for value in LARGE_FILE_CHOICES
@@ -280,12 +343,24 @@ class SettingsController:
         """Run one action of the rows this build offers."""
         if action not in self._ACTIONS:
             raise ValueError(f"unknown settings action: {action!r}")
+        self.last_action_key = ""
+        self.last_action_params = {}
         if self._read_only:
             raise SettingsReadOnlyError(
                 f"{action} is not available in read-only mode"
             )
         if action == "restore_defaults":
             self._restore_defaults()
+        elif action == "clear_history":
+            self._clear_state("clear_history", "settings.done_clear_history")
+        elif action == "clear_lexicon":
+            self._clear_state("clear_lexicon", "settings.done_clear_lexicon")
+        elif action == "discard_partials":
+            self._discard_partials()
+        elif action == "export_report":
+            self._export_report()
+        elif action == "diagnostics":
+            self._run_diagnostics()
 
     def flush(self) -> None:
         """Retry a save that failed earlier; a no-op when nothing is pending."""
@@ -362,21 +437,142 @@ class SettingsController:
             return self._int_in_range(key, value, *MAX_RESULTS_RANGE)
         if key == "region":
             return validate_region(value)
-        if key in ("predictor", "dats"):
+        if key in ("predictor", "dats", "show_battery", "show_clock"):
             if isinstance(value, bool):
                 return value
             raise ValueError(f"{key} must be a boolean")
+        if key == "idle_timeout":
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value not in IDLE_TIMEOUTS
+            ):
+                raise ValueError(f"idle_timeout must be one of {IDLE_TIMEOUTS}")
+            return value
         return self._int_in_range(key, value, *_LARGE_FILE_RANGE)
 
     def _apply_effect(self, key: str, value: Any) -> None:
         if key == "language":
             self._apply_language(value)
         elif key == "theme":
-            self._ui.set_theme(value)
+            self._ui_call("set_theme", value)
         elif key == "predictor":
             self._apply_predictor(value)
         elif key == "dats" and self._dat_store is not None:
             self._dat_store.set_enabled(value)
+        elif key == "show_battery":
+            self._ui_call("set_show_battery", value)
+        elif key == "show_clock":
+            self._ui_call("set_show_clock", value)
+        elif key == "idle_timeout":
+            self._ui_call("set_idle_timeout", value)
+
+    def _ui_call(self, method_name: str, *args: Any) -> None:
+        method = getattr(self._ui, method_name, None)
+        if callable(method):
+            method(*args)
+
+    def _clear_state(self, method_name: str, done_key: str) -> None:
+        method = getattr(self._state_store, method_name, None)
+        if not callable(method):
+            self.last_action_key = "settings.status_error"
+            return
+        try:
+            method()
+        except Exception as exc:  # the menu must stay usable
+            LOGGER.warning(
+                "Settings action %s failed: %s", method_name, exc.__class__.__name__
+            )
+            self.last_action_key = "settings.status_error"
+            return
+        self.last_action_key = done_key
+
+    def _discard_partials(self) -> None:
+        try:
+            discard_partial_downloads(self._temp_dir)
+        except Exception as exc:  # the menu must stay usable
+            LOGGER.warning(
+                "Could not discard partial downloads: %s", exc.__class__.__name__
+            )
+            self.last_action_key = "settings.status_error"
+            return
+        self.last_action_key = "settings.done_discard"
+
+    def _settings_source(self) -> str:
+        return "file" if self._settings_path.exists() else "defaults"
+
+    def _export_report(self) -> None:
+        writer = self._report_writer
+        if callable(writer):
+            try:
+                target = Path(writer(threading.Event()))
+            except Exception as exc:  # the menu must stay usable
+                LOGGER.warning(
+                    "Could not export the diagnostics report: %s",
+                    exc.__class__.__name__,
+                )
+                self.last_action_key = "settings.error_report"
+                return
+            self.last_action_key = "settings.done_report"
+            self.last_action_params = {"file": target.name}
+            return
+        try:
+            from core import diagnostics as diagnostics_module
+
+            cancel = threading.Event()
+            rows = diagnostics_module.run_diagnostics(
+                self._cfg,
+                self._translator,
+                settings_path=self._settings_path,
+                settings_source=self._settings_source(),
+                state_dir=self._cfg.paths.state_dir,
+                temp_dir=self._temp_dir,
+                cancel=cancel,
+            )
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            report = diagnostics_module.write_report(
+                self._settings_path.parent / f"diagnostics-{stamp}.txt",
+                self._cfg,
+                self._translator,
+                rows,
+            )
+            target = Path(report)
+        except Exception as exc:  # the menu must stay usable
+            LOGGER.warning(
+                "Could not export the diagnostics report: %s",
+                exc.__class__.__name__,
+            )
+            self.last_action_key = "settings.error_report"
+            return
+        self.last_action_key = "settings.done_report"
+        self.last_action_params = {"file": target.name}
+
+    def _run_diagnostics(self) -> None:
+        try:
+            cancel = threading.Event()
+            runner = self._diagnostics_runner
+            if callable(runner):
+                rows = runner(cancel)
+            else:
+                from core import diagnostics as diagnostics_module
+
+                rows = diagnostics_module.run_diagnostics(
+                    self._cfg,
+                    self._translator,
+                    settings_path=self._settings_path,
+                    settings_source=self._settings_source(),
+                    state_dir=self._cfg.paths.state_dir,
+                    temp_dir=self._temp_dir,
+                    cancel=cancel,
+                )
+            shower = getattr(self._ui, "show_diagnostics", None)
+            if callable(shower):
+                shower(rows)
+        except Exception as exc:  # the menu must stay usable
+            LOGGER.warning("Could not run diagnostics: %s", exc.__class__.__name__)
+            self.last_action_key = "settings.status_error"
+            return
+        self.last_action_key = ""
 
     def _apply_language(self, value: str) -> None:
         self._ui.apply_language(value)
@@ -463,6 +659,9 @@ class SettingsController:
         self._apply_effect("theme", self._theme)
         self._apply_effect("predictor", self._cfg.input.predictor)
         self._apply_effect("dats", self._cfg.search.dats_enabled)
+        self._apply_effect("show_battery", self.get("show_battery"))
+        self._apply_effect("show_clock", self.get("show_clock"))
+        self._apply_effect("idle_timeout", self.get("idle_timeout"))
 
 
 __all__ = ["SettingsController"]

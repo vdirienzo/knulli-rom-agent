@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import errno
 import json
+import re
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ from typing import Any
 import pytest
 
 import core.settings as settings_module
+import core.settings_controller as settings_controller_module
 import i18n
 from core.config import (
     AppConfig,
@@ -22,7 +25,9 @@ from core.config import (
     apply_overrides,
 )
 from core.settings import (
+    DEFAULT_IDLE_TIMEOUT,
     DEFAULT_THEME,
+    IDLE_TIMEOUTS,
     LANGUAGE_NAMES,
     LARGE_FILE_CHOICES,
     MAX_RESULTS_RANGE,
@@ -58,11 +63,27 @@ class FakeUI:
         self.themes: list[str] = []
         self.predictors: list[Any] = []
         self.languages: list[str] = []
+        self.show_battery_calls: list[bool] = []
+        self.show_clock_calls: list[bool] = []
+        self.idle_timeout_calls: list[Any] = []
+        self.diagnostics_calls: list[Any] = []
         self.predictor: Any = None
         self.translator = i18n.Translator("en")
 
     def set_theme(self, name: str) -> None:
         self.themes.append(name)
+
+    def set_show_battery(self, enabled: bool) -> None:
+        self.show_battery_calls.append(bool(enabled))
+
+    def set_show_clock(self, enabled: bool) -> None:
+        self.show_clock_calls.append(bool(enabled))
+
+    def set_idle_timeout(self, seconds: Any) -> None:
+        self.idle_timeout_calls.append(seconds)
+
+    def show_diagnostics(self, rows: Any) -> None:
+        self.diagnostics_calls.append(rows)
 
     def set_predictor(self, predictor: Any) -> None:
         self.predictors.append(predictor)
@@ -84,6 +105,19 @@ class FakeDatStore:
 
     def set_enabled(self, enabled: bool) -> None:
         self.calls.append(bool(enabled))
+
+
+class FakeStateStore:
+    """Records the maintenance actions the controller runs on the state store."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def clear_history(self) -> None:
+        self.calls.append("history")
+
+    def clear_lexicon(self) -> None:
+        self.calls.append("lexicon")
 
 
 def _base_config() -> AppConfig:
@@ -116,6 +150,10 @@ def _make_controller(
     predictor_factory: Any = None,
     predictor_sink: Any = None,
     dat_store: Any = None,
+    state_store: Any = None,
+    diagnostics_runner: Any = None,
+    report_writer: Any = None,
+    temp_dir: Path | None = None,
 ) -> tuple[SettingsController, FakeUI, list[AppConfig], Path]:
     ui = FakeUI()
     sink: list[AppConfig] = []
@@ -132,6 +170,10 @@ def _make_controller(
         predictor_factory=predictor_factory,
         predictor_sink=predictor_sink,
         dat_store=dat_store,
+        state_store=state_store,
+        diagnostics_runner=diagnostics_runner,
+        report_writer=report_writer,
+        temp_dir=temp_dir,
         theme_override=theme_override,
     )
     return controller, ui, sink, path
@@ -141,7 +183,7 @@ def _payload(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_rows_offer_the_seven_value_rows_and_restore_defaults(
+def test_rows_offer_the_ten_value_rows_and_six_actions(
     tmp_path: Path,
 ) -> None:
     controller, _ui, _sink, _path = _make_controller(tmp_path)
@@ -154,9 +196,19 @@ def test_rows_offer_the_seven_value_rows_and_restore_defaults(
         ("predictor", "toggle"),
         ("dats", "toggle"),
         ("large_file_mb", "choice"),
+        ("show_battery", "toggle"),
+        ("show_clock", "toggle"),
+        ("idle_timeout", "choice"),
+        ("diagnostics", "action"),
+        ("export_report", "action"),
+        ("clear_history", "action"),
+        ("clear_lexicon", "action"),
+        ("discard_partials", "action"),
         ("restore_defaults", "action"),
     ]
-    assert [key for key, _kind in rows[:7]] == list(SettingsController.ROW_KEYS[:7])
+    assert [key for key, _kind in rows[:10]] == list(SettingsController.ROW_KEYS)
+    assert [key for key, _kind in rows[10:]] == list(SettingsController.ACTION_KEYS)
+    assert SettingsController._ACTIONS == SettingsController.ACTION_KEYS
     assert ("restore_defaults", "action") in rows
 
 
@@ -171,6 +223,9 @@ def test_get_returns_effective_values_from_the_configuration(
     assert controller.get("predictor") is True
     assert controller.get("dats") is True
     assert controller.get("large_file_mb") == 1024
+    assert controller.get("show_battery") is False
+    assert controller.get("show_clock") is False
+    assert controller.get("idle_timeout") == DEFAULT_IDLE_TIMEOUT
 
     stored = Settings(
         language="es",
@@ -180,6 +235,9 @@ def test_get_returns_effective_values_from_the_configuration(
         predictor=False,
         dats_enabled=False,
         large_file_mb=2048,
+        show_battery=True,
+        show_clock=True,
+        idle_timeout=600,
     )
     other, _ui2, _sink2, _path2 = _make_controller(tmp_path, settings=stored)
     assert other.get("language") == "es"
@@ -189,6 +247,15 @@ def test_get_returns_effective_values_from_the_configuration(
     assert other.get("predictor") is False
     assert other.get("dats") is False
     assert other.get("large_file_mb") == 2048
+    assert other.get("show_battery") is True
+    assert other.get("show_clock") is True
+    assert other.get("idle_timeout") == 600
+
+    disabled = Settings(show_battery=False, show_clock=False, idle_timeout=0)
+    explicit, _ui3, _sink3, _path3 = _make_controller(tmp_path, settings=disabled)
+    assert explicit.get("show_battery") is False
+    assert explicit.get("show_clock") is False
+    assert explicit.get("idle_timeout") == 0
 
 
 def test_choices_cover_language_theme_results_region_and_large_file(
@@ -248,6 +315,26 @@ def test_choices_cover_language_theme_results_region_and_large_file(
         translator.t("settings.large_file_value", size=300),
     )
     assert [value for value, _label in odd_large[1:]] == list(LARGE_FILE_CHOICES)
+
+
+def test_choices_cover_toggles_and_idle_timeout(tmp_path: Path) -> None:
+    controller, _ui, _sink, _path = _make_controller(tmp_path)
+    translator = i18n.Translator("en")
+    for key in ("predictor", "dats", "show_battery", "show_clock"):
+        assert controller.choices(key) == [
+            (True, translator.t("settings.on")),
+            (False, translator.t("settings.off")),
+        ]
+
+    idle = controller.choices("idle_timeout")
+    assert [value for value, _label in idle] == list(IDLE_TIMEOUTS)
+    labels = dict(idle)
+    assert labels[0] == translator.t("settings.idle_never")
+    for seconds in IDLE_TIMEOUTS:
+        if seconds:
+            assert labels[seconds] == translator.t(
+                "settings.idle_minutes", minutes=seconds // 60
+            )
 
 
 def test_set_applies_live_and_persists(tmp_path: Path) -> None:
@@ -448,6 +535,84 @@ def test_set_dats_calls_dat_store_set_enabled(tmp_path: Path) -> None:
     assert controller.get("dats") is True
 
 
+def test_set_show_battery_show_clock_and_idle_timeout_apply_live_and_persist(
+    tmp_path: Path,
+) -> None:
+    controller, ui, sink, path = _make_controller(tmp_path)
+    controller.set("show_battery", True)
+    controller.set("show_clock", True)
+    controller.set("idle_timeout", 600)
+    assert ui.show_battery_calls == [True]
+    assert ui.show_clock_calls == [True]
+    assert ui.idle_timeout_calls == [600]
+    assert controller.get("show_battery") is True
+    assert controller.get("show_clock") is True
+    assert controller.get("idle_timeout") == 600
+    payload = _payload(path)
+    assert payload["show_battery"] is True
+    assert payload["show_clock"] is True
+    assert payload["idle_timeout"] == 600
+    assert sink
+
+    controller.set("show_battery", False)
+    controller.set("show_clock", False)
+    controller.set("idle_timeout", 0)
+    assert ui.show_battery_calls == [True, False]
+    assert ui.show_clock_calls == [True, False]
+    assert ui.idle_timeout_calls == [600, 0]
+    payload = _payload(path)
+    assert payload["show_battery"] is False
+    assert payload["show_clock"] is False
+    assert payload["idle_timeout"] == 0
+
+
+def test_apply_initial_sets_theme_chips_and_idle_timeout(tmp_path: Path) -> None:
+    stored = Settings(
+        theme="matrix",
+        show_battery=True,
+        show_clock=True,
+        idle_timeout=60,
+    )
+    controller, ui, _sink, _path = _make_controller(tmp_path, settings=stored)
+    controller.apply_initial()
+    assert ui.themes == ["matrix"]
+    assert ui.show_battery_calls == [True]
+    assert ui.show_clock_calls == [True]
+    assert ui.idle_timeout_calls == [60]
+
+    default, ui2, _sink2, _path2 = _make_controller(tmp_path)
+    default.apply_initial()
+    assert ui2.themes == [DEFAULT_THEME]
+    assert ui2.show_battery_calls == [False]
+    assert ui2.show_clock_calls == [False]
+    assert ui2.idle_timeout_calls == [DEFAULT_IDLE_TIMEOUT]
+
+
+def test_new_effects_tolerate_a_ui_without_the_methods(tmp_path: Path) -> None:
+    class MinimalUI:
+        def __init__(self) -> None:
+            self.translator = i18n.Translator("en")
+
+    ui = MinimalUI()
+    controller = SettingsController(
+        file_cfg=_base_config(),
+        cli_overrides=ConfigOverrides(),
+        settings=Settings(),
+        settings_path=tmp_path / "settings.json",
+        translator=ui.translator,
+        ui=ui,
+        cfg_sink=lambda _cfg: None,
+    )
+    controller.set("theme", "matrix")
+    controller.set("show_battery", True)
+    controller.set("show_clock", True)
+    controller.set("idle_timeout", 60)
+    controller.apply_initial()
+    assert controller.get("theme") == "matrix"
+    assert controller.get("show_battery") is True
+    assert controller.get("idle_timeout") == 60
+
+
 def test_set_rejects_invalid_values(tmp_path: Path) -> None:
     controller, ui, sink, path = _make_controller(tmp_path)
     for key, value in (
@@ -460,12 +625,22 @@ def test_set_rejects_invalid_values(tmp_path: Path) -> None:
         ("dats", 1),
         ("large_file_mb", 0),
         ("region", "US\ud800"),
+        ("show_battery", 1),
+        ("show_battery", "true"),
+        ("show_clock", "yes"),
+        ("idle_timeout", True),
+        ("idle_timeout", 30),
+        ("idle_timeout", "300"),
+        ("idle_timeout", 450),
     ):
         with pytest.raises(ValueError):
             controller.set(key, value)
     assert ui.themes == []
     assert ui.languages == []
     assert ui.predictors == []
+    assert ui.show_battery_calls == []
+    assert ui.show_clock_calls == []
+    assert ui.idle_timeout_calls == []
     assert sink == []
     assert not path.exists()
     assert list(tmp_path.iterdir()) == []
@@ -569,11 +744,17 @@ def test_restore_defaults_clears_the_file_and_reapplies_every_effect(
     controller.set("predictor", False)
     controller.set("dats", False)
     controller.set("large_file_mb", 2048)
+    controller.set("show_battery", True)
+    controller.set("show_clock", True)
+    controller.set("idle_timeout", 600)
     assert path.exists()
 
     ui.themes.clear()
     ui.languages.clear()
     ui.predictors.clear()
+    ui.show_battery_calls.clear()
+    ui.show_clock_calls.clear()
+    ui.idle_timeout_calls.clear()
     store.calls.clear()
     sink.clear()
 
@@ -587,10 +768,16 @@ def test_restore_defaults_clears_the_file_and_reapplies_every_effect(
     assert controller.get("predictor") is True
     assert controller.get("dats") is True
     assert controller.get("large_file_mb") == 1024
+    assert controller.get("show_battery") is False
+    assert controller.get("show_clock") is False
+    assert controller.get("idle_timeout") == DEFAULT_IDLE_TIMEOUT
     assert ui.themes == [DEFAULT_THEME]
     assert ui.languages == ["auto"]
     assert len(built) == 1
     assert ui.predictors == [built[0]]
+    assert ui.show_battery_calls == [False]
+    assert ui.show_clock_calls == [False]
+    assert ui.idle_timeout_calls == [DEFAULT_IDLE_TIMEOUT]
     assert store.calls == [True]
     assert sink == [
         apply_overrides(apply_settings(_base_config(), Settings()), ConfigOverrides())
@@ -599,20 +786,17 @@ def test_restore_defaults_clears_the_file_and_reapplies_every_effect(
 
 def test_unknown_keys_and_actions_are_rejected(tmp_path: Path) -> None:
     controller, _ui, sink, path = _make_controller(tmp_path)
-    assert controller.get("restore_defaults") is None
-    assert controller.choices("restore_defaults") == []
+    for action in SettingsController.ACTION_KEYS:
+        assert controller.get(action) is None
+        assert controller.choices(action) == []
     with pytest.raises(KeyError):
-        controller.get("show_battery")
+        controller.get("unknown_row")
     with pytest.raises(KeyError):
-        controller.choices("show_battery")
+        controller.choices("unknown_row")
     with pytest.raises(ValueError):
-        controller.set("show_battery", True)
+        controller.set("unknown_row", True)
     with pytest.raises(ValueError):
         controller.set("restore_defaults", True)
-    with pytest.raises(ValueError):
-        controller.set("unknown_row", 1)
-    with pytest.raises(ValueError):
-        controller.perform("diagnostics")
     with pytest.raises(ValueError):
         controller.perform("unknown_action")
     assert sink == []
@@ -631,6 +815,9 @@ def test_accepted_values_survive_the_store_round_trip(tmp_path: Path) -> None:
         "predictor": [True, False],
         "dats": [True, False],
         "large_file_mb": [1, 300, *LARGE_FILE_CHOICES],
+        "show_battery": [True, False],
+        "show_clock": [True, False],
+        "idle_timeout": list(IDLE_TIMEOUTS),
     }
     fields_by_key = {"region": "preferred_region", "dats": "dats_enabled"}
     for key, values in accepted.items():
@@ -639,3 +826,327 @@ def test_accepted_values_survive_the_store_round_trip(tmp_path: Path) -> None:
             loaded, warnings = load_settings(path)
             assert warnings == []
             assert getattr(loaded, fields_by_key.get(key, key)) == value
+
+
+def test_clear_actions_call_the_state_store_and_report_done(tmp_path: Path) -> None:
+    store = FakeStateStore()
+    controller, _ui, _sink, _path = _make_controller(tmp_path, state_store=store)
+    controller.perform("clear_history")
+    assert store.calls == ["history"]
+    assert controller.last_action_key == "settings.done_clear_history"
+    assert controller.last_action_params == {}
+
+    controller.perform("clear_lexicon")
+    assert store.calls == ["history", "lexicon"]
+    assert controller.last_action_key == "settings.done_clear_lexicon"
+    assert controller.last_action_params == {}
+
+
+def test_clear_actions_without_state_store_report_status_error(tmp_path: Path) -> None:
+    controller, _ui, _sink, _path = _make_controller(tmp_path)
+    controller.perform("clear_history")
+    assert controller.last_action_key == "settings.status_error"
+    assert controller.last_action_params == {}
+    controller.perform("clear_lexicon")
+    assert controller.last_action_key == "settings.status_error"
+
+    class BrokenStore:
+        def clear_history(self) -> None:
+            raise OSError("disk full")
+
+    broken, _ui2, _sink2, _path2 = _make_controller(
+        tmp_path, state_store=BrokenStore()
+    )
+    broken.perform("clear_history")
+    assert broken.last_action_key == "settings.status_error"
+
+    empty, _ui3, _sink3, _path3 = _make_controller(
+        tmp_path, state_store=object()
+    )
+    empty.perform("clear_lexicon")
+    assert empty.last_action_key == "settings.status_error"
+
+
+def test_discard_partials_action_uses_the_configured_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Path] = []
+
+    def fake_discard(temp_dir: Any) -> int:
+        seen.append(Path(temp_dir))
+        return 2
+
+    monkeypatch.setattr(
+        settings_controller_module, "discard_partial_downloads", fake_discard
+    )
+    custom = tmp_path / "custom-tmp"
+    controller, _ui, _sink, _path = _make_controller(tmp_path, temp_dir=custom)
+    controller.perform("discard_partials")
+    assert seen == [custom]
+    assert controller.last_action_key == "settings.done_discard"
+    assert controller.last_action_params == {}
+
+    default, _ui2, _sink2, _path2 = _make_controller(tmp_path)
+    default.perform("discard_partials")
+    assert seen[-1] == _base_config().paths.effective_temp_dir
+
+    def boom(temp_dir: Any) -> int:
+        raise OSError("cannot remove")
+
+    monkeypatch.setattr(
+        settings_controller_module, "discard_partial_downloads", boom
+    )
+    default.perform("discard_partials")
+    assert default.last_action_key == "settings.status_error"
+    assert default.last_action_params == {}
+
+
+def test_discard_partials_removes_partial_files(tmp_path: Path) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    (temp_dir / "a.part").write_bytes(b"partial")
+    (temp_dir / "a.meta").write_text("meta", encoding="utf-8")
+    (temp_dir / "keep.txt").write_text("keep", encoding="utf-8")
+    controller, _ui, _sink, _path = _make_controller(tmp_path, temp_dir=temp_dir)
+    controller.perform("discard_partials")
+    assert sorted(item.name for item in temp_dir.iterdir()) == ["keep.txt"]
+    assert controller.last_action_key == "settings.done_discard"
+
+
+def test_export_report_uses_report_writer_and_reports_the_file(tmp_path: Path) -> None:
+    report = tmp_path / "diagnostics-20261222T000000Z.txt"
+    events: list[Any] = []
+
+    def writer(cancel: Any) -> Path:
+        events.append(cancel)
+        return report
+
+    controller, _ui, _sink, _path = _make_controller(
+        tmp_path, report_writer=writer
+    )
+    assert controller.report_writer is writer
+    assert controller.diagnostics_runner is None
+    controller.perform("export_report")
+    assert len(events) == 1
+    assert isinstance(events[0], threading.Event)
+    assert controller.last_action_key == "settings.done_report"
+    assert controller.last_action_params == {"file": report.name}
+    with pytest.raises(AttributeError):
+        controller.report_writer = None
+
+
+def test_export_report_failure_sets_error_report_without_raising(
+    tmp_path: Path,
+) -> None:
+    def writer(cancel: Any) -> Path:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    controller, _ui, _sink, _path = _make_controller(
+        tmp_path, report_writer=writer
+    )
+    controller.perform("export_report")
+    assert controller.last_action_key == "settings.error_report"
+    assert controller.last_action_params == {}
+
+    def broken_writer(cancel: Any) -> Path:
+        raise RuntimeError("boom")
+
+    other, _ui2, _sink2, _path2 = _make_controller(
+        tmp_path, report_writer=broken_writer
+    )
+    other.perform("export_report")
+    assert other.last_action_key == "settings.error_report"
+    assert other.last_action_params == {}
+
+
+def test_export_report_without_writer_runs_diagnostics_and_writes_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import core.diagnostics as diagnostics_module
+
+    rows = [("ok", "Python version", "3.12.1")]
+    captured: dict[str, Any] = {}
+
+    def fake_run(
+        cfg: Any, translator: Any, **kwargs: Any
+    ) -> list[tuple[str, str, str]]:
+        captured["run"] = (cfg, kwargs)
+        return rows
+
+    def fake_write(
+        path: Any, cfg: Any, translator: Any, passed_rows: Any
+    ) -> Path:
+        target = Path(path)
+        target.write_text("report\n", encoding="utf-8")
+        captured["write"] = (target, passed_rows)
+        return target
+
+    monkeypatch.setattr(diagnostics_module, "run_diagnostics", fake_run)
+    monkeypatch.setattr(diagnostics_module, "write_report", fake_write)
+    controller, _ui, _sink, settings_path = _make_controller(tmp_path)
+    controller.perform("export_report")
+    target, passed_rows = captured["write"]
+    assert target.parent == settings_path.parent
+    assert re.fullmatch(r"diagnostics-\d{8}T\d{6}Z\.txt", target.name)
+    assert passed_rows == rows
+    assert captured["run"][0] == controller.cfg
+    assert isinstance(captured["run"][1].get("cancel"), threading.Event)
+    assert controller.last_action_key == "settings.done_report"
+    assert controller.last_action_params == {"file": target.name}
+
+
+def test_export_report_without_writer_reports_io_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import core.diagnostics as diagnostics_module
+
+    def fake_run(
+        cfg: Any, translator: Any, **kwargs: Any
+    ) -> list[tuple[str, str, str]]:
+        return []
+
+    def fake_write(
+        path: Any, cfg: Any, translator: Any, passed_rows: Any
+    ) -> Path:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(diagnostics_module, "run_diagnostics", fake_run)
+    monkeypatch.setattr(diagnostics_module, "write_report", fake_write)
+    controller, _ui, _sink, _path = _make_controller(tmp_path)
+    controller.perform("export_report")
+    assert controller.last_action_key == "settings.error_report"
+    assert controller.last_action_params == {}
+
+
+def test_diagnostics_action_runs_runner_and_shows_rows(tmp_path: Path) -> None:
+    rows = [("warn", "Battery", "not available")]
+    events: list[Any] = []
+
+    def runner(cancel: Any) -> list[tuple[str, str, str]]:
+        events.append(cancel)
+        return rows
+
+    controller, ui, _sink, _path = _make_controller(
+        tmp_path, diagnostics_runner=runner
+    )
+    assert controller.diagnostics_runner is runner
+    controller.perform("diagnostics")
+    assert len(events) == 1
+    assert isinstance(events[0], threading.Event)
+    assert ui.diagnostics_calls == [rows]
+    assert controller.last_action_key == ""
+    assert controller.last_action_params == {}
+    with pytest.raises(AttributeError):
+        controller.diagnostics_runner = None
+
+
+def test_diagnostics_action_falls_back_to_core_runner_and_reports_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import core.diagnostics as diagnostics_module
+
+    rows = [("ok", "Python version", "3.12.1")]
+    calls: list[dict[str, Any]] = []
+
+    def fake_run(
+        cfg: Any, translator: Any, **kwargs: Any
+    ) -> list[tuple[str, str, str]]:
+        calls.append(kwargs)
+        return rows
+
+    monkeypatch.setattr(diagnostics_module, "run_diagnostics", fake_run)
+    controller, ui, _sink, _path = _make_controller(tmp_path)
+    controller.perform("diagnostics")
+    assert ui.diagnostics_calls == [rows]
+    assert controller.last_action_key == ""
+    assert isinstance(calls[0].get("cancel"), threading.Event)
+
+    def bad_runner(cancel: Any) -> list[tuple[str, str, str]]:
+        raise RuntimeError("boom")
+
+    other, ui2, _sink2, _path2 = _make_controller(
+        tmp_path, diagnostics_runner=bad_runner
+    )
+    other.perform("diagnostics")
+    assert other.last_action_key == "settings.status_error"
+    assert other.last_action_params == {}
+    assert ui2.diagnostics_calls == []
+
+
+def test_diagnostics_action_tolerates_a_ui_without_show_diagnostics(
+    tmp_path: Path,
+) -> None:
+    class MinimalUI:
+        pass
+
+    ui = MinimalUI()
+    seen: list[Any] = []
+    controller = SettingsController(
+        file_cfg=_base_config(),
+        cli_overrides=ConfigOverrides(),
+        settings=Settings(),
+        settings_path=tmp_path / "settings.json",
+        translator=i18n.Translator("en"),
+        ui=ui,
+        cfg_sink=lambda _cfg: None,
+        diagnostics_runner=lambda event: seen.append(event) or [],
+    )
+    controller.perform("diagnostics")
+    assert len(seen) == 1
+    assert controller.last_action_key == ""
+
+
+def test_perform_resets_last_action_fields_at_start(tmp_path: Path) -> None:
+    report = tmp_path / "diagnostics-test.txt"
+    controller, _ui, _sink, _path = _make_controller(
+        tmp_path,
+        state_store=FakeStateStore(),
+        report_writer=lambda event: report,
+        diagnostics_runner=lambda event: [],
+    )
+    controller.perform("export_report")
+    assert controller.last_action_params == {"file": report.name}
+    controller.perform("clear_history")
+    assert controller.last_action_key == "settings.done_clear_history"
+    assert controller.last_action_params == {}
+    controller.perform("diagnostics")
+    assert controller.last_action_key == ""
+    assert controller.last_action_params == {}
+
+
+def test_read_only_refuses_every_action_without_running_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FakeStateStore()
+    calls: list[str] = []
+
+    def writer(cancel: Any) -> Path:
+        calls.append("writer")
+        return tmp_path / "report.txt"
+
+    def runner(cancel: Any) -> list[Any]:
+        calls.append("runner")
+        return []
+
+    discarded: list[Any] = []
+    monkeypatch.setattr(
+        settings_controller_module,
+        "discard_partial_downloads",
+        lambda temp_dir: discarded.append(temp_dir),
+    )
+    controller, _ui, _sink, path = _make_controller(
+        tmp_path,
+        read_only=True,
+        state_store=store,
+        report_writer=writer,
+        diagnostics_runner=runner,
+    )
+    for action in SettingsController.ACTION_KEYS:
+        with pytest.raises(SettingsReadOnlyError):
+            controller.perform(action)
+    assert store.calls == []
+    assert calls == []
+    assert discarded == []
+    assert controller.last_action_key == ""
+    assert controller.last_action_params == {}
+    assert not path.exists()
