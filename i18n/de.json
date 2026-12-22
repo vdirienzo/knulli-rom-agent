@@ -136,7 +136,7 @@
       "storage": "Der Speicherplatz auf der Konsole ist begrenzt; vor dem Herunterladen /space prüfen.",
       "language": "/language ändert die Schnittstelle, ohne die Antwortsprache des Agenten zu ändern.",
       "clear": "/clear leert die Sitzung; Downloadverlauf und gelerntes Lexikon bleiben erhalten.",
-      "exit": "Zum Beenden /exit oder die Registerkarte Beenden der Bildschirmtastatur (App beenden) verwenden; dadurch wird die App geschlossen und das Terminal wiederhergestellt.",
+      "exit": "Zum Beenden /exit oder die Ebene „Beenden“ der Bildschirmtastatur (App beenden) verwenden; dadurch wird die App geschlossen und das Terminal wiederhergestellt.",
       "confirm": "Jeder Download erfordert eine ausdrückliche Bestätigung; das Modell kann nicht für den Benutzer bestätigen.",
       "maintenance": "Befehle laufen lokal ohne Modell oder Netzwerk."
     }
@@ -270,7 +270,7 @@
     "close": "Tastatur schließen",
     "quit": "App beenden",
     "cancel": "Abbrechen",
-    "recent_none": "Keine letzten Downloads",
+    "recent_none": "Noch keine Downloads",
     "recent_header": "Letzte Downloads",
     "commands_header": "Befehle",
     "help": "D-pad: bewegen  Start: wählen  Select: Ebene  Ost (A): löschen  Nord (X): Leerzeichen  Esc: schließen",
@@ -372,7 +372,7 @@
     "disk": "Speicher {percent}",
     "you": "Du",
     "ready_title": "Welches Spiel wird gesucht?",
-    "ready_body": "Spieltitel eingeben und Start drücken. Standardmäßig auf allen Konsolen suchen oder Auto bzw. ein System wählen. Ein direkter Link kann ebenfalls eingefügt werden.",
+    "ready_body": "Spieltitel eingeben und Start drücken. Standardmäßig auf allen Konsolen suchen oder Auto oder ein System wählen. Ein direkter Link kann ebenfalls eingefügt werden.",
     "placeholder": "Spieltitel eingeben...",
     "input_label": "Spieltitel",
     "home": {
@@ -441,7 +441,7 @@
     "help": {
       "overview": "Spieltitel mit der Bildschirmtastatur eingeben und Start drücken: Die App durchsucht Internet Archive, zeigt Kandidaten und fragt vor dem Speichern einer ROM nach Bestätigung. Das System nur dann im Auswahlmenü wählen, wenn Auto es nicht erkennt.",
       "controls_title": "Bildschirmsteuerung",
-      "line_prompt": "Start: D-pad bewegt zwischen Suchfeld, Systemauswahl und Aktionen; A bearbeitet, Start sucht, Select öffnet die Systemauswahl und Y wechselt die Tastaturebene.",
+      "line_prompt": "Hauptansicht: D-pad bewegt zwischen Suchfeld, Systemauswahl und Aktionen; A bearbeitet oder aktiviert, Start sucht, Select öffnet die Systemauswahl und Y wechselt die Tastaturebene.",
       "line_keyboard": "Tastatur: D-pad bewegt, A tippt die markierte Taste, B löscht, X fügt ein Leerzeichen ein, Y wechselt die Ebene, Start sendet und Select springt zu den Befehlen.",
       "line_selection": "Kandidaten: D-pad hoch/runter bewegt die Auswahl, A wählt sie und B geht zurück. Das rechte Feld zeigt das System der gewählten ROM.",
       "line_confirm": "Bestätigung: A bestätigt den Download und B bricht ab. Jeder Download erfordert eine ausdrückliche Bestätigung.",
