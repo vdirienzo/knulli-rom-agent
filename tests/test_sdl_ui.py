@@ -501,7 +501,8 @@ def test_system_dropdown_common_all_select_and_auto() -> None:
     assert ui.system_dropdown_open is True
     assert ui.system_dropdown_mode == "common"
     labels = [item["label"] for item in ui.system_dropdown_items]
-    assert labels[0] == ui.translator.t("canvas.home.system_auto_hint")
+    assert labels[0] == ui.translator.t("canvas.home.system_all_consoles")
+    assert labels[1] == ui.translator.t("canvas.home.system_auto_hint")
     assert "FBNeo" in labels and "MAME" in labels and "SNES" in labels
     assert labels[-1] == ui.translator.t("canvas.home.system_all")
     rendered = "\n".join(render(ui))
@@ -522,12 +523,12 @@ def test_system_dropdown_common_all_select_and_auto() -> None:
 
     ui.handle_action("select")
     assert ui.system_dropdown_index == fbneo_index
-    all_index = len(ui.system_dropdown_items) - 1
-    for _ in range(all_index - fbneo_index):
+    catalog_index = len(ui.system_dropdown_items) - 1
+    for _ in range(catalog_index - fbneo_index):
         ui.handle_action("down")
     ui.handle_action("east")
     assert ui.system_dropdown_open is True
-    assert ui.system_dropdown_mode == "all"
+    assert ui.system_dropdown_mode == "catalog"
     assert len(ui.system_dropdown_items) > 100
     assert all(item["kind"] == "system" for item in ui.system_dropdown_items)
     ui.handle_action("next_view")
@@ -548,6 +549,8 @@ def test_system_dropdown_common_all_select_and_auto() -> None:
     ui.system_dropdown_index = auto_index
     ui.handle_action("east")
     assert ui.selected_system is None
+    assert ui.search_all_systems is False
+    assert ui.system_scope() == "auto"
     assert ui.system_dropdown_open is False
 
 
@@ -597,6 +600,7 @@ def test_home_history_and_exit_actions() -> None:
 def test_run_prompt_selects_manual_system_from_dropdown_before_submit() -> None:
     actions = [f"char:{char}" for char in "1943"] + [
         "select",
+        "down",
         "down",
         "east",
         "start",
@@ -688,6 +692,17 @@ def test_selection_cancel_quit_and_spanish_labels() -> None:
     assert "Este" not in texts and "Sur" not in texts
     assert "N64" in joined and "Nintendo 64" in joined
     assert "Sistema" in joined
+    assert "N64 · 1 de 1" in joined
+
+
+def test_selection_spanish_subtitle_for_single_system() -> None:
+    ui = make_ui(lang="es")
+    options = [
+        Option(index=index, title=f"Juego {index}", region="USA", system="snes")
+        for index in range(1, 4)
+    ]
+    ui.open_selection(options, "Candidatos")
+    joined = "\n".join(render(ui))
     assert "Elegí la versión que querés descargar." in joined
 
 
@@ -1563,7 +1578,7 @@ def test_run_app_sdl_end_to_end_candidate_selection_and_confirm(
     ui = instances[0]
     assert backend.queue == deque()
     assert provider.calls and provider.calls[0][0] == "Super Mario World"
-    assert provider.calls[0][1] == "snes"
+    assert provider.calls[0][1] is None
     assert client.calls == []
     assert ui.transcript and ui.transcript[0] == ("user", query)
     texts = " ".join("\n".join(ui.canvas.texts).split())
@@ -1702,11 +1717,11 @@ def test_run_app_sdl_title_only_1943_auto_without_llm(
     assert list(tmp_path.iterdir()) == []
     assert backend.queue == deque()
     assert provider.calls and provider.calls[0][0] == "1943"
-    assert provider.calls[0][1] == "fbneo"
+    assert provider.calls[0][1] is None
     assert client.calls == []
     assert ui.transcript[0] == ("user", "1943")
     assert any(
-        kind == "agent" and "Searching 1943 (fbneo)" in text
+        kind == "agent" and "Searching 1943 across all consoles..." in text
         for kind, text in ui.transcript
     )
     dry_run = [
@@ -1725,6 +1740,9 @@ def test_run_app_sdl_ambiguous_title_opens_system_dropdown(
     )
     client = FakeClient([])
     actions = [f"char:{char}" for char in "Tetris"] + [
+        "select",
+        "down",
+        "east",
         "start",
         "east",
         "east",
@@ -1740,6 +1758,7 @@ def test_run_app_sdl_ambiguous_title_opens_system_dropdown(
     assert provider.calls and provider.calls[0][0] == "Tetris"
     assert provider.calls[0][1] == "nes"
     assert ui.selected_system is None
+    assert ui.search_all_systems is False
     assert client.calls == []
     assert "Choose system" in "\n".join(ui.canvas.texts)
     assert "NES" in "\n".join(ui.canvas.texts)
@@ -1754,6 +1773,7 @@ def test_run_app_sdl_manual_system_dropdown_overrides_auto(
     client = FakeClient([])
     actions = [f"char:{char}" for char in "1943"] + [
         "select",
+        "down",
         "down",
         "down",
         "east",
@@ -1786,6 +1806,7 @@ def test_run_app_sdl_pasted_url_uses_selected_system_dry_run(
         "down",
         "down",
         "down",
+        "down",
         "east",
         "start",
         "east",
@@ -1800,5 +1821,270 @@ def test_run_app_sdl_pasted_url_uses_selected_system_dry_run(
     assert provider.calls == []
     assert client.calls == []
     assert ui.selected_system == "snes"
+    dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
+    assert dry_run and "/snes/" in dry_run[0]
+
+
+# ----------------------------------------------------------------------
+# All-consoles search scope and grouped candidate rendering
+# ----------------------------------------------------------------------
+
+
+def test_system_scope_defaults_to_all_consoles_and_switches_modes() -> None:
+    ui = make_ui(lang="es")
+    assert ui.search_all_systems is True
+    assert ui.system_scope() == "all"
+    assert ui.system_choice_label() == ui.translator.t(
+        "canvas.home.system_all_consoles"
+    )
+
+    ui.handle_action("select")
+    assert ui.system_dropdown_open is True
+    kinds = [item["kind"] for item in ui.system_dropdown_items]
+    assert kinds[0] == "search_all"
+    assert kinds[1] == "auto"
+    assert kinds[-1] == "catalog"
+    assert ui.system_dropdown_items[0]["label"] == ui.translator.t(
+        "canvas.home.system_all_consoles"
+    )
+    assert ui.system_dropdown_items[-1]["label"] == ui.translator.t(
+        "canvas.home.system_all"
+    )
+
+    auto_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item["kind"] == "auto"
+    )
+    ui.system_dropdown_index = auto_index
+    ui.handle_action("east")
+    assert ui.system_dropdown_open is False
+    assert ui.selected_system is None
+    assert ui.search_all_systems is False
+    assert ui.system_scope() == "auto"
+    assert ui.system_choice_label() == ui.translator.t("canvas.home.system_auto")
+
+    ui.handle_action("select")
+    fbneo_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item.get("value") == "fbneo"
+    )
+    ui.system_dropdown_index = fbneo_index
+    ui.handle_action("east")
+    assert ui.selected_system == "fbneo"
+    assert ui.system_scope() == "manual"
+    assert ui.system_choice_label() == "FBNeo"
+
+    ui.handle_action("select")
+    all_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item["kind"] == "search_all"
+    )
+    ui.system_dropdown_index = all_index
+    ui.handle_action("east")
+    assert ui.selected_system is None
+    assert ui.search_all_systems is True
+    assert ui.system_scope() == "all"
+
+    ui.selected_system = "snes"
+    ui.search_all_systems = False
+    ui.reset_session()
+    assert ui.selected_system is None
+    assert ui.search_all_systems is True
+    assert ui.system_scope() == "all"
+
+
+def test_system_dropdown_catalog_mode_back_returns_to_common() -> None:
+    ui = make_ui(lang="en")
+    ui.handle_action("select")
+    catalog_index = next(
+        index
+        for index, item in enumerate(ui.system_dropdown_items)
+        if item["kind"] == "catalog"
+    )
+    ui.system_dropdown_index = catalog_index
+    ui.handle_action("east")
+    assert ui.system_dropdown_open is True
+    assert ui.system_dropdown_mode == "catalog"
+    assert len(ui.system_dropdown_items) > 100
+    ui.handle_action("south")
+    assert ui.system_dropdown_mode == "common"
+    assert ui.system_dropdown_open is True
+    ui.handle_action("south")
+    assert ui.system_dropdown_open is False
+
+
+def test_group_options_by_system_only_marks_mixed_results() -> None:
+    from core.app import _group_options_by_system
+
+    single = [Option(index=1, title="A", system="snes"), Option(index=2, title="B", system="snes")]
+    assert all(option.group == "" for option in _group_options_by_system(single))
+
+    mixed = [
+        Option(index=1, title="A", system="snes"),
+        Option(index=2, title="B", system="snes"),
+        Option(index=3, title="C", system="c64"),
+    ]
+    grouped = _group_options_by_system(mixed)
+    assert [(option.index, option.group) for option in grouped] == [
+        (1, "snes"),
+        (2, "snes"),
+        (3, "c64"),
+    ]
+
+
+def test_grouped_selection_renders_sticky_rail_and_card_system_prefix() -> None:
+    ui = make_ui(lang="en")
+    options = [
+        Option(
+            index=1,
+            title="Alpha (USA)",
+            region="USA",
+            size_bytes=1024,
+            source="archive_org",
+            filename="alpha.sfc",
+            system="snes",
+            group="snes",
+        ),
+        Option(
+            index=2,
+            title="Beta (USA)",
+            region="USA",
+            size_bytes=2048,
+            source="archive_org",
+            filename="beta.sfc",
+            system="snes",
+            group="snes",
+        ),
+        Option(
+            index=3,
+            title="Gamma (USA)",
+            region="USA",
+            size_bytes=1024,
+            source="archive_org",
+            filename="gamma.d64",
+            system="c64",
+            group="c64",
+        ),
+        Option(
+            index=4,
+            title="Delta (USA)",
+            region="USA",
+            size_bytes=2048,
+            source="archive_org",
+            filename="delta.d64",
+            system="c64",
+            group="c64",
+        ),
+    ]
+    ui.open_selection(options, "Candidates")
+    ui.selection_index = 2
+    joined = "\n".join(render(ui))
+    assert "C64 · 1 of 2" in joined
+    assert "C64" in joined
+    assert "Gamma (USA)" in joined
+    assert ui.translator.t("canvas.selection.subtitle") not in joined
+
+
+def test_grouped_selection_with_single_group_keeps_plain_layout() -> None:
+    ui = make_ui(lang="en")
+    options = [
+        Option(index=1, title="Alpha", region="USA", system="snes"),
+        Option(index=2, title="Beta", region="USA", system="snes"),
+    ]
+    ui.open_selection(options, "Candidates")
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("canvas.selection.subtitle") in joined
+    assert "· 1 of 2" not in joined
+
+
+def test_run_app_sdl_default_all_consoles_search_groups_results(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider(
+        [
+            _candidate(1, "snes", "Super Mario World (USA)", "smw.sfc", "sfc"),
+            _candidate(2, "c64", "Super Mario World (Europe)", "smw.d64", "d64"),
+        ]
+    )
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "Super Mario"] + [
+        "start",
+        "south",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert provider.calls and provider.calls[0][0] == "Super Mario"
+    assert provider.calls[0][1] is None
+    assert ui.search_all_systems is True
+    assert {option.group for option in ui.selection_options} == {"snes", "c64"}
+    dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
+    assert dry_run == []
+
+
+def test_run_app_sdl_auto_scope_searches_single_system(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider([_candidate(1, "fbneo", "1943 (World)", "1943.zip", "zip")])
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "1943"] + [
+        "select",
+        "down",
+        "east",
+        "start",
+        "south",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert provider.calls and provider.calls[0][1] == "fbneo"
+    assert ui.selected_system is None
+    assert ui.search_all_systems is False
+
+
+def test_run_app_sdl_manual_dropdown_overrides_default_all(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider([_candidate(1, "mame", "1943 (World)", "1943.zip", "zip")])
+    client = FakeClient([])
+    actions = [f"char:{char}" for char in "1943"] + [
+        "select",
+        "down",
+        "down",
+        "down",
+        "east",
+        "start",
+        "south",
+        "quit",
+    ]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert provider.calls and provider.calls[0][1] == "mame"
+    assert ui.selected_system == "mame"
+
+
+def test_run_app_sdl_url_under_all_scope_uses_detected_system(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    provider = FakeProvider([])
+    client = FakeClient([])
+    url = "https://archive.org/download/a/game.sfc"
+    actions = [f"char:{char}" for char in url] + ["start", "east", "quit"]
+    code, ui, backend = _run_sdl_app_for_test(
+        tmp_path, monkeypatch, actions, provider=provider, client=client
+    )
+    assert code == 0, capsys.readouterr().err
+    assert provider.calls == []
+    assert ui.selected_system is None
+    assert ui.search_all_systems is True
     dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
     assert dry_run and "/snes/" in dry_run[0]

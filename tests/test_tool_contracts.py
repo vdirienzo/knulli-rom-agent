@@ -16,6 +16,7 @@ from core.models import (
     DownloadRecord,
     DownloadResult,
     ProvenanceRegistry,
+    SearchGroup,
     SearchResult,
     ToolContext,
 )
@@ -260,6 +261,91 @@ def test_search_roms_pending_and_cancel(tmp_path: Path, monkeypatch) -> None:
     response = registry["search_roms"](query="mario")
     assert response == {"error": "cancelled", "hint": "The search was cancelled. Ask the user what to do next."}
     assert len(ctx.provenance.get_pending()) == 2
+
+
+def test_search_roms_all_systems_handler_groups_and_limits(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import tools.search as search_module
+
+    ctx, registry, _ = _setup(tmp_path)
+    snes = _candidate(1, system="snes", title="Game (USA)", filename="Game (USA).sfc")
+    c64 = _candidate(
+        2,
+        system="c64",
+        title="Game (Europe)",
+        filename="Game (Europe).d64",
+        url="https://archive.org/download/item-2/Game%20%28Europe%29.d64",
+    )
+    c64.format = "d64"
+    result = SearchResult(
+        query="game",
+        system=None,
+        region=None,
+        provider="archive_org",
+        candidates=[snes, c64],
+        total_found=2,
+        warnings=[],
+        groups=[
+            SearchGroup(system="snes", candidates=[snes], total_found=1),
+            SearchGroup(system="c64", candidates=[c64], total_found=1),
+        ],
+    )
+    calls: dict[str, object] = {}
+
+    def grouped_search(
+        query,
+        system,
+        region,
+        cfg,
+        systems,
+        provider=None,
+        *,
+        max_results=None,
+        cancel=None,
+        dat_store=None,
+        progress=None,
+        all_systems=False,
+    ):
+        calls.update(
+            query=query,
+            system=system,
+            max_results=max_results,
+            all_systems=all_systems,
+        )
+        return result
+
+    monkeypatch.setattr(search_module, "search_roms", grouped_search)
+    response = registry["search_roms"](
+        query="game", system=None, all_systems=True
+    )
+    assert calls == {
+        "query": "game",
+        "system": None,
+        "max_results": ctx.cfg.ui.max_results,
+        "all_systems": True,
+    }
+    assert response["all_systems"] is True
+    assert response["system"] is None
+    assert response["groups"] == [
+        {"system": "snes", "count": 1, "total_found": 1},
+        {"system": "c64", "count": 1, "total_found": 1},
+    ]
+    assert [candidate["system"] for candidate in response["candidates"]] == [
+        "snes",
+        "c64",
+    ]
+    assert all("url" not in candidate for candidate in response["candidates"])
+    pending = registry["get_pending_candidates"]()
+    assert [candidate["system"] for candidate in pending["candidates"]] == [
+        "snes",
+        "c64",
+    ]
+
+    invalid = registry["search_roms"](
+        query="game", system="snes", all_systems=True
+    )
+    assert invalid["error"] == "invalid_arguments"
 
 
 def test_search_roms_handler_keeps_legacy_search_signature_compatible(tmp_path: Path, monkeypatch) -> None:

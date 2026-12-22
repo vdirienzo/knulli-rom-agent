@@ -97,14 +97,26 @@ _SHORT_SYSTEM_LABELS = {
     "nes": "NES",
     "snes": "SNES",
     "gb": "Game Boy",
+    "gbc": "GBC",
     "gba": "GBA",
     "n64": "N64",
+    "nds": "NDS",
     "megadrive": "Mega Drive",
+    "mastersystem": "Master System",
+    "gamegear": "Game Gear",
     "segacd": "Sega CD",
+    "saturn": "Saturn",
     "dreamcast": "Dreamcast",
     "psx": "PlayStation",
     "psp": "PSP",
     "neogeo": "Neo Geo",
+    "pcengine": "PC Engine",
+    "c64": "C64",
+    "amiga500": "Amiga 500",
+    "amiga1200": "Amiga 1200",
+    "dos": "DOS",
+    "zxspectrum": "ZX Spectrum",
+    "atari2600": "Atari 2600",
 }
 
 
@@ -1114,11 +1126,14 @@ def _draw_home_search_deck(
             choice_label = str(choice_getter())
         else:
             selected = getattr(ui, "selected_system", None)
-            choice_label = (
-                system_short_name(selected)
-                if selected
-                else str(translator.t("canvas.home.system_auto"))
-            )
+            if selected:
+                choice_label = system_short_name(selected)
+            elif bool(getattr(ui, "search_all_systems", False)):
+                choice_label = str(
+                    translator.t("canvas.home.system_all_consoles")
+                )
+            else:
+                choice_label = str(translator.t("canvas.home.system_auto"))
     except Exception:
         choice_label = str(translator.t("canvas.home.system_auto"))
     value_x = row_x + 16 + label_w + 16
@@ -1619,7 +1634,13 @@ def _option_verified(option: Any) -> bool:
     return bool(value)
 
 
-def _format_meta(canvas: Canvas, option: Any, translator: Any) -> str:
+def _format_meta(
+    canvas: Canvas,
+    option: Any,
+    translator: Any,
+    *,
+    system_prefix: str = "",
+) -> str:
     region = sanitize_untrusted(str(_option_value(option, "region", "") or ""), max_len=40)
     size_bytes = _option_value(option, "size_bytes", None)
     if size_bytes is not None:
@@ -1636,12 +1657,14 @@ def _format_meta(canvas: Canvas, option: Any, translator: Any) -> str:
         if "." in base:
             extension = "." + base.rsplit(".", 1)[-1].lower()
     parts = [part for part in (region or "—", size_text, extension) if part]
+    if system_prefix:
+        parts.insert(0, sanitize_untrusted(system_prefix, max_len=40))
     if _option_verified(option):
         badge = sanitize_untrusted(
             str(translator.t("canvas.dat.badge")), max_len=60
         )
         if badge:
-            parts.insert(0, badge)
+            parts.insert(1 if system_prefix else 0, badge)
     return " · ".join(parts)
 
 
@@ -1662,8 +1685,40 @@ def draw_selection(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> No
         max_len=80,
     )
     canvas.draw_text(MARGIN, 72, fit_text(canvas, title, "title", 270), theme.text, "title")
-    subtitle = sanitize_untrusted(str(translator.t("canvas.selection.subtitle")), max_len=120)
-    canvas.draw_text(MARGIN, 101, fit_text(canvas, subtitle, "small", SELECTION_LIST_W), theme.muted, "small")
+
+    def group_key(option: Any) -> str:
+        return str(getattr(option, "group", "") or getattr(option, "system", "") or "")
+
+    distinct_groups = {group_key(option) for option in options if group_key(option)}
+    grouped = len(distinct_groups) > 1
+    if grouped:
+        selected_group = group_key(options[index])
+        group_positions = [
+            position
+            for position, option in enumerate(options)
+            if group_key(option) == selected_group
+        ]
+        group_position = (
+            group_positions.index(index) + 1 if index in group_positions else 1
+        )
+        rail = str(
+            translator.t(
+                "canvas.selection.group_position",
+                system=system_short_name(selected_group),
+                position=group_position,
+                total=len(group_positions),
+            )
+        )
+        rail_text = fit_text(
+            canvas,
+            sanitize_untrusted(rail, max_len=120),
+            "small",
+            SELECTION_LIST_W,
+        )
+        canvas.draw_text(MARGIN, 101, rail_text, theme.cyan, "small")
+    else:
+        subtitle = sanitize_untrusted(str(translator.t("canvas.selection.subtitle")), max_len=120)
+        canvas.draw_text(MARGIN, 101, fit_text(canvas, subtitle, "small", SELECTION_LIST_W), theme.muted, "small")
     count_text = str(
         translator.t("canvas.selection.index", pos=index + 1, total=len(options))
     )
@@ -1737,7 +1792,12 @@ def draw_selection(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> No
             theme.text if selected else theme.row_text,
             "bold",
         )
-        meta = _format_meta(canvas, option, translator)
+        meta = _format_meta(
+            canvas,
+            option,
+            translator,
+            system_prefix=system_short_name(group_key(option)) if grouped else "",
+        )
         canvas.draw_text(
             list_x + 52,
             cy + 28,

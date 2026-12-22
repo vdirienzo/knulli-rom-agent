@@ -197,6 +197,7 @@ class SdlUI:
 
         self.home_focus = "query"
         self.selected_system: str | None = None
+        self.search_all_systems = True
         self.system_dropdown_open = False
         self.system_dropdown_mode = "common"
         self.system_dropdown_title = ""
@@ -363,8 +364,32 @@ class SdlUI:
             return None
         return canonical
 
+    def system_scope(self) -> str:
+        if self.selected_system is not None:
+            return "manual"
+        return "all" if self.search_all_systems else "auto"
+
+    def set_system_scope(self, scope: str, system: str | None = None) -> bool:
+        if scope == "manual":
+            canonical = self._resolve_known_system(system)
+            if canonical is None:
+                return False
+            self.selected_system = canonical
+            self.search_all_systems = False
+        elif scope == "all":
+            self.selected_system = None
+            self.search_all_systems = True
+        else:
+            self.selected_system = None
+            self.search_all_systems = False
+        self._dirty = True
+        return True
+
     def system_choice_label(self) -> str:
-        if self.selected_system is None:
+        scope = self.system_scope()
+        if scope == "all":
+            return self._t("canvas.home.system_all_consoles")
+        if scope == "auto":
             return self._t("canvas.home.system_auto")
         return system_short_name(self.selected_system)
 
@@ -372,6 +397,14 @@ class SdlUI:
         items: list[dict[str, Any]] = []
         if mode == "common":
             if not self._system_dropdown_modal:
+                items.append(
+                    {
+                        "kind": "search_all",
+                        "value": None,
+                        "label": self._t("canvas.home.system_all_consoles"),
+                        "group": "",
+                    }
+                )
                 items.append(
                     {
                         "kind": "auto",
@@ -408,7 +441,7 @@ class SdlUI:
                 )
             items.append(
                 {
-                    "kind": "all",
+                    "kind": "catalog",
                     "value": None,
                     "label": self._t("canvas.home.system_all"),
                     "group": "",
@@ -432,12 +465,14 @@ class SdlUI:
                 )
             items.append(
                 {
-                    "kind": "all",
+                    "kind": "catalog",
                     "value": None,
                     "label": self._t("canvas.home.system_all"),
                     "group": "",
                 }
             )
+            return items
+        if mode != "catalog":
             return items
         for name, info in self._systems_catalog().items():
             if not isinstance(name, str) or not name:
@@ -459,9 +494,17 @@ class SdlUI:
         items = self._build_system_dropdown_items(mode)
         self.system_dropdown_items = items
         index = 0
-        if mode == "common" and self.selected_system is not None:
+        if mode == "common":
+            scope = self.system_scope()
             for position, item in enumerate(items):
-                if item.get("kind") == "system" and item.get("value") == self.selected_system:
+                kind = item.get("kind")
+                if scope == "manual" and kind == "system" and item.get("value") == self.selected_system:
+                    index = position
+                    break
+                if scope == "all" and kind == "search_all":
+                    index = position
+                    break
+                if scope == "auto" and kind == "auto":
                     index = position
                     break
         if items:
@@ -571,12 +614,20 @@ class SdlUI:
         index = max(0, min(len(items) - 1, self.system_dropdown_index))
         item = items[index]
         kind = str(item.get("kind", ""))
-        if kind == "all":
+        if kind == "catalog":
             self._system_dropdown_parent_mode = self.system_dropdown_mode
-            self._set_system_dropdown_mode("all")
+            self._set_system_dropdown_mode("catalog")
+            return
+        if kind == "search_all":
+            self.selected_system = None
+            self.search_all_systems = True
+            self._system_dropdown_result = None
+            self._system_dropdown_chosen = True
+            self.close_system_dropdown(cancel=False)
             return
         if kind == "auto":
             self.selected_system = None
+            self.search_all_systems = False
             self._system_dropdown_result = None
             self._system_dropdown_chosen = True
             self.close_system_dropdown(cancel=False)
@@ -587,6 +638,7 @@ class SdlUI:
                 return
             if not self._system_dropdown_modal:
                 self.selected_system = canonical
+                self.search_all_systems = False
             self._system_dropdown_result = canonical
             self._system_dropdown_chosen = True
             self.close_system_dropdown(cancel=False)
@@ -613,7 +665,7 @@ class SdlUI:
             self._activate_system_dropdown_item()
             return
         elif action in ("south", "ctrl_c"):
-            if self.system_dropdown_mode == "all" and self._system_dropdown_parent_mode:
+            if self.system_dropdown_mode == "catalog" and self._system_dropdown_parent_mode:
                 parent = self._system_dropdown_parent_mode
                 self._system_dropdown_parent_mode = None
                 self._set_system_dropdown_mode(parent)
@@ -1982,6 +2034,7 @@ class SdlUI:
             self.close_system_dropdown(cancel=True)
         self.home_focus = "query"
         self.selected_system = None
+        self.search_all_systems = True
         self.selection_active = False
         self.selection_options = []
         self._selection_result = None

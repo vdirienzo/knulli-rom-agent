@@ -83,6 +83,15 @@ class RomCandidate:
 
 
 @dataclass
+class SearchGroup:
+    """Candidates belonging to one KNULLI system in grouped search."""
+
+    system: str
+    candidates: list[RomCandidate] = field(default_factory=list)
+    total_found: int | None = None
+
+
+@dataclass
 class SearchResult:
     query: str
     system: str | None
@@ -93,6 +102,7 @@ class SearchResult:
     truncated: bool = False
     warnings: list[str] = field(default_factory=list)
     created_at: str = ""
+    groups: list[SearchGroup] = field(default_factory=list)
 
 
 @dataclass
@@ -716,6 +726,7 @@ __all__ = [
     "PathSpace",
     "ProvenanceRegistry",
     "RomCandidate",
+    "SearchGroup",
     "SearchResult",
     "SpaceCheck",
     "ToolContext",

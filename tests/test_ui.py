@@ -1684,3 +1684,28 @@ def test_real_predictor_smoke_if_available() -> None:
     feed_text(ui, "ma")
     lines = snapshot_lines(ui)
     assert_widths(lines, 64)
+
+
+def test_selection_grouped_headers_are_visible_at_all_geometries() -> None:
+    options = [
+        Option(index=1, title="Alpha (USA)", region="USA", size_bytes=1024, source="a", filename="a.sfc", system="snes", group="snes"),
+        Option(index=2, title="Beta (USA)", region="USA", size_bytes=2048, source="b", filename="b.sfc", system="snes", group="snes"),
+        Option(index=3, title="Gamma (USA)", region="USA", size_bytes=4096, source="c", filename="c.d64", system="c64", group="c64"),
+        Option(index=4, title="Delta (USA)", region="Europe", size_bytes=512, source="d", filename="d.d64", system="c64", group="c64"),
+    ]
+    ui, _console = make_ui(width=64, height=28, max_results=8)
+    ui.open_selection(options, "Candidates")
+    ui.selection_index = 2
+    joined = "\n".join(snapshot_lines(ui))
+    assert "SNES (2)" in joined
+    assert "C64 (2)" in joined
+    assert "Gamma (USA)" in joined
+
+    for width, height in ((60, 20), (40, 12)):
+        compact_ui, _console = make_ui(width=width, height=height, max_results=8)
+        compact_ui.open_selection(options, "Candidates")
+        compact_ui.selection_index = 3
+        lines = snapshot_lines(compact_ui)
+        assert_widths(lines, width)
+        text = "\n".join(lines)
+        assert "Delta (USA)" in text

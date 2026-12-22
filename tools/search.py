@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
 
-from core.models import RomCandidate, SearchResult
+from core.models import RomCandidate, SearchGroup, SearchResult
 from core.systems import SystemInfo, load_systems
 from core.worker import OperationCancelled
 from tools import archive as _archive_tools
@@ -46,6 +46,8 @@ _SEARCH_FIELDS = [
     "subject",
     "format",
     "collection",
+    "emulator",
+    "emulator_ext",
 ]
 _SEARCH_SORT = "downloads desc"
 _MAX_ARCHIVE_RESULTS = 10000
@@ -1039,32 +1041,130 @@ _PLATFORM_STOP_TOKENS = frozenset(
 
 _EXTRA_PLATFORM_MARKERS: dict[str, frozenset[str]] = {
     "amiga": frozenset({"amiga"}),
-    "amiga500": frozenset({"amiga"}),
-    "amiga1200": frozenset({"amiga"}),
+    "amiga500": frozenset({"amiga", "amiga500"}),
+    "amiga1200": frozenset({"amiga", "amiga1200"}),
     "amigacd32": frozenset({"amiga", "cd32"}),
     "amigacdtv": frozenset({"amiga", "cdtv"}),
     "apple2": frozenset({"apple", "apple2", "appleii"}),
+    "atari2600": frozenset({"atari2600", "vcs"}),
     "c64": frozenset({"c64", "cbm", "commodore64"}),
-    "dos": frozenset({"dos", "msdos", "windows", "classicpcgames"}),
-    "gb": frozenset({"gb", "gameboy"}),
-    "gba": frozenset({"gba", "gameboyadvance", "advance"}),
-    "gbc": frozenset({"gbc", "gameboycolor", "color"}),
+    "dos": frozenset({"dos", "msdos", "dosbox"}),
     "fbneo": frozenset(
         {"arcade", "internetarcade", "fbneo", "finalburn", "finalburnneo", "mame"}
     ),
     "flash": frozenset({"flash", "swf", "miniclip"}),
+    "gba": frozenset({"gba", "gameboyadvance"}),
+    "gb": frozenset({"gb", "gameboy"}),
+    "gbc": frozenset({"gbc", "gameboycolor", "gbcolor"}),
+    "gamegear": frozenset({"gamegear"}),
     "mame": frozenset(
         {"arcade", "internetarcade", "fbneo", "finalburn", "mame"}
     ),
+    "mastersystem": frozenset({"mastersystem", "sms", "smsj"}),
+    "megadrive": frozenset({"megadrive", "genesis", "megadriv"}),
     "msx": frozenset({"msx"}),
     "msx1": frozenset({"msx"}),
     "msx2": frozenset({"msx", "msx2"}),
     "msx2+": frozenset({"msx", "msx2"}),
+    "n64": frozenset({"n64", "nintendo64"}),
+    "nes": frozenset({"nes", "famicom"}),
     "neogeo": frozenset({"arcade", "internetarcade", "neogeo"}),
-    "psp": frozenset({"psp", "portable"}),
-    "psx": frozenset({"psx", "ps1", "psone"}),
-    "zxspectrum": frozenset({"zx", "zxspectrum", "spectrum"}),
+    "pcengine": frozenset({"pcengine", "tg16", "turbografx", "pce"}),
+    "psp": frozenset({"psp", "pspgames"}),
+    "psx": frozenset({"psx", "ps1", "psone", "psxgames"}),
+    "saturn": frozenset({"saturn", "segasaturn"}),
+    "segacd": frozenset({"segacd", "megacd"}),
+    "snes": frozenset({"snes", "sfc"}),
+    "zxspectrum": frozenset({"zx", "zxspectrum", "spectrum", "spec128"}),
 }
+
+# Internet Archive software items often expose a custom ``emulator`` field.
+# Map only known libretro/IA emulator ids; unknown values stay unverified.
+_EMULATOR_SYSTEM_MAP: dict[str, str] = {
+    "snes": "snes",
+    "snes9x": "snes",
+    "bsnes": "snes",
+    "sfc": "snes",
+    "nes": "nes",
+    "fceumm": "nes",
+    "nestopia": "nes",
+    "gb": "gb",
+    "gameboy": "gb",
+    "gambatte": "gb",
+    "gbcolor": "gbc",
+    "gbc": "gbc",
+    "gba": "gba",
+    "mgba": "gba",
+    "n64": "n64",
+    "mupen64": "n64",
+    "mupen64plus": "n64",
+    "genesis": "megadrive",
+    "megadriv": "megadrive",
+    "megadrive": "megadrive",
+    "sms": "mastersystem",
+    "smsj": "mastersystem",
+    "mastersystem": "mastersystem",
+    "gamegear": "gamegear",
+    "psx": "psx",
+    "ps1": "psx",
+    "psp": "psp",
+    "ppsspp": "psp",
+    "dreamcast": "dreamcast",
+    "flycast": "dreamcast",
+    "reicast": "dreamcast",
+    "saturn": "saturn",
+    "yabause": "saturn",
+    "segacd": "segacd",
+    "vice": "c64",
+    "vice-resid": "c64",
+    "vice-resid64": "c64",
+    "vice_x64": "c64",
+    "c64": "c64",
+    "sae": "amiga500",
+    "sae-a500p": "amiga500",
+    "uae": "amiga500",
+    "puae": "amiga500",
+    "amiga": "amiga500",
+    "dosbox": "dos",
+    "dosbox-pure": "dos",
+    "spectrum": "zxspectrum",
+    "spec128": "zxspectrum",
+    "fuse": "zxspectrum",
+    "tg16": "pcengine",
+    "pcengine": "pcengine",
+    "pce": "pcengine",
+    "atari2600": "atari2600",
+    "stella": "atari2600",
+}
+
+_PREFERRED_SYSTEM_ORDER = (
+    "fbneo",
+    "mame",
+    "neogeo",
+    "snes",
+    "nes",
+    "gb",
+    "gbc",
+    "gba",
+    "n64",
+    "nds",
+    "megadrive",
+    "mastersystem",
+    "gamegear",
+    "segacd",
+    "saturn",
+    "dreamcast",
+    "psx",
+    "psp",
+    "pcengine",
+    "c64",
+    "amiga500",
+    "amiga1200",
+    "amiga",
+    "dos",
+    "atari2600",
+    "zxspectrum",
+)
 
 _VIRTUAL_PLATFORM_PHRASES: dict[str, tuple[tuple[str, ...], ...]] = {
     "platform:ps2": (("playstation", "2"), ("ps2",)),
@@ -1073,9 +1173,26 @@ _VIRTUAL_PLATFORM_PHRASES: dict[str, tuple[tuple[str, ...], ...]] = {
     "platform:ps5": (("playstation", "5"), ("ps5",)),
     "platform:pc": (
         ("pc", "port"),
+        ("pc", "game"),
         ("windows", "games"),
         ("windows", "game"),
+        ("windows",),
         ("operating", "system"),
+        ("ibm", "pc"),
+        ("classicpcgames",),
+    ),
+    "platform:android": (
+        ("android",),
+        ("apk",),
+        ("apkarchive",),
+        ("phonesoftware",),
+    ),
+    "platform:ios": (
+        ("ios",),
+        ("ipa",),
+        ("ipaarchive",),
+        ("iphone",),
+        ("ipad",),
     ),
     "platform:wiiu": (("wii", "u"), ("wiiu",)),
     "platform:wii": (("wii",),),
@@ -1121,20 +1238,46 @@ def _system_platform_markers(
             continue
         markers: set[str] = set()
         for token in tokenize(name):
-            if len(token) >= 2 and token not in _PLATFORM_STOP_TOKENS:
+            if token in _PLATFORM_STOP_TOKENS:
+                continue
+            if len(token) >= 3 or token == name:
                 markers.add(token)
-        aliases = getattr(info, "aliases", ()) or ()
-        if isinstance(aliases, (list, tuple, set, frozenset)):
-            for alias in aliases:
-                if not isinstance(alias, str):
-                    continue
-                for token in tokenize(alias):
-                    if len(token) >= 3 and token not in _PLATFORM_STOP_TOKENS:
-                        markers.add(token)
         markers.update(_EXTRA_PLATFORM_MARKERS.get(name, ()))
         if markers:
             result[name] = markers
     return result
+
+
+def _ordered_system_names(systems: Mapping[str, Any] | None) -> list[str]:
+    source: Mapping[str, Any] = systems if isinstance(systems, Mapping) and systems else _cached_systems()
+    names = [
+        name
+        for name, info in source.items()
+        if isinstance(name, str)
+        and name
+        and bool(getattr(info, "downloadable", True))
+    ]
+    rank = {name: index for index, name in enumerate(_PREFERRED_SYSTEM_ORDER)}
+    return sorted(names, key=lambda name: (rank.get(name, len(rank)), name))
+
+
+def _platform_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [item for item in value if isinstance(item, str) and item.strip()]
+    return []
+
+
+def _doc_emulator_systems(doc: Mapping[str, Any]) -> set[str]:
+    if not isinstance(doc, Mapping):
+        return set()
+    systems: set[str] = set()
+    for raw in _platform_values(doc.get("emulator")):
+        mapped = _EMULATOR_SYSTEM_MAP.get(raw.strip().casefold())
+        if mapped:
+            systems.add(mapped)
+    return systems
 
 
 def _contains_platform_phrase(sequence: list[str], phrase: tuple[str, ...]) -> bool:
@@ -1145,14 +1288,6 @@ def _contains_platform_phrase(sequence: list[str], phrase: tuple[str, ...]) -> b
         tuple(sequence[index : index + width]) == phrase
         for index in range(len(sequence) - width + 1)
     )
-
-
-def _platform_values(value: Any) -> list[str]:
-    if isinstance(value, str):
-        return [value] if value.strip() else []
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [item for item in value if isinstance(item, str) and item.strip()]
-    return []
 
 
 def _virtual_platform_keys(text: str) -> set[str]:
@@ -1186,18 +1321,20 @@ def _text_platform_systems(
 def _doc_platform_systems(
     doc: Mapping[str, Any], markers_by_system: Mapping[str, set[str]]
 ) -> set[str]:
-    if not isinstance(doc, Mapping) or not markers_by_system:
+    if not isinstance(doc, Mapping):
         return set()
     markers: set[str] = set()
-    for field in ("subject", "collection", "title", "identifier"):
-        for text in _platform_values(doc.get(field)):
-            tokens = set(tokenize(text))
-            markers.update(
-                system
-                for system, system_markers in markers_by_system.items()
-                if system_markers & tokens
-            )
-            markers.update(_virtual_platform_keys(text))
+    if markers_by_system:
+        for field in ("subject", "collection", "title", "identifier"):
+            for text in _platform_values(doc.get(field)):
+                tokens = set(tokenize(text))
+                markers.update(
+                    system
+                    for system, system_markers in markers_by_system.items()
+                    if system_markers & tokens
+                )
+                markers.update(_virtual_platform_keys(text))
+    markers.update(_doc_emulator_systems(doc))
     return markers
 
 
@@ -1208,15 +1345,57 @@ def _platform_allows_candidate(
 ) -> bool:
     if not isinstance(system, str) or not system:
         return True
-    if any(str(item).startswith("platform:") for item in doc_systems):
+    platforms = {str(item) for item in doc_systems if isinstance(item, str) and item}
+    if any(item.startswith("platform:") for item in platforms):
         return False
-    if not doc_systems:
+    if not platforms:
         return True
-    if not markers_by_system.get(system):
-        return True
-    if system == "gb" and (doc_systems & {"gbc", "gba"}):
+    if system == "gb" and (platforms & {"gbc", "gba"}):
         return False
-    return system in doc_systems
+    return system in platforms
+
+
+def _systems_by_extension(systems: Mapping[str, Any]) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for name in _ordered_system_names(systems):
+        info = systems.get(name)
+        if info is None or not bool(getattr(info, "downloadable", False)):
+            continue
+        for ext in _search_extensions(info):
+            result.setdefault(ext, []).append(name)
+    return result
+
+
+def _classify_all_systems_candidate(
+    doc_platforms: set[str],
+    record: Mapping[str, Any],
+    ext: str,
+    markers_by_system: Mapping[str, set[str]],
+    systems_by_ext: Mapping[str, list[str]],
+) -> str | None:
+    valid = systems_by_ext.get(ext)
+    if not valid:
+        return None
+    name = record.get("name")
+    fmt = record.get("format")
+    file_text = f"{name if isinstance(name, str) else ''} {fmt if isinstance(fmt, str) else ''}"
+    file_platforms = _text_platform_systems(file_text, markers_by_system)
+    platforms = doc_platforms | file_platforms
+    if any(str(item).startswith("platform:") for item in platforms):
+        return None
+    valid_set = set(valid)
+    # Emulator mappings are folded into doc_platforms; restrict evidence to
+    # systems that accept this extension. Unambiguous extensions are the only
+    # fallback when no platform evidence exists.
+    known = {item for item in platforms if item in valid_set}
+    if known:
+        for candidate in valid:
+            if candidate in known:
+                return candidate
+        return sorted(known)[0]
+    if len(valid) == 1:
+        return valid[0]
+    return None
 
 
 def _system_hint_tokens(
@@ -1439,6 +1618,7 @@ def _preselect_docs(
     max_items: int,
     *,
     systems: Mapping[str, Any] | None = None,
+    all_systems: bool = False,
 ) -> list[dict[str, Any]]:
     if max_items <= 0 or not docs:
         return []
@@ -1508,7 +1688,38 @@ def _preselect_docs(
         )
         ranked.append((-round(score, 6), identifier.casefold(), index, doc))
     ranked.sort(key=lambda item: item[:3])
-    return [item[3] for item in ranked[:max_items]]
+    if not all_systems:
+        return [item[3] for item in ranked[:max_items]]
+    ordered_systems = _ordered_system_names(systems)
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for _negscore, _identifier, _index, doc in ranked:
+        doc_platforms = _doc_platform_systems(doc, markers_by_system)
+        if any(str(item).startswith("platform:") for item in doc_platforms):
+            continue
+        emulator_systems = _doc_emulator_systems(doc)
+        bucket = ""
+        for name in ordered_systems:
+            if name in emulator_systems:
+                bucket = name
+                break
+        if not bucket:
+            for name in ordered_systems:
+                if name in doc_platforms:
+                    bucket = name
+                    break
+        buckets.setdefault(bucket, []).append(doc)
+    keys = [key for key in buckets if key]
+    selected: list[dict[str, Any]] = []
+    while len(selected) < max_items and any(buckets[key] for key in keys):
+        for key in keys:
+            if len(selected) >= max_items:
+                break
+            if buckets[key]:
+                selected.append(buckets[key].pop(0))
+    unknown = buckets.get("", [])
+    while len(selected) < max_items and unknown:
+        selected.append(unknown.pop(0))
+    return selected
 
 
 def _is_cancelled(cancel: Any) -> bool:
@@ -1911,6 +2122,7 @@ class ArchiveOrgProvider:
         *,
         dat_titles: Iterable[str] | None = None,
         progress: Callable[[int, int], Any] | None = None,
+        all_systems: bool = False,
     ) -> list[RomCandidate]:
         """Search Internet Archive and return scored candidates.
 
@@ -1939,6 +2151,9 @@ class ArchiveOrgProvider:
             return []
 
         systems = self._systems_for_search()
+        if all_systems and system is not None:
+            self._add_warning("invalid_arguments")
+            return []
         system_info: Any = None
         if system is not None:
             if not isinstance(system, str) or system not in systems:
@@ -2073,7 +2288,16 @@ class ArchiveOrgProvider:
             with self._lock:
                 self.last_total_found = 0
             return []
-        selected = _preselect_docs(docs, query, system, max_items, systems=systems)
+        selected = _preselect_docs(
+            docs,
+            query,
+            system,
+            max_items,
+            systems=systems,
+            all_systems=all_systems,
+        )
+        platform_markers = _system_platform_markers(systems)
+        systems_by_ext = _systems_by_extension(systems) if all_systems else {}
 
         def report_progress(done: int, total: int) -> None:
             if not callable(progress):
@@ -2183,7 +2407,6 @@ class ArchiveOrgProvider:
                 fetched.append((doc, results.get(index, [])))
 
         candidates: list[RomCandidate] = []
-        platform_markers = _system_platform_markers(systems)
         for doc, files in fetched:
             if _is_cancelled(cancel):
                 self._mark_cancelled()
@@ -2202,20 +2425,37 @@ class ArchiveOrgProvider:
                     continue
                 if "[bios]" in name.casefold():
                     continue
+                file_platforms = _text_platform_systems(
+                    f"{name} {record.get('format') or ''}", platform_markers
+                )
+                candidate_platforms = doc_platforms | file_platforms
                 if system is None:
-                    title_for_detect = doc_title or _filename_stem(name)
-                    resolved_name, resolved_info = self._resolve_item_system(
-                        title_for_detect, ext, systems
-                    )
-                    if resolved_name is None or resolved_info is None:
-                        continue
-                    candidate_system = resolved_name
-                    candidate_info = resolved_info
+                    if all_systems:
+                        candidate_system = _classify_all_systems_candidate(
+                            doc_platforms,
+                            record,
+                            ext,
+                            platform_markers,
+                            systems_by_ext,
+                        )
+                        if candidate_system is None:
+                            continue
+                        candidate_info = systems.get(candidate_system)
+                        if candidate_info is None:
+                            continue
+                    else:
+                        title_for_detect = doc_title or _filename_stem(name)
+                        resolved_name, resolved_info = self._resolve_item_system(
+                            title_for_detect, ext, systems
+                        )
+                        if resolved_name is None or resolved_info is None:
+                            continue
+                        candidate_system = resolved_name
+                        candidate_info = resolved_info
                 else:
                     candidate_system = system
                     candidate_info = system_info
                 if ext in _AMBIGUOUS_PLATFORM_EXTENSIONS:
-                    candidate_platforms = doc_platforms | _virtual_platform_keys(name)
                     if not _platform_allows_candidate(
                         candidate_system, candidate_platforms, platform_markers
                     ):
@@ -2277,6 +2517,47 @@ class ArchiveOrgProvider:
         return scored[:limit]
 
 
+def _group_limited_candidates(
+    sorted_candidates: list[Any], limit: int
+) -> list[SearchGroup]:
+    if limit <= 0:
+        return []
+    grouped: dict[str, list[Any]] = {}
+    for candidate in sorted_candidates:
+        system = str(getattr(candidate, "system", "") or "")
+        if not system:
+            continue
+        grouped.setdefault(system, []).append(candidate)
+    if not grouped:
+        return []
+    counts = {system: 0 for system in grouped}
+    remaining = int(limit)
+    while remaining > 0:
+        progressed = False
+        for system in grouped:
+            if remaining <= 0:
+                break
+            if counts[system] < len(grouped[system]):
+                counts[system] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    groups: list[SearchGroup] = []
+    for system, items in grouped.items():
+        count = counts[system]
+        if count <= 0:
+            continue
+        groups.append(
+            SearchGroup(
+                system=system,
+                candidates=items[:count],
+                total_found=len(items),
+            )
+        )
+    return groups
+
+
 def search_roms(
     query: str,
     system: str | None,
@@ -2289,6 +2570,7 @@ def search_roms(
     cancel: Any = None,
     dat_store: Any = None,
     progress: Callable[[int, int], Any] | None = None,
+    all_systems: bool = False,
 ) -> SearchResult:
     """Search Internet Archive and return sanitized, scored, filtered results."""
     created_at = _utc_timestamp()
@@ -2315,6 +2597,8 @@ def search_roms(
 
     if not query_text.strip():
         return empty_result(["empty_query"])
+    if all_systems and system is not None:
+        return empty_result(["invalid_arguments"])
     if system is not None:
         if not isinstance(system, str) or system not in catalog:
             return empty_result(["unknown_system"])
@@ -2396,6 +2680,8 @@ def search_roms(
             call_kwargs["dat_titles"] = dat_titles
         if accepts_keyword("progress"):
             call_kwargs["progress"] = progress
+        if all_systems and accepts_keyword("all_systems"):
+            call_kwargs["all_systems"] = True
     try:
         raw_candidates = search_method(
             query_text,
@@ -2449,6 +2735,22 @@ def search_roms(
     max_7z_bytes = _max_7z_bytes(cfg)
     seven_zip_checked = False
     seven_zip_binary: str | None = None
+    dat_indexes: dict[str, Any] = {}
+    if dat_index is not None and isinstance(system, str):
+        dat_indexes[system] = dat_index
+
+    def candidate_dat_index(candidate_system: str) -> Any:
+        if dat_store is None or not all_systems or not candidate_system:
+            return None
+        if candidate_system in dat_indexes:
+            return dat_indexes[candidate_system]
+        try:
+            loaded = dat_store.get_index(candidate_system)
+        except Exception:
+            loaded = None
+        dat_indexes[candidate_system] = loaded
+        return loaded
+
     filtered: list[Any] = []
 
     for candidate in raw_list:
@@ -2508,13 +2810,18 @@ def search_roms(
                 continue
         candidate.filename = filename
         candidate.title = title
-        if dat_index is not None:
+        active_dat_index = dat_index
+        if all_systems and effective_system:
+            active_dat_index = candidate_dat_index(effective_system)
+        if active_dat_index is not None:
             md5_value = getattr(candidate, "md5", None)
             sha1_value = getattr(candidate, "sha1", None)
             if md5_value or sha1_value:
                 game = None
                 try:
-                    game = dat_index.lookup_hashes(md5=md5_value, sha1=sha1_value)
+                    game = active_dat_index.lookup_hashes(
+                        md5=md5_value, sha1=sha1_value
+                    )
                 except Exception:
                     game = None
                 if game is not None:
@@ -2524,7 +2831,7 @@ def search_roms(
                     if not bool(getattr(candidate, "is_archive", False)):
                         canonical = None
                         try:
-                            canonical = dat_index.canonical_rom_name(game, ext)
+                            canonical = active_dat_index.canonical_rom_name(game, ext)
                         except Exception:
                             canonical = None
                         if isinstance(canonical, str) and canonical:
@@ -2579,6 +2886,25 @@ def search_roms(
     else:
         preferred_list = []
     sorted_candidates = sort_candidates(filtered, query_text, preferred_list)
+
+    if all_systems:
+        groups = _group_limited_candidates(sorted_candidates, effective)
+        result_candidates = [
+            candidate for group in groups for candidate in group.candidates
+        ]
+        return SearchResult(
+            query=query_text,
+            system=system,
+            region=region_text,
+            provider=PROVIDER_NAME,
+            candidates=result_candidates,
+            total_found=len(sorted_candidates),
+            truncated=bool(getattr(provider, "last_truncated", False))
+            or len(sorted_candidates) > effective,
+            warnings=warnings,
+            created_at=created_at,
+            groups=groups,
+        )
 
     provider_total = getattr(provider, "last_total_found", None)
     if (

@@ -197,6 +197,7 @@
   },
   "selection": {
     "title": "Candidates",
+    "group_header": "{system} ({count})",
     "prompt": "Choose an option by number, name, region or with the arrows.",
     "candidate_selected": "Selected option: {title}",
     "invalid": "Invalid option. Choose a valid number or paste a direct link.",
@@ -325,6 +326,7 @@
   "local": {
     "understood": "Understood: {title} ({system}). Searching...",
     "searching_title": "Searching {title} ({system})...",
+    "searching_all": "Searching {title} across all consoles...",
     "searching": "Searching...",
     "no_results": "No good results found. You can paste a direct link.",
     "unknown": "I did not understand that. Rephrase it or paste a direct link.",
@@ -354,15 +356,16 @@
     "disk": "Disk {percent}%",
     "you": "You",
     "ready_title": "Which game are you looking for?",
-    "ready_body": "Type the game title and press Start. Choose the system only if Auto cannot detect it. You can also paste a direct link.",
+    "ready_body": "Type the game title and press Start. Search all consoles by default, or choose Auto or a system. You can also paste a direct link.",
     "placeholder": "Type the game title...",
     "input_label": "Game title",
     "home": {
       "system_label": "System",
+      "system_all_consoles": "All consoles",
       "system_auto": "Auto",
       "system_auto_hint": "Auto (detect from title)",
       "system_title": "Choose system",
-      "system_all": "All systems...",
+      "system_all": "Browse all systems...",
       "system_group_arcade": "Arcade",
       "system_group_consoles": "Consoles",
       "search": "Search",
@@ -371,6 +374,7 @@
     },
     "selection": {
       "subtitle": "Choose the version you want to download.",
+      "group_position": "{system} · {position} of {total}",
       "index": "{pos} of {total}",
       "folder": "Folder"
     },

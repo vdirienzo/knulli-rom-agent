@@ -1026,6 +1026,8 @@ def test_provider_search_parameters_headers_timeout_and_metadata_params(
         "subject",
         "format",
         "collection",
+        "emulator",
+        "emulator_ext",
     ]
     assert params["sort[]"] == "downloads desc"
     assert params["rows"] == 50

@@ -56,6 +56,44 @@ def _fold(text: str) -> str:
     return stripped.casefold()
 
 
+_SYSTEM_GROUP_LABELS = {
+    "fbneo": "FBNeo",
+    "mame": "MAME",
+    "nes": "NES",
+    "snes": "SNES",
+    "gb": "Game Boy",
+    "gbc": "GBC",
+    "gba": "GBA",
+    "n64": "N64",
+    "nds": "NDS",
+    "megadrive": "Mega Drive",
+    "mastersystem": "Master System",
+    "gamegear": "Game Gear",
+    "segacd": "Sega CD",
+    "saturn": "Saturn",
+    "dreamcast": "Dreamcast",
+    "psx": "PlayStation",
+    "psp": "PSP",
+    "neogeo": "Neo Geo",
+    "pcengine": "PC Engine",
+    "c64": "C64",
+    "amiga500": "Amiga 500",
+    "amiga1200": "Amiga 1200",
+    "dos": "DOS",
+    "zxspectrum": "ZX Spectrum",
+    "atari2600": "Atari 2600",
+}
+
+
+def _selection_group_key(option: Any) -> str:
+    return str(getattr(option, "group", "") or getattr(option, "system", "") or "")
+
+
+def _selection_group_label(system: str) -> str:
+    key = str(system or "").strip().lower()
+    return _SYSTEM_GROUP_LABELS.get(key, key.upper() or "—")
+
+
 def _is_verified_option(option: Any) -> bool:
     value = getattr(option, "dat_verified", False)
     if isinstance(value, str):
@@ -2373,6 +2411,15 @@ class TerminalUI:
         if not options:
             return [self._make_line([(self._t("selection.empty"), "")], width)]
         max_lines = max(1, max_lines)
+        groups = {
+            _selection_group_key(option)
+            for option in options
+            if _selection_group_key(option)
+        }
+        if len(groups) > 1:
+            return self._render_grouped_selection(
+                width, max_lines, compact, options
+            )
         max_results = self._max_results()
         show_source = (not compact) and width >= 60
         show_region = width >= 48
@@ -2477,6 +2524,141 @@ class TerminalUI:
             indicator = self._t(
                 "selection.page_indicator",
                 pos=self.selection_index + 1,
+                total=len(options),
+            )
+            lines.append(self._make_line([(indicator, "dim")], width))
+        return lines[:max_lines]
+
+    def _render_grouped_selection(
+        self,
+        width: int,
+        max_lines: int,
+        compact: bool,
+        options: list[Option],
+    ) -> list[Text]:
+        counts: dict[str, int] = {}
+        for option in options:
+            key = _selection_group_key(option)
+            if key:
+                counts[key] = counts.get(key, 0) + 1
+        entries: list[tuple[str, Any, Any]] = []
+        last_group: str | None = None
+        for position, option in enumerate(options):
+            key = _selection_group_key(option)
+            if key and key != last_group:
+                entries.append(("header", key, counts.get(key, 0)))
+                last_group = key
+            entries.append(("option", position, option))
+        selected_index = max(
+            0, min(len(options) - 1, int(self.selection_index))
+        )
+        selected_entry = next(
+            (
+                entry_index
+                for entry_index, entry in enumerate(entries)
+                if entry[0] == "option" and entry[1] == selected_index
+            ),
+            0,
+        )
+        lines: list[Text] = []
+        title = sanitize_untrusted(self.selection_title, max_len=200)
+        if max_lines >= 3 and title:
+            lines.append(
+                self._make_line(
+                    [(truncate_cell(title, width), "bold")],
+                    width,
+                )
+            )
+        budget = max(1, max_lines - len(lines))
+        indicator_needed = len(entries) > budget
+        capacity = budget - (1 if indicator_needed and budget >= 2 else 0)
+        capacity = max(1, capacity)
+        start = 0
+        if selected_entry >= capacity:
+            start = selected_entry - capacity + 1
+        start = max(0, min(start, max(0, len(entries) - capacity)))
+        visible_entries = entries[start : start + capacity]
+        first_visible_option = next(
+            (entry[1] for entry in visible_entries if entry[0] == "option"),
+            selected_index,
+        )
+        self.selection_window_start = int(first_visible_option)
+
+        show_source = (not compact) and width >= 60
+        show_region = width >= 48
+        max_index = max(option.index for option in options)
+        index_width = max(2, len(str(max_index)))
+        size_width = 10
+        region_width = 6 if show_region else 0
+        source_width = min(14, max(8, width // 5)) if show_source else 0
+        separators = 1 + (1 if show_region else 0) + 1 + (1 if show_source else 0)
+        fixed_width = (
+            index_width
+            + size_width
+            + region_width
+            + source_width
+            + separators
+        )
+        title_width = max(4, width - fixed_width)
+
+        def build_row(option: Option) -> str:
+            size_text = (
+                human_size(option.size_bytes)
+                if option.size_bytes is not None
+                else self._t("history.size_unknown")
+            )
+            title_text = sanitize_untrusted(option.title, max_len=200)
+            if _is_verified_option(option):
+                badge = sanitize_untrusted(
+                    self._t("canvas.dat.badge"), max_len=60
+                )
+                if badge:
+                    title_text = f"{badge} · {title_text}" if title_text else badge
+            cells = [fit_cell(str(option.index), index_width)]
+            cells.append(fit_cell(title_text, title_width))
+            if show_region:
+                cells.append(
+                    fit_cell(
+                        sanitize_untrusted(option.region, max_len=40),
+                        region_width,
+                    )
+                )
+            cells.append(fit_cell(size_text, size_width))
+            if show_source:
+                cells.append(
+                    fit_cell(
+                        sanitize_untrusted(option.source, max_len=160),
+                        source_width,
+                    )
+                )
+            return " ".join(cells)
+
+        for kind, value, item in visible_entries:
+            if kind == "header":
+                header = sanitize_untrusted(
+                    self._t(
+                        "selection.group_header",
+                        system=_selection_group_label(str(value)),
+                        count=item,
+                    ),
+                    max_len=200,
+                )
+                lines.append(
+                    self._make_line(
+                        [(truncate_cell(header, width), "bold")],
+                        width,
+                    )
+                )
+                continue
+            option = item
+            position = int(value)
+            row = build_row(option)
+            style = "reverse" if position == selected_index else ""
+            lines.append(self._make_line([(row, style)], width))
+        if indicator_needed and len(lines) < max_lines:
+            indicator = self._t(
+                "selection.page_indicator",
+                pos=selected_index + 1,
                 total=len(options),
             )
             lines.append(self._make_line([(indicator, "dim")], width))

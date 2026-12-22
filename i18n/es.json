@@ -197,6 +197,7 @@
   },
   "selection": {
     "title": "Candidatos",
+    "group_header": "{system} ({count})",
     "prompt": "Elegí una opción por número, nombre, región o con las flechas.",
     "candidate_selected": "Opción elegida: {title}",
     "invalid": "Opción inválida. Elegí un número válido o pegá un enlace directo.",
@@ -325,6 +326,7 @@
   "local": {
     "understood": "Entendido: {title} ({system}). Buscando...",
     "searching_title": "Buscando {title} ({system})...",
+    "searching_all": "Buscando {title} en todas las consolas...",
     "searching": "Buscando...",
     "no_results": "No se encontraron buenos resultados. Podés pegar un enlace directo.",
     "unknown": "No entendí ese pedido. Reformulalo o pegá un enlace directo.",
@@ -354,15 +356,16 @@
     "disk": "Disco {percent}%",
     "you": "Vos",
     "ready_title": "¿Qué juego estás buscando?",
-    "ready_body": "Escribí el nombre del juego y presioná Start. Elegí el sistema solo si Auto no lo detecta. También podés pegar un enlace.",
+    "ready_body": "Escribí el nombre del juego y presioná Start. Buscá en todas las consolas por defecto, o elegí Auto o un sistema. También podés pegar un enlace.",
     "placeholder": "Escribí el nombre del juego...",
     "input_label": "Nombre del juego",
     "home": {
       "system_label": "Sistema",
+      "system_all_consoles": "Todas las consolas",
       "system_auto": "Auto",
       "system_auto_hint": "Auto (detectar por título)",
       "system_title": "Elegir sistema",
-      "system_all": "Todos los sistemas...",
+      "system_all": "Ver todos los sistemas...",
       "system_group_arcade": "Arcade",
       "system_group_consoles": "Consolas",
       "search": "Buscar",
@@ -371,6 +374,7 @@
     },
     "selection": {
       "subtitle": "Elegí la versión que querés descargar.",
+      "group_position": "{system} · {position} de {total}",
       "index": "{pos} de {total}",
       "folder": "Carpeta"
     },

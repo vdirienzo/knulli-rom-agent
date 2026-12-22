@@ -750,13 +750,29 @@ def _download_candidate(
     return result
 
 
+def _group_options_by_system(options: list[Any]) -> list[Any]:
+    systems = {
+        str(getattr(option, "system", "") or "")
+        for option in options
+    }
+    systems.discard("")
+    if len(systems) <= 1:
+        return options
+    for option in options:
+        try:
+            option.group = str(getattr(option, "system", "") or "")
+        except Exception:
+            pass
+    return options
+
+
 def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: Any, Option: Any) -> bool:
     """Show pending candidates and download the selected one; return True if EOF."""
     pending = ctx.provenance.get_pending()
     if not pending:
         return False
     limit = max(1, int(getattr(ctx.cfg.ui, "max_results", 8)))
-    options = _format_options(pending, limit, Option)
+    options = _group_options_by_system(_format_options(pending, limit, Option))
     keywords = getattr(ctx, "keywords", {})
     from core.selector import select_from_text
 
@@ -779,6 +795,14 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
         except (TypeError, ValueError):
             return False
         position = max(0, min(len(options) - 1, index - 1))
+        for candidate_position, option in enumerate(options):
+            try:
+                option_index = int(getattr(option, "index", candidate_position + 1))
+            except (TypeError, ValueError):
+                continue
+            if option_index == index:
+                position = candidate_position
+                break
         result = _download_candidate(
             ctx,
             registry,
@@ -902,8 +926,11 @@ def _resolve_direct_system(
     ui: Any,
     translator: Any,
     Option: Any,
-) -> tuple[str | None, bool]:
-    """Resolve the system for a search-first request; return (system, eof)."""
+    *,
+    search_all: bool = False,
+    allow_all: bool = True,
+) -> tuple[str | None, bool, bool]:
+    """Resolve the search scope; return (system, eof, use_all_systems)."""
     from tools.system_detector import detect_system
 
     systems = ctx.systems
@@ -913,14 +940,16 @@ def _resolve_direct_system(
             ui.print_transcript(
                 _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
             )
-        return canonical, False
+        return canonical, False, False
     if isinstance(explicit_system, str) and explicit_system.strip():
         canonical = _downloadable_system(explicit_system, systems)
         if canonical is None:
             ui.print_transcript(
                 _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
             )
-        return canonical, False
+        return canonical, False, False
+    if search_all and allow_all:
+        return None, False, True
     detection = detect_system(title, systems)
     top = _downloadable_system(getattr(detection, "system", None), systems)
     try:
@@ -928,7 +957,7 @@ def _resolve_direct_system(
     except (TypeError, ValueError):
         confidence = 0.0
     if top is not None and confidence >= _SYSTEM_CONFIDENCE_THRESHOLD:
-        return top, False
+        return top, False, False
     suggestions = _detected_system_suggestions(detection, systems)
     choose = getattr(ui, "choose_system", None)
     if callable(choose):
@@ -942,22 +971,22 @@ def _resolve_direct_system(
         except Exception:
             chosen = None
         if not isinstance(chosen, str) or not chosen.strip():
-            return None, _reader_eof(getattr(ui, "key_reader", None))
+            return None, _reader_eof(getattr(ui, "key_reader", None)), False
         canonical = _downloadable_system(chosen, systems)
         if canonical is None:
             ui.print_transcript(
                 _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
             )
-        return canonical, False
+        return canonical, False, False
     system = _ask_system(ui, translator, systems, Option)
     if not system:
-        return None, _reader_eof(getattr(ui, "key_reader", None))
+        return None, _reader_eof(getattr(ui, "key_reader", None)), False
     canonical = _downloadable_system(system, systems)
     if canonical is None:
         ui.print_transcript(
             _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
         )
-    return canonical, False
+    return canonical, False, False
 
 
 def _search_direct_title(
@@ -968,25 +997,41 @@ def _search_direct_title(
     Option: Any,
     *,
     title: str,
-    system: str,
+    system: str | None,
     region: str | None,
+    all_systems: bool = False,
 ) -> bool:
-    info = ctx.systems.get(system)
-    if info is None or not bool(getattr(info, "downloadable", True)):
+    if all_systems and system is None:
         ui.print_transcript(
-            _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+            _translator_message(
+                translator,
+                "local.searching_all",
+                f"Searching {title} across all consoles...",
+                title=title,
+            )
         )
-        return False
-    ui.print_transcript(
-        _translator_message(
-            translator,
-            "local.searching_title",
-            f"Searching {title} ({system})...",
-            title=title,
-            system=system,
+    else:
+        info = ctx.systems.get(system)
+        if info is None or not bool(getattr(info, "downloadable", True)):
+            ui.print_transcript(
+                _translator_message(translator, "errors.tool.unknown_system", "Unknown system.")
+            )
+            return False
+        ui.print_transcript(
+            _translator_message(
+                translator,
+                "local.searching_title",
+                f"Searching {title} ({system})...",
+                title=title,
+                system=system,
+            )
         )
-    )
-    result = registry["search_roms"](query=title, system=system, region=region)
+    if all_systems:
+        result = registry["search_roms"](
+            query=title, system=None, region=region, all_systems=True
+        )
+    else:
+        result = registry["search_roms"](query=title, system=system, region=region)
     if "error" in result:
         code = str(result.get("error"))
         ui.print_transcript(
@@ -1028,11 +1073,20 @@ def _run_direct_search_flow(
     explicit_system = getattr(intent, "system", None) if action in ("search", "download") else None
     region = getattr(intent, "region", None) if action in ("search", "download") else None
     manual_system = getattr(ui, "selected_system", None)
+    search_all = bool(getattr(ui, "search_all_systems", False))
     if urls:
         url = urls[0]
         detect_text = title if isinstance(title, str) and title.strip() else url
-        system, eof = _resolve_direct_system(
-            detect_text, manual_system, explicit_system, ctx, ui, translator, Option
+        system, eof, _use_all = _resolve_direct_system(
+            detect_text,
+            manual_system,
+            explicit_system,
+            ctx,
+            ui,
+            translator,
+            Option,
+            search_all=search_all,
+            allow_all=False,
         )
         if system is None:
             return eof
@@ -1045,9 +1099,29 @@ def _run_direct_search_flow(
         search_title = raw
         region = None
         explicit_system = None
-    system, eof = _resolve_direct_system(
-        search_title, manual_system, explicit_system, ctx, ui, translator, Option
+    system, eof, use_all = _resolve_direct_system(
+        search_title,
+        manual_system,
+        explicit_system,
+        ctx,
+        ui,
+        translator,
+        Option,
+        search_all=search_all,
+        allow_all=True,
     )
+    if use_all:
+        return _search_direct_title(
+            ctx,
+            registry,
+            ui,
+            translator,
+            Option,
+            title=search_title,
+            system=None,
+            region=region,
+            all_systems=True,
+        )
     if system is None:
         return eof
     return _search_direct_title(

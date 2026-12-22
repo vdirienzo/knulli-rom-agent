@@ -61,11 +61,12 @@ def tool_schemas() -> list[dict[str, Any]]:
         ),
         _schema(
             "search_roms",
-            "Search Internet Archive for ROM candidates compatible with the target system and store them as pending options.",
+            "Search Internet Archive for ROM candidates. Pass a canonical KNULLI system for one console, or pass system=null with all_systems=true to search every console and return candidates grouped by system.",
             {
                 "query": {"type": "string", "minLength": 1, "maxLength": 200},
                 "system": {"type": ["string", "null"], "maxLength": 40},
                 "region": {"type": ["string", "null"], "maxLength": 40},
+                "all_systems": {"type": "boolean"},
             },
             ["query"],
         ),
@@ -188,6 +189,10 @@ def _validate_value(field: str, value: Any, prop: Mapping[str, Any]) -> tuple[An
         if pattern is not None and not re.fullmatch(pattern, value):
             return None, _error("invalid_arguments", f"{field} must match {pattern}.")
         return value, None
+    if expected_type == "boolean":
+        if not isinstance(value, bool):
+            return None, _error("invalid_arguments", f"{field} must be true or false.")
+        return value, None
     return None, _error("invalid_arguments", f"{field} has an unsupported type.")
 
 
@@ -240,8 +245,10 @@ def _system_lookup(ctx: Any, system: Any) -> tuple[str | None, dict[str, Any] | 
 
 
 def _candidate_summary(index: int, candidate: Any) -> dict[str, Any]:
+    system = getattr(candidate, "system", None)
     return {
         "index": index,
+        "system": sanitize_untrusted(system, max_len=40) if isinstance(system, str) and system else None,
         "title": sanitize_untrusted(getattr(candidate, "title", ""), max_len=300),
         "filename": sanitize_untrusted(getattr(candidate, "filename", ""), max_len=300),
         "region": getattr(candidate, "region", None),
@@ -365,6 +372,12 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     query = args["query"]
     system = args.get("system")
     region = args.get("region")
+    all_systems = bool(args.get("all_systems", False))
+    if all_systems and system is not None:
+        return _error(
+            "invalid_arguments",
+            "all_systems requires system to be null.",
+        )
     if system is not None:
         if not isinstance(system, str) or not system:
             return _error("invalid_arguments", "system must be a non-empty string or null.")
@@ -380,6 +393,8 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     cfg = ctx.cfg
     provider = getattr(ctx, "search_provider", None)
     max_candidates = int(getattr(cfg.search, "max_candidates", 50))
+    summary_limit = int(getattr(cfg.ui, "max_results", 8))
+    search_limit = summary_limit if all_systems else max_candidates
     cancelled = {"flag": False}
 
     def work(emit: Callable[[str, dict], None], cancel: Any) -> Any:
@@ -410,7 +425,7 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
 
         kwargs: dict[str, Any] = {
             "provider": provider,
-            "max_results": max_candidates,
+            "max_results": search_limit,
             "cancel": cancel,
         }
         try:
@@ -427,6 +442,10 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
                 kwargs["dat_store"] = getattr(ctx, "dat_store", None)
             if "progress" in parameters or accepts_var_kw:
                 kwargs["progress"] = progress
+            if all_systems and (
+                "all_systems" in parameters or accepts_var_kw
+            ):
+                kwargs["all_systems"] = True
         result = run_search(
             query,
             system,
@@ -459,14 +478,37 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         truncated=bool(getattr(result, "truncated", False)),
         warnings=warnings,
     )
-    summary_limit = int(getattr(cfg.ui, "max_results", 8))
     shown = [_candidate_summary(index + 1, candidate) for index, candidate in enumerate(candidates[:summary_limit])]
+    groups_payload = []
+    raw_groups = getattr(result, "groups", None)
+    if isinstance(raw_groups, (list, tuple)):
+        for group in raw_groups:
+            group_system = getattr(group, "system", None)
+            group_candidates = getattr(group, "candidates", None)
+            if not isinstance(group_system, str) or not group_system:
+                continue
+            count = (
+                len(group_candidates)
+                if isinstance(group_candidates, (list, tuple))
+                else 0
+            )
+            if count <= 0:
+                continue
+            groups_payload.append(
+                {
+                    "system": group_system,
+                    "count": count,
+                    "total_found": getattr(group, "total_found", None),
+                }
+            )
     return {
         "query": query,
         "system": getattr(result, "system", system),
         "region": getattr(result, "region", region),
         "provider": getattr(result, "provider", "archive_org"),
         "count": len(shown),
+        "all_systems": all_systems,
+        "groups": groups_payload,
         "truncated": bool(getattr(result, "truncated", False) or len(candidates) > len(shown)),
         "warnings": warnings,
         "candidates": shown,
