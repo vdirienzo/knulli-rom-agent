@@ -239,6 +239,8 @@ _JUNK_NAME_TOKENS = frozenset(
         "metadata",
     }
 )
+_BIOS_ARCHIVE_BASENAMES = frozenset({"neogeo.zip"})
+
 _JUNK_NAME_SUFFIXES = (
     "_meta.xml",
     "_files.xml",
@@ -963,6 +965,7 @@ _PLATFORM_STOP_TOKENS = frozenset(
         "atari",
         "bandai",
         "bally",
+        "boy",
         "capcom",
         "casio",
         "classic",
@@ -985,8 +988,10 @@ _PLATFORM_STOP_TOKENS = frozenset(
         "for",
         "funtech",
         "game",
+        "gameboy",
         "gamepark",
         "games",
+        "gear",
         "home",
         "idea",
         "konami",
@@ -1001,8 +1006,10 @@ _PLATFORM_STOP_TOKENS = frozenset(
         "nec",
         "nintendo",
         "nokia",
+        "one",
         "panasonic",
         "philips",
+        "playstation",
         "sammy",
         "sega",
         "sharp",
@@ -1039,6 +1046,9 @@ _EXTRA_PLATFORM_MARKERS: dict[str, frozenset[str]] = {
     "apple2": frozenset({"apple", "apple2", "appleii"}),
     "c64": frozenset({"c64", "cbm", "commodore64"}),
     "dos": frozenset({"dos", "msdos", "windows", "classicpcgames"}),
+    "gb": frozenset({"gb", "gameboy"}),
+    "gba": frozenset({"gba", "gameboyadvance", "advance"}),
+    "gbc": frozenset({"gbc", "gameboycolor", "color"}),
     "fbneo": frozenset(
         {"arcade", "internetarcade", "fbneo", "finalburn", "finalburnneo", "mame"}
     ),
@@ -1051,7 +1061,28 @@ _EXTRA_PLATFORM_MARKERS: dict[str, frozenset[str]] = {
     "msx2": frozenset({"msx", "msx2"}),
     "msx2+": frozenset({"msx", "msx2"}),
     "neogeo": frozenset({"arcade", "internetarcade", "neogeo"}),
+    "psp": frozenset({"psp", "portable"}),
+    "psx": frozenset({"psx", "ps1", "psone"}),
     "zxspectrum": frozenset({"zx", "zxspectrum", "spectrum"}),
+}
+
+_VIRTUAL_PLATFORM_PHRASES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "platform:ps2": (("playstation", "2"), ("ps2",)),
+    "platform:ps3": (("playstation", "3"), ("ps3",)),
+    "platform:ps4": (("playstation", "4"), ("ps4",)),
+    "platform:ps5": (("playstation", "5"), ("ps5",)),
+    "platform:pc": (
+        ("pc", "port"),
+        ("windows", "games"),
+        ("windows", "game"),
+        ("operating", "system"),
+    ),
+    "platform:wiiu": (("wii", "u"), ("wiiu",)),
+    "platform:wii": (("wii",),),
+    "platform:gamecube": (("gamecube",), ("game", "cube")),
+    "platform:xbox": (("xbox",),),
+    "platform:switch": (("nintendo", "switch"),),
+    "platform:3ds": (("nintendo", "3ds"), ("3ds",)),
 }
 
 _AMBIGUOUS_PLATFORM_EXTENSIONS = frozenset(
@@ -1089,20 +1120,67 @@ def _system_platform_markers(
         if not bool(getattr(info, "downloadable", True)):
             continue
         markers: set[str] = set()
-        names: list[Any] = [name]
+        for token in tokenize(name):
+            if len(token) >= 2 and token not in _PLATFORM_STOP_TOKENS:
+                markers.add(token)
         aliases = getattr(info, "aliases", ()) or ()
         if isinstance(aliases, (list, tuple, set, frozenset)):
-            names.extend(alias for alias in aliases if isinstance(alias, str))
-        for text in names:
-            if not isinstance(text, str):
-                continue
-            for token in tokenize(text):
-                if len(token) >= 3 and token not in _PLATFORM_STOP_TOKENS:
-                    markers.add(token)
+            for alias in aliases:
+                if not isinstance(alias, str):
+                    continue
+                for token in tokenize(alias):
+                    if len(token) >= 3 and token not in _PLATFORM_STOP_TOKENS:
+                        markers.add(token)
         markers.update(_EXTRA_PLATFORM_MARKERS.get(name, ()))
         if markers:
             result[name] = markers
     return result
+
+
+def _contains_platform_phrase(sequence: list[str], phrase: tuple[str, ...]) -> bool:
+    width = len(phrase)
+    if not width or width > len(sequence):
+        return False
+    return any(
+        tuple(sequence[index : index + width]) == phrase
+        for index in range(len(sequence) - width + 1)
+    )
+
+
+def _platform_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [item for item in value if isinstance(item, str) and item.strip()]
+    return []
+
+
+def _virtual_platform_keys(text: str) -> set[str]:
+    if not isinstance(text, str) or not text.strip():
+        return set()
+    sequence = tokenize(text)
+    if not sequence:
+        return set()
+    keys: set[str] = set()
+    for key, phrases in _VIRTUAL_PLATFORM_PHRASES.items():
+        if any(_contains_platform_phrase(sequence, phrase) for phrase in phrases):
+            keys.add(key)
+    return keys
+
+
+def _text_platform_systems(
+    text: str, markers_by_system: Mapping[str, set[str]]
+) -> set[str]:
+    if not isinstance(text, str) or not text.strip():
+        return set()
+    tokens = set(tokenize(text))
+    systems = {
+        system
+        for system, markers in markers_by_system.items()
+        if markers & tokens
+    }
+    systems.update(_virtual_platform_keys(text))
+    return systems
 
 
 def _doc_platform_systems(
@@ -1110,14 +1188,17 @@ def _doc_platform_systems(
 ) -> set[str]:
     if not isinstance(doc, Mapping) or not markers_by_system:
         return set()
-    tokens = _doc_field_tokens(doc, "subject") | _doc_field_tokens(doc, "collection")
-    if not tokens:
-        return set()
-    return {
-        system
-        for system, markers in markers_by_system.items()
-        if markers & tokens
-    }
+    markers: set[str] = set()
+    for field in ("subject", "collection", "title", "identifier"):
+        for text in _platform_values(doc.get(field)):
+            tokens = set(tokenize(text))
+            markers.update(
+                system
+                for system, system_markers in markers_by_system.items()
+                if system_markers & tokens
+            )
+            markers.update(_virtual_platform_keys(text))
+    return markers
 
 
 def _platform_allows_candidate(
@@ -1127,10 +1208,14 @@ def _platform_allows_candidate(
 ) -> bool:
     if not isinstance(system, str) or not system:
         return True
+    if any(str(item).startswith("platform:") for item in doc_systems):
+        return False
     if not doc_systems:
         return True
     if not markers_by_system.get(system):
         return True
+    if system == "gb" and (doc_systems & {"gbc", "gba"}):
+        return False
     return system in doc_systems
 
 
@@ -1273,6 +1358,8 @@ def _is_junk_archive_name(name: str) -> bool:
     base = low.rsplit("/", 1)[-1]
     if "__ia_thumb" in low or "item tile" in low or "item_tile" in base:
         return True
+    if base in _BIOS_ARCHIVE_BASENAMES:
+        return True
     if any(base.endswith(suffix) for suffix in _JUNK_NAME_SUFFIXES):
         return True
     if "/thumbs/" in low or base.startswith("thumb") or base.endswith(".torrent"):
@@ -1390,7 +1477,11 @@ def _preselect_docs(
         doc_platforms = _doc_platform_systems(doc, markers_by_system)
         platform_penalty = 0.0
         if isinstance(system, str) and doc_platforms:
-            if system in doc_platforms:
+            has_virtual = any(
+                str(item).startswith("platform:") for item in doc_platforms
+            )
+            gb_conflict = system == "gb" and bool(doc_platforms & {"gbc", "gba"})
+            if not has_virtual and not gb_conflict and system in doc_platforms:
                 hint_bonus = min(2.5, hint_bonus + 1.0)
             else:
                 platform_penalty = 3.0
@@ -2123,13 +2214,12 @@ class ArchiveOrgProvider:
                 else:
                     candidate_system = system
                     candidate_info = system_info
-                if (
-                    ext in _AMBIGUOUS_PLATFORM_EXTENSIONS
-                    and not _platform_allows_candidate(
-                        candidate_system, doc_platforms, platform_markers
-                    )
-                ):
-                    continue
+                if ext in _AMBIGUOUS_PLATFORM_EXTENSIONS:
+                    candidate_platforms = doc_platforms | _virtual_platform_keys(name)
+                    if not _platform_allows_candidate(
+                        candidate_system, candidate_platforms, platform_markers
+                    ):
+                        continue
                 raw_region, regions, revision = extract_region(name)
                 disc = extract_disc(name)
                 fallback_title = _filename_stem(name)
@@ -2236,7 +2326,7 @@ def search_roms(
     search_cfg = getattr(cfg, "search", None)
     ui_cfg = getattr(cfg, "ui", None)
     if max_results is None:
-        desired = getattr(ui_cfg, "max_results", 3) if ui_cfg is not None else 3
+        desired = getattr(ui_cfg, "max_results", 8) if ui_cfg is not None else 8
     else:
         desired = max_results
     try:

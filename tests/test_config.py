@@ -383,3 +383,8 @@ def test_lockfile_and_requirements_consistency() -> None:
         assert re.fullmatch(r"[0-9a-f]{64}", pkg["sha256"])
         assert pkg["url"].startswith("https://")
         assert pkg["requires_python"]
+
+
+def test_default_max_results_is_eight() -> None:
+    cfg = load_config(PROJECT_ROOT / "config.yaml", project_root=PROJECT_ROOT)
+    assert cfg.ui.max_results == 8

@@ -415,7 +415,7 @@ class LLMConfig:
 @dataclass(frozen=True)
 class UIConfig:
     language: str = "auto"
-    max_results: int = 3
+    max_results: int = 8
     preferred_regions: tuple[str, ...] = ("USA", "World", "Europe")
     large_file_mb: int = 512
     color: str = "auto"

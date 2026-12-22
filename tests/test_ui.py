@@ -959,6 +959,18 @@ def test_selection_local_fallback_without_resolve_text() -> None:
     assert ui.selection_result == 4
 
 
+def test_selection_with_eight_options_fits_all_geometries_and_scrolls() -> None:
+    for width, height in ((64, 28), (60, 20), (40, 12)):
+        ui, _console = make_ui(width=width, height=height)
+        ui.open_selection(options(8), "Candidates", initial_index=7)
+        lines = snapshot_lines(ui)
+        assert_widths(lines, width)
+        assert len(lines) <= height
+        text = snapshot_text(ui)
+        assert "Game Title 8" in text
+        assert ui.selection_index == 7
+
+
 def test_open_selection_initial_index_is_clamped() -> None:
     ui, _console = make_ui()
     ui.open_selection(options(5), "Candidates", initial_index=3)

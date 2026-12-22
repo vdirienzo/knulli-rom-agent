@@ -431,7 +431,7 @@ class TerminalUI:
     def _max_results(self) -> int:
         ui_cfg = getattr(self.cfg, "ui", None)
         try:
-            value = int(getattr(ui_cfg, "max_results", 3))
+            value = int(getattr(ui_cfg, "max_results", 8))
         except (TypeError, ValueError):
             value = 3
         return max(1, min(8, value))

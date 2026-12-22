@@ -459,7 +459,7 @@ def _handle_search_roms(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         truncated=bool(getattr(result, "truncated", False)),
         warnings=warnings,
     )
-    summary_limit = int(getattr(cfg.ui, "max_results", 3))
+    summary_limit = int(getattr(cfg.ui, "max_results", 8))
     shown = [_candidate_summary(index + 1, candidate) for index, candidate in enumerate(candidates[:summary_limit])]
     return {
         "query": query,

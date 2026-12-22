@@ -755,7 +755,7 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
     pending = ctx.provenance.get_pending()
     if not pending:
         return False
-    limit = max(1, int(getattr(ctx.cfg.ui, "max_results", 3)))
+    limit = max(1, int(getattr(ctx.cfg.ui, "max_results", 8)))
     options = _format_options(pending, limit, Option)
     keywords = getattr(ctx, "keywords", {})
     from core.selector import select_from_text

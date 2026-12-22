@@ -224,9 +224,15 @@ _TITLE_CUES: dict[str, tuple[str, ...]] = {
         "final fantasy iv",
         "professor layton",
     ),
+    "mastersystem": (
+        "alex kidd in miracle world",
+        "alex kidd the lost stars",
+        "wonder boy iii the dragons trap",
+    ),
     "psp": (
         "god of war chains of olympus",
         "crisis core",
+        "crisis core final fantasy vii",
         "monster hunter freedom",
         "lumines",
         "ridge racer",
@@ -568,17 +574,31 @@ def _alias_matches(title: str, title_tokens: set[str], alias: str) -> bool:
     return alias_phrase in title
 
 
+def _contains_phrase(sequence: list[str], phrase: list[str]) -> bool:
+    if not phrase or len(phrase) > len(sequence):
+        return False
+    width = len(phrase)
+    return any(
+        sequence[index : index + width] == phrase
+        for index in range(len(sequence) - width + 1)
+    )
+
+
 def _cue_score(title: str, title_tokens: set[str], cues: tuple[str, ...]) -> float:
+    title_sequence = tokenize(title)
     best = 0.0
     for cue in cues:
         cue_tokens = tokenize(cue)
         if not cue_tokens:
             continue
-        phrase = " ".join(cue_tokens)
-        if phrase in title:
-            best = max(best, 0.86 if len(cue_tokens) > 1 else 0.72)
+        count = len(cue_tokens)
+        if _contains_phrase(title_sequence, cue_tokens):
+            score = min(0.94, 0.66 + 0.055 * count)
         elif all(tok in title_tokens for tok in cue_tokens):
-            best = max(best, 0.8 if len(cue_tokens) > 1 else 0.68)
+            score = min(0.90, 0.58 + 0.045 * count)
+        else:
+            continue
+        best = max(best, score)
     return best
 
 

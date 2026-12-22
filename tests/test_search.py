@@ -2930,3 +2930,241 @@ def test_provider_accepts_unmarked_ambiguous_item_when_no_platform_metadata(
     assert [(item.identifier, item.filename) for item in candidates] == [
         ("plain-commando", "Commando.zip")
     ]
+
+
+def test_provider_rejects_playstation_2_iso_for_psx(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "metal-gear-solid-2-sons-of-liberty-2xdvd",
+            "Metal Gear Solid 2: Sons of Liberty",
+            downloads=9999,
+            subject=["Sony PlayStation 2", "vgpc"],
+            collection=["clearancebin_unsorted"],
+        ),
+        _platform_doc(
+            "metal-gear-solid-usa",
+            "Metal Gear Solid",
+            downloads=10,
+            collection=["softwarelibrary_psx_games", "softwarelibrary", "emulation"],
+        ),
+    ]
+    docs[0]["format"] = ["ISO Image"]
+    metadata = {
+        "metal-gear-solid-2-sons-of-liberty-2xdvd": _platform_metadata(
+            "DiscImageCreator/MakingOfMgs2.iso", "ISO Image"
+        ),
+        "metal-gear-solid-usa": _platform_metadata(
+            "Metal Gear Solid (USA).cue", "Cue Sheet"
+        ),
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("metal gear solid", "psx", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("metal-gear-solid-usa", "Metal Gear Solid (USA).cue")
+    ]
+
+
+def test_provider_rejects_gbc_zip_hack_for_gb(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "Tetris-Rosy-Retrospection-DX",
+            "Tetris Rosy Retrospection DX (GBC Rom Hack",
+            downloads=9999,
+            subject=["Tetris", "Game Boy", "Game Boy Color", "Gameboy", "GBC"],
+            collection=["open_source_software"],
+        ),
+        _platform_doc(
+            "tetris_gb",
+            "Tetris (Gameboy)",
+            downloads=10,
+            subject=["Tetris", "Gameboy"],
+            collection=["miscconsoles", "consolelivingroom", "emulation"],
+        ),
+    ]
+    metadata = {
+        "Tetris-Rosy-Retrospection-DX": _platform_metadata(
+            "Tetris Rosy Retrospection DX (World) [Colorization].zip"
+        ),
+        "tetris_gb": _platform_metadata("Tetris (World) (Rev 1).gb", "Game Boy ROM"),
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("tetris", "gb", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("tetris_gb", "Tetris (World) (Rev 1).gb")
+    ]
+
+
+def test_provider_rejects_pc_wiiu_7z_for_n64(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "super-mario-64-hd.-7z",
+            "Super Mario 64 PC port",
+            downloads=9999,
+            subject=["Super Mario 64", "Mario", "N64", "Game", "PC"],
+            collection=["open_source_software"],
+        ),
+        _platform_doc(
+            "sm64-usa",
+            "Super Mario 64 (USA)",
+            downloads=10,
+            collection=["softwarelibrary_n64_games", "softwarelibrary_n64"],
+        ),
+    ]
+    metadata = {
+        "super-mario-64-hd.-7z": _platform_metadata("SM64 (Wii U).7z", "7z"),
+        "sm64-usa": _platform_metadata("Super Mario 64 (USA).z64", "Unknown"),
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("super mario 64", "n64", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("sm64-usa", "Super Mario 64 (USA).z64")
+    ]
+
+
+def test_provider_filters_neogeo_bios_archive_candidate(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "arcade_ncommand",
+            "Ninja Commando",
+            downloads=50,
+            collection=["internetarcade", "stream_only"],
+        )
+    ]
+    metadata = {
+        "arcade_ncommand": {
+            "files": [
+                {
+                    "name": "ncommand.zip",
+                    "source": "original",
+                    "format": "ZIP",
+                    "size": 3353079,
+                    "md5": "1" * 32,
+                    "sha1": "1" * 40,
+                },
+                {
+                    "name": "neogeo.zip",
+                    "source": "original",
+                    "format": "ZIP",
+                    "size": 1592796,
+                    "md5": "2" * 32,
+                    "sha1": "2" * 40,
+                },
+            ]
+        }
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("commando", "fbneo", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("arcade_ncommand", "ncommand.zip")
+    ]
+
+
+def test_provider_rejects_dreamcast_port_7z_for_n64(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "sm-64-port.dc-cd-r-and-gdemu.-7z",
+            "Super Mario 64 (Dreamcast port)",
+            downloads=99999,
+            subject=["#sm64"],
+            collection=["open_source_software"],
+        ),
+        _platform_doc(
+            "super-mario-64-usa",
+            "Super Mario 64 (USA)",
+            downloads=10,
+            collection=["softwarelibrary_n64_games", "softwarelibrary_n64"],
+        ),
+    ]
+    metadata = {
+        "sm-64-port.dc-cd-r-and-gdemu.-7z": _platform_metadata(
+            "sm64-port.dc(CD-R and GDemu).7z", "7z"
+        ),
+        "super-mario-64-usa": _platform_metadata("Super Mario 64 (USA).z64", "Unknown"),
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("super mario 64", "n64", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("super-mario-64-usa", "Super Mario 64 (USA).z64")
+    ]
+
+
+def test_provider_rejects_operating_system_zip_for_gb(
+    systems: dict[str, SystemInfo],
+) -> None:
+    docs = [
+        _platform_doc(
+            "tetris_os_by_jdh",
+            "Tetris OS (by jdh)",
+            downloads=99999,
+            subject=["Operating System"],
+            collection=["cdromimages", "vintagesoftware"],
+        ),
+        _platform_doc(
+            "tetris_gb",
+            "Tetris (Gameboy)",
+            downloads=10,
+            subject=["Tetris", "Gameboy"],
+            collection=["miscconsoles", "emulation"],
+        ),
+    ]
+    metadata = {
+        "tetris_os_by_jdh": _platform_metadata("tetris-os-master.zip", "ZIP"),
+        "tetris_gb": _platform_metadata("Tetris (World) (Rev 1).gb", "Game Boy ROM"),
+    }
+    fake = ArchiveFake(
+        search_responses={
+            1: {"response": {"docs": docs, "rows": 50, "numFound": len(docs)}}
+        },
+        metadata=metadata,
+    )
+    provider, _ = _provider(fake)
+    cfg = _search_cfg(metadata_delay_ms=0, metadata_workers=1, max_items=8)
+    candidates = provider.search("tetris", "gb", None, 10, cfg)
+    assert [(item.identifier, item.filename) for item in candidates] == [
+        ("tetris_gb", "Tetris (World) (Rev 1).gb")
+    ]

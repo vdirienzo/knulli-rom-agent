@@ -83,3 +83,18 @@ def test_detector_does_not_import_ui_or_rich() -> None:
     assert "rich" not in source
     assert "ui." not in source
     assert "sys.modules" in globals() or sys.version_info >= (3, 10)
+
+
+def test_crisis_core_final_fantasy_vii_is_psp() -> None:
+    result = detect_system("Crisis Core Final Fantasy VII", _systems())
+    assert result.system == "psp"
+    assert result.confidence >= 0.8
+    assert all(
+        item["confidence"] <= result.confidence for item in result.alternatives
+    )
+
+
+def test_alex_kidd_in_miracle_world_is_mastersystem() -> None:
+    result = detect_system("Alex Kidd in Miracle World", _systems())
+    assert result.system == "mastersystem"
+    assert result.confidence >= 0.8

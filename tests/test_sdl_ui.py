@@ -1589,21 +1589,17 @@ def test_sdl_confirmation_back_returns_to_candidates_without_researching(
 ) -> None:
     provider = FakeProvider(
         [
-            _candidate(1, "snes", "Game One (USA)", "game1.sfc", "sfc"),
-            _candidate(2, "snes", "Game Two (USA)", "game2.sfc", "sfc"),
-            _candidate(3, "snes", "Game Three (USA)", "game3.sfc", "sfc"),
+            _candidate(index, "snes", f"Game {index} (USA)", f"game{index}.sfc", "sfc")
+            for index in range(1, 9)
         ]
     )
     client = FakeClient([])
-    actions = [f"char:{char}" for char in "Super Mario World"] + [
-        "start",
-        "down",
-        "east",
-        "south",
-        "east",
-        "east",
-        "quit",
-    ]
+    actions = (
+        [f"char:{char}" for char in "Super Mario World"]
+        + ["start"]
+        + ["down"] * 7
+        + ["east", "south", "east", "east", "quit"]
+    )
     code, ui, backend = _run_sdl_app_for_test(
         tmp_path, monkeypatch, actions, provider=provider, client=client
     )
@@ -1612,18 +1608,34 @@ def test_sdl_confirmation_back_returns_to_candidates_without_researching(
     assert len(provider.calls) == 1
     assert provider.calls[0][0] == "Super Mario World"
     assert client.calls == []
+    assert len(ui.selection_options) == 8
     dry_runs = [
         text
         for kind, text in ui.transcript
         if kind == "agent" and "Dry run:" in text
     ]
     assert len(dry_runs) == 1
-    expected_selected = ui.selection_options[1].filename
+    expected_selected = ui.selection_options[7].filename
+    assert expected_selected == "game8.sfc"
     assert expected_selected in dry_runs[0]
     assert not any(
         "confirmation was cancelled" in text.casefold()
         for _kind, text in ui.transcript
     )
+
+
+def test_sdl_selection_scrolls_to_eighth_option() -> None:
+    ui = make_ui(actions=["down"] * 7 + ["east"], cfg=make_cfg())
+    selected = ui.select(sample_options(8), "Candidates")
+    assert selected == 8
+    assert ui.selection_index == 7
+    assert ui.selection_window_start == 3
+    ui2 = make_ui()
+    ui2.open_selection(sample_options(8), "Candidates", initial_index=7)
+    texts = " ".join(render(ui2))
+    assert "Super Mario Option 8 (USA)" in texts
+    assert ui2.selection_index == 7
+    assert ui2.selection_window_start == 3
 
 
 def _run_sdl_app_for_test(
