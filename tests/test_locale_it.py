@@ -63,6 +63,12 @@ def test_italian_catalog_spot_values() -> None:
     assert it["settings.idle_timeout"] == "Uscita per inattivit\u00e0"
     assert it["idle.warning"] == "Uscita tra {seconds} s. Premi un tasto per restare."
     assert it["diagnostics.title"] == "Diagnostica"
+    assert it["resume.available"] == (
+        "Esiste un download parziale ({percent}). Verr\u00e0 ripreso."
+    )
+    assert it["history.action_redownload"] == "Scarica di nuovo"
+    assert it["history.action_delete"] == "Elimina dalla cronologia"
+    assert it["history.confirm_delete"] == "Eliminare questa voce dalla cronologia?"
 
 
 def test_italian_and_english_placeholders_match() -> None:

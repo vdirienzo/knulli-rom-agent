@@ -183,7 +183,13 @@
     "header_size": "Dimensione",
     "header_path": "Percorso",
     "size_unknown": "Sconosciuta",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Scarica di nuovo",
+    "action_delete": "Elimina dalla cronologia",
+    "action_cancel": "Annulla",
+    "confirm_delete": "Eliminare questa voce dalla cronologia?",
+    "done_delete": "Voce eliminata.",
+    "error_redownload": "Impossibile scaricare di nuovo questa voce."
   },
   "space": {
     "title": "Spazio su disco",
@@ -342,6 +348,9 @@
     "gamelist_notice": "Aggiorna la gamelist o riavvia EmulationStation per vedere la modifica.",
     "m3u_notice": "Playlist generata: {path}.",
     "local_success": "File locale salvato in {path}."
+  },
+  "resume": {
+    "available": "Esiste un download parziale ({percent}). Verrà ripreso."
   },
   "local": {
     "understood": "Capito: {title} ({system}). Ricerca in corso...",
