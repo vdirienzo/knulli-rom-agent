@@ -47,6 +47,7 @@ from tools.download import (
     execute_download,
     finalize_download,
     nearest_existing_ancestor,
+    partial_base_path,
     prepare_download,
 )
 
@@ -858,12 +859,16 @@ def test_download_transient_retry_exhaustion_and_non_retryable_statuses(
         )
         assert result.status == "failed"
         assert result.error == "download_failed"
+        assert result.keep_partial is True
         assert result.attempts == 2
         assert len(sleeper.delays) == 1
         assert 0 < sleeper.delays[0] <= 4
         assert not dest.exists()
-        assert not (tmp_path / "fail.sfc.part").exists()
-        assert not (tmp_path / "fail.sfc.part.meta").exists()
+        part = tmp_path / "fail.sfc.part"
+        meta = tmp_path / "fail.sfc.part.meta"
+        assert part.exists()
+        assert meta.exists()
+        assert json.loads(meta.read_text(encoding="utf-8"))["bytes_written"] == part.stat().st_size
 
     statuses = (400, 401, 403, 404, 410)
     routes = {f"/s{code}": static_route(b"err", status=code) for code in statuses}
@@ -881,9 +886,12 @@ def test_download_transient_retry_exhaustion_and_non_retryable_statuses(
             )
             assert result.status == "failed"
             assert result.error == "download_failed"
+            assert result.keep_partial is False
             assert result.attempts == 1
             assert sleeper.delays == []
             assert not dest.exists()
+            assert not (tmp_path / f"s{code}.sfc.part").exists()
+            assert not (tmp_path / f"s{code}.sfc.part.meta").exists()
 
 
 def test_download_incomplete_retry_resumes_with_range_and_if_range(
@@ -1072,6 +1080,7 @@ def test_download_206_invalid_range_fails_and_cleans_up(tmp_path: Path) -> None:
         )
         assert result.status == "failed"
         assert result.error == "download_failed"
+        assert result.keep_partial is False
         assert not dest.exists()
         assert not part.exists()
         assert not meta.exists()
@@ -1182,6 +1191,7 @@ def test_download_416_complete_accepted_and_invalid_cleaned(tmp_path: Path) -> N
             allow_insecure_loopback=True,
         )
         assert result2.status == "failed"
+        assert result2.keep_partial is False
         assert result2.error == "download_failed"
         assert not dest2.exists()
         assert not part2.exists()
@@ -1230,6 +1240,7 @@ def test_download_checksum_mismatch_retries_once_from_scratch(tmp_path: Path) ->
         )
         assert result2.status == "failed"
         assert result2.error == "download_failed"
+        assert result2.keep_partial is False
         assert result2.attempts == 2
         assert calls2["count"] == 2
         assert not dest2.exists()
@@ -1328,7 +1339,10 @@ def test_download_validates_zip_and_7z_magic_and_rejects_rar(tmp_path: Path) -> 
             allow_insecure_loopback=True,
         )
         assert result.status == "failed"
+        assert result.keep_partial is False
         assert not dest.exists()
+        assert not (tmp_path / "game.zip.part").exists()
+        assert not (tmp_path / "game.zip.part.meta").exists()
         result_empty_zip = download(
             f"{server.base_url}/game.zip",
             dest,
@@ -1337,6 +1351,7 @@ def test_download_validates_zip_and_7z_magic_and_rejects_rar(tmp_path: Path) -> 
         )
         # Same server body still invalid; test empty ZIP magic separately.
         assert result_empty_zip.status == "failed"
+        assert result_empty_zip.keep_partial is False
 
     with serve({"/game.zip": static_route(b"PK\x05\x06" + b"\x00" * 18)}) as server:
         dest = tmp_path / "empty.zip"
@@ -1347,7 +1362,10 @@ def test_download_validates_zip_and_7z_magic_and_rejects_rar(tmp_path: Path) -> 
             allow_insecure_loopback=True,
         )
         assert result.status == "failed"
+        assert result.keep_partial is False
         assert not dest.exists()
+        assert not (tmp_path / "empty.zip.part").exists()
+        assert not (tmp_path / "empty.zip.part.meta").exists()
 
     with serve({"/game.zip": static_route(b"PK\x03\x04rest")}) as server:
         dest = tmp_path / "ok.zip"
@@ -1369,7 +1387,10 @@ def test_download_validates_zip_and_7z_magic_and_rejects_rar(tmp_path: Path) -> 
             allow_insecure_loopback=True,
         )
         assert result.status == "failed"
+        assert result.keep_partial is False
         assert not dest.exists()
+        assert not (tmp_path / "bad.7z.part").exists()
+        assert not (tmp_path / "bad.7z.part.meta").exists()
 
     with serve({"/game.7z": static_route(b"7z\xbc\xaf\x27\x1cpayload")}) as server:
         dest = tmp_path / "ok.7z"
@@ -1449,7 +1470,10 @@ def test_download_exact_size_mismatch_fails(tmp_path: Path) -> None:
             allow_insecure_loopback=True,
         )
         assert result2.status == "failed"
+        assert result2.keep_partial is False
         assert not dest2.exists()
+        assert not (tmp_path / "small.sfc.part").exists()
+        assert not (tmp_path / "small.sfc.part.meta").exists()
         dest3 = tmp_path / "large.sfc"
         result3 = download(
             f"{server.base_url}/game.sfc",
@@ -1459,7 +1483,10 @@ def test_download_exact_size_mismatch_fails(tmp_path: Path) -> None:
             allow_insecure_loopback=True,
         )
         assert result3.status == "failed"
+        assert result3.keep_partial is False
         assert not dest3.exists()
+        assert not (tmp_path / "large.sfc.part").exists()
+        assert not (tmp_path / "large.sfc.part.meta").exists()
 
 
 def test_download_content_length_short_and_overlong_abort(tmp_path: Path) -> None:
@@ -1479,10 +1506,15 @@ def test_download_content_length_short_and_overlong_abort(tmp_path: Path) -> Non
         )
         assert result.status == "failed"
         assert result.error == "download_failed"
+        assert result.keep_partial is True
         assert result.attempts == 2
         assert not dest.exists()
-        assert not (tmp_path / "short.sfc.part").exists()
-        assert not (tmp_path / "short.sfc.part.meta").exists()
+        part = tmp_path / "short.sfc.part"
+        meta = tmp_path / "short.sfc.part.meta"
+        assert part.exists()
+        assert meta.exists()
+        assert part.stat().st_size == len(payload)
+        assert json.loads(meta.read_text(encoding="utf-8"))["bytes_written"] == len(payload)
 
     response = FakeResponse(
         [b"TOO MUCH DATA"],
@@ -1498,8 +1530,11 @@ def test_download_content_length_short_and_overlong_abort(tmp_path: Path) -> Non
     )
     assert result2.status == "failed"
     assert result2.error == "download_failed"
+    assert result2.keep_partial is False
     assert result2.attempts == 1
     assert not dest2.exists()
+    assert not (tmp_path / "long.sfc.part").exists()
+    assert not (tmp_path / "long.sfc.part.meta").exists()
     assert response.closed is True
 
 
@@ -1520,6 +1555,7 @@ def test_download_stall_timeout_and_fake_timeout_retry(tmp_path: Path) -> None:
             stall_timeout_s=0.05,
             read_timeout_s=1,
             connect_timeout_s=1,
+            chunk_size_bytes=1,
         )
         started = time.monotonic()
         result = download(
@@ -1532,9 +1568,15 @@ def test_download_stall_timeout_and_fake_timeout_retry(tmp_path: Path) -> None:
         elapsed = time.monotonic() - started
         assert result.status == "failed"
         assert result.error == "download_failed"
+        assert result.keep_partial is True
         assert elapsed < 0.35
         assert not dest.exists()
-        assert not (tmp_path / "stall.sfc.part").exists()
+        part = tmp_path / "stall.sfc.part"
+        meta = tmp_path / "stall.sfc.part.meta"
+        assert part.exists()
+        assert part.read_bytes() == b"start"
+        assert meta.exists()
+        assert json.loads(meta.read_text(encoding="utf-8"))["bytes_written"] == 5
 
     timeout_response = FakeResponse([TimeoutError("timed out")], headers={"Content-Length": "5"})
     good_response = FakeResponse([b"HELLO"], headers={"Content-Length": "5"})
@@ -1611,26 +1653,15 @@ def test_download_max_download_mb_caps_content_length_and_written_bytes(
         assert not (tmp_path / "stream.sfc.part.meta").exists()
 
 
-def test_download_cancel_mid_transfer_cleans_partial_and_meta(tmp_path: Path) -> None:
+def test_download_cancel_mid_transfer_keeps_partial_and_meta(tmp_path: Path) -> None:
     payload = b"C" * 16384
     cancel = EventCancel()
 
-    def slow_route(handler: BaseHTTPRequestHandler) -> None:
-        handler.send_response(200)
-        handler.send_header("Content-Type", "application/octet-stream")
-        handler.send_header("Content-Length", str(len(payload)))
-        handler.end_headers()
-        handler.wfile.write(payload[:4096])
-        handler.wfile.flush()
-        cancel.set()
-        time.sleep(0.1)
-        try:
-            handler.wfile.write(payload[4096:])
-            handler.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+    def cancel_after_first_chunk(stage: str, data: dict[str, Any]) -> None:
+        if stage == "download" and int(data.get("downloaded_bytes", 0)) > 0:
+            cancel.set()
 
-    with serve({"/game.sfc": slow_route}) as server:
+    with serve({"/game.sfc": static_route(payload)}) as server:
         dest = tmp_path / "game.sfc"
         cfg = make_download_cfg(max_attempts=1, chunk_size_bytes=4096)
         result = download(
@@ -1639,12 +1670,21 @@ def test_download_cancel_mid_transfer_cleans_partial_and_meta(tmp_path: Path) ->
             cfg,
             allow_insecure_loopback=True,
             cancel=cancel,
+            emit=cancel_after_first_chunk,
         )
         assert result.status == "cancelled"
         assert result.error == "cancelled"
+        assert result.keep_partial is True
         assert not dest.exists()
-        assert not (tmp_path / "game.sfc.part").exists()
-        assert not (tmp_path / "game.sfc.part.meta").exists()
+        part = tmp_path / "game.sfc.part"
+        meta = tmp_path / "game.sfc.part.meta"
+        assert part.exists()
+        assert meta.exists()
+        assert part.stat().st_size == 4096
+        meta_data = json.loads(meta.read_text(encoding="utf-8"))
+        assert meta_data["url"] == f"{server.base_url}/game.sfc"
+        assert meta_data["expected_size"] == len(payload)
+        assert meta_data["bytes_written"] == 4096
 
     cancel2 = EventCancel()
     cancel2.set()
@@ -1658,9 +1698,12 @@ def test_download_cancel_mid_transfer_cleans_partial_and_meta(tmp_path: Path) ->
             cancel=cancel2,
         )
         assert result2.status == "cancelled"
+        assert result2.keep_partial is True
         assert result2.attempts == 0
         assert server.hits == []
         assert not dest2.exists()
+        assert not (tmp_path / "pre.sfc.part").exists()
+        assert not (tmp_path / "pre.sfc.part.meta").exists()
 
 
 def test_download_uses_cancel_wait_for_retry_delay(tmp_path: Path) -> None:
@@ -1731,6 +1774,459 @@ def test_download_invalid_urls_rejected_before_any_request(tmp_path: Path) -> No
     assert result.status == "failed"
     assert result.error == "url_not_allowed"
     assert result.attempts == 0
+
+
+# ---------------------------------------------------------------------------
+# Resume engine
+# ---------------------------------------------------------------------------
+
+
+def test_partial_base_path_is_deterministic_from_url_and_destination(
+    tmp_path: Path,
+) -> None:
+    temp_dir = tmp_path / "tmp"
+    url = "https://archive.org/download/item/Game.sfc"
+    destination = tmp_path / "roms" / "snes" / "Game.sfc"
+    expected_name = (
+        hashlib.sha256((url + "\0" + str(destination)).encode("utf-8")).hexdigest()[:16]
+        + "-Game.sfc"
+    )
+    base = partial_base_path(temp_dir, url, destination, "Game.sfc")
+    assert isinstance(base, Path)
+    assert base == temp_dir / expected_name
+    assert base == partial_base_path(temp_dir, url, destination, "Game.sfc")
+    assert base != partial_base_path(temp_dir, url + "/other", destination, "Game.sfc")
+    assert base != partial_base_path(
+        temp_dir, url, tmp_path / "roms" / "genesis" / "Game.sfc", "Game.sfc"
+    )
+    assert base != partial_base_path(temp_dir, url, destination, "Other.sfc")
+    assert not temp_dir.exists()
+
+
+def test_download_keeps_partial_on_transient_failures(tmp_path: Path) -> None:
+    routes = {
+        f"/s{code}": static_route(b"busy", status=code)
+        for code in (408, 429, 502)
+    }
+    with serve(routes) as server:
+        cfg = make_download_cfg(max_attempts=2, retry_backoff_max_s=0.01)
+        for code in (408, 429, 502):
+            dest = tmp_path / f"s{code}.sfc"
+            result = download(
+                f"{server.base_url}/s{code}",
+                dest,
+                cfg,
+                allow_insecure_loopback=True,
+                sleeper=FakeSleeper(),
+            )
+            part = tmp_path / f"s{code}.sfc.part"
+            meta = tmp_path / f"s{code}.sfc.part.meta"
+            assert result.status == "failed"
+            assert result.keep_partial is True
+            assert result.attempts == 2
+            assert not dest.exists()
+            assert part.exists()
+            assert meta.exists()
+            meta_data = json.loads(meta.read_text(encoding="utf-8"))
+            assert meta_data["bytes_written"] == part.stat().st_size
+
+    payload = b"NETDATA"
+    dest_net = tmp_path / "net.sfc"
+    part_net = tmp_path / "net.sfc.part"
+    meta_net = tmp_path / "net.sfc.part.meta"
+    url_net = "https://archive.org/download/item/net.sfc"
+    part_net.write_bytes(payload[:3])
+    meta_net.write_text(
+        json.dumps(
+            {
+                "url": url_net,
+                "expected_size": len(payload),
+                "etag": '"net"',
+                "last_modified": None,
+                "md5": None,
+                "sha1": None,
+                "bytes_written": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    opener = FakeOpener([OSError("network down"), OSError("network down")])
+    result_net = download(
+        url_net,
+        dest_net,
+        make_download_cfg(max_attempts=2),
+        opener=opener,
+        sleeper=FakeSleeper(),
+    )
+    assert result_net.status == "failed"
+    assert result_net.error == "download_failed"
+    assert result_net.keep_partial is True
+    assert not dest_net.exists()
+    assert part_net.read_bytes() == payload[:3]
+    meta_data = json.loads(meta_net.read_text(encoding="utf-8"))
+    assert meta_data["bytes_written"] == 3
+    assert meta_data["etag"] == '"net"'
+
+
+def test_download_deletes_partial_on_404_416_checksum_and_magic_failures(
+    tmp_path: Path,
+) -> None:
+    payload = b"GOODDATA"
+    good_md5 = hashlib.md5(payload).hexdigest()
+
+    # 404 after a valid partial exists is a terminal error.
+    dest_404 = tmp_path / "missing.sfc"
+    part_404 = tmp_path / "missing.sfc.part"
+    meta_404 = tmp_path / "missing.sfc.part.meta"
+    part_404.write_bytes(payload[:4])
+    with serve({"/missing.sfc": static_route(b"missing", status=404)}) as server:
+        meta_404.write_text(
+            json.dumps(
+                {
+                    "url": f"{server.base_url}/missing.sfc",
+                    "expected_size": len(payload),
+                    "etag": None,
+                    "last_modified": None,
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": 4,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result_404 = download(
+            f"{server.base_url}/missing.sfc",
+            dest_404,
+            make_download_cfg(max_attempts=2),
+            allow_insecure_loopback=True,
+            sleeper=FakeSleeper(),
+        )
+        assert result_404.status == "failed"
+        assert result_404.keep_partial is False
+        assert not dest_404.exists()
+        assert not part_404.exists()
+        assert not meta_404.exists()
+
+    # Incoherent 416 is a terminal error.
+    dest_416 = tmp_path / "range.sfc"
+    part_416 = tmp_path / "range.sfc.part"
+    meta_416 = tmp_path / "range.sfc.part.meta"
+    part_416.write_bytes(payload[:3])
+    with serve(
+        {
+            "/range.sfc": static_route(
+                b"",
+                status=416,
+                headers={"Content-Range": f"bytes */{len(payload)}"},
+                content_length=0,
+            )
+        }
+    ) as server:
+        meta_416.write_text(
+            json.dumps(
+                {
+                    "url": f"{server.base_url}/range.sfc",
+                    "expected_size": len(payload),
+                    "etag": None,
+                    "last_modified": None,
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": 3,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result_416 = download(
+            f"{server.base_url}/range.sfc",
+            dest_416,
+            make_download_cfg(max_attempts=1),
+            expected_size=len(payload),
+            allow_insecure_loopback=True,
+        )
+        assert result_416.status == "failed"
+        assert result_416.keep_partial is False
+        assert not dest_416.exists()
+        assert not part_416.exists()
+        assert not meta_416.exists()
+
+    # Checksum mismatch after the one restart deletes both files.
+    with serve({"/bad.sfc": static_route(b"BADDATA!")}) as server:
+        dest_bad = tmp_path / "bad.sfc"
+        result_bad = download(
+            f"{server.base_url}/bad.sfc",
+            dest_bad,
+            make_download_cfg(max_attempts=1),
+            expected_md5=good_md5,
+            allow_insecure_loopback=True,
+        )
+        assert result_bad.status == "failed"
+        assert result_bad.keep_partial is False
+        assert result_bad.attempts == 2
+        assert not dest_bad.exists()
+        assert not (tmp_path / "bad.sfc.part").exists()
+        assert not (tmp_path / "bad.sfc.part.meta").exists()
+
+    # Failed archive magic check deletes both files.
+    with serve({"/magic.zip": static_route(b"not a zip")}) as server:
+        dest_magic = tmp_path / "magic.zip"
+        result_magic = download(
+            f"{server.base_url}/magic.zip",
+            dest_magic,
+            make_download_cfg(max_attempts=1),
+            allow_insecure_loopback=True,
+        )
+        assert result_magic.status == "failed"
+        assert result_magic.keep_partial is False
+        assert not dest_magic.exists()
+        assert not (tmp_path / "magic.zip.part").exists()
+        assert not (tmp_path / "magic.zip.part.meta").exists()
+
+
+def test_execute_download_uses_stable_partial_path_and_resumes_across_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    payload = b"R" * 16384
+    total = len(payload)
+    cancel = EventCancel()
+    requests_seen: list[dict[str, str]] = []
+
+    def first_route(handler: BaseHTTPRequestHandler) -> None:
+        headers = {k.lower(): v for k, v in handler.headers.items()}
+        requests_seen.append(headers)
+        send_body(handler, payload, headers={"ETag": '"v1"'})
+
+    def cancel_after_first_chunk(stage: str, data: dict[str, Any]) -> None:
+        if stage == "download" and int(data.get("downloaded_bytes", 0)) > 0:
+            cancel.set()
+
+    with serve({"/Game.sfc": first_route}) as server:
+        cfg = make_app_cfg(
+            tmp_path,
+            download_cfg=make_download_cfg(max_attempts=1, chunk_size_bytes=4096),
+        )
+        systems = load_systems()
+        target = make_target(
+            url=f"{server.base_url}/Game.sfc",
+            system="snes",
+            filename="Game.sfc",
+            size_bytes=total,
+            title="Game",
+        )
+        destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+        base = partial_base_path(
+            cfg.paths.effective_temp_dir,
+            target.url,
+            destination,
+            target.filename,
+        )
+        plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        provenance = ProvenanceRegistry("session")
+        approval = provenance.issue_approval(target)
+        result = execute_download(
+            plan,
+            approval,
+            cfg=cfg,
+            run_blocking=lambda work: work(None, None),
+            emit=cancel_after_first_chunk,
+            cancel=cancel,
+            systems=systems,
+            allow_insecure_loopback=True,
+        )
+        part = Path(str(base) + ".part")
+        meta = Path(str(part) + ".meta")
+        assert result.status == "cancelled"
+        assert result.keep_partial is True
+        assert not destination.exists()
+        assert part.exists()
+        assert meta.exists()
+        assert part.stat().st_size == 4096
+        assert sorted(p.name for p in cfg.paths.effective_temp_dir.iterdir()) == sorted(
+            [part.name, meta.name]
+        )
+        meta_data = json.loads(meta.read_text(encoding="utf-8"))
+        assert meta_data["url"] == target.url
+        assert meta_data["expected_size"] == total
+        assert meta_data["etag"] == '"v1"'
+        assert meta_data["bytes_written"] == 4096
+        resumed_from = 4096
+
+        def range_route(handler: BaseHTTPRequestHandler) -> None:
+            headers = {k.lower(): v for k, v in handler.headers.items()}
+            requests_seen.append(headers)
+            assert headers.get("range") == f"bytes={resumed_from}-"
+            assert headers.get("if-range") == '"v1"'
+            rest = payload[resumed_from:]
+            send_body(
+                handler,
+                rest,
+                status=206,
+                headers={
+                    "Content-Range": f"bytes {resumed_from}-{total - 1}/{total}",
+                    "ETag": '"v1"',
+                },
+            )
+
+        server.routes["/Game.sfc"] = range_route
+        plan2 = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        assert "resume:25" in plan2.warnings
+        approval2 = provenance.issue_approval(target)
+        result2 = execute_download(
+            plan2,
+            approval2,
+            cfg=cfg,
+            run_blocking=lambda work: work(None, None),
+            systems=systems,
+            allow_insecure_loopback=True,
+        )
+        assert result2.status == "done"
+        assert result2.path == str(base)
+        assert base.read_bytes() == payload
+        assert not part.exists()
+        assert not meta.exists()
+        assert len(requests_seen) == 2
+        assert "range" not in requests_seen[0]
+        assert requests_seen[1]["range"] == f"bytes={resumed_from}-"
+
+
+def test_execute_download_keeps_on_transient_and_deletes_on_terminal_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    payload = b"TRANSIENT" * 100
+    with serve({"/Game.sfc": static_route(b"busy", status=503)}) as server:
+        cfg = make_app_cfg(
+            tmp_path,
+            download_cfg=make_download_cfg(max_attempts=1),
+        )
+        systems = load_systems()
+        target = make_target(
+            url=f"{server.base_url}/Game.sfc",
+            system="snes",
+            filename="Game.sfc",
+            size_bytes=len(payload),
+            title="Game",
+        )
+        destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+        base = partial_base_path(
+            cfg.paths.effective_temp_dir,
+            target.url,
+            destination,
+            target.filename,
+        )
+        plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        provenance = ProvenanceRegistry("session")
+        approval = provenance.issue_approval(target)
+        result = execute_download(
+            plan,
+            approval,
+            cfg=cfg,
+            run_blocking=lambda work: work(None, None),
+            systems=systems,
+            allow_insecure_loopback=True,
+        )
+        part = Path(str(base) + ".part")
+        meta = Path(str(part) + ".meta")
+        assert result.status == "failed"
+        assert result.keep_partial is True
+        assert not destination.exists()
+        assert part.exists()
+        assert meta.exists()
+
+        server.routes["/Game.sfc"] = static_route(b"missing", status=404)
+        plan2 = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        approval2 = provenance.issue_approval(target)
+        result2 = execute_download(
+            plan2,
+            approval2,
+            cfg=cfg,
+            run_blocking=lambda work: work(None, None),
+            systems=systems,
+            allow_insecure_loopback=True,
+        )
+        assert result2.status == "failed"
+        assert result2.keep_partial is False
+        assert not destination.exists()
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_execute_download_cancel_with_operation_runner_keeps_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    payload = b"RUNNER" * 4000
+
+    def slow_route(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/octet-stream")
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.send_header("ETag", '"runner"')
+        handler.end_headers()
+        handler.wfile.write(payload[:4096])
+        handler.wfile.flush()
+        time.sleep(0.2)
+        try:
+            handler.wfile.write(payload[4096:])
+            handler.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    with serve({"/Game.sfc": slow_route}) as server:
+        cfg = make_app_cfg(
+            tmp_path,
+            download_cfg=make_download_cfg(max_attempts=1, chunk_size_bytes=4096),
+        )
+        systems = load_systems()
+        target = make_target(
+            url=f"{server.base_url}/Game.sfc",
+            system="snes",
+            filename="Game.sfc",
+            size_bytes=len(payload),
+            title="Game",
+        )
+        destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+        base = partial_base_path(
+            cfg.paths.effective_temp_dir,
+            target.url,
+            destination,
+            target.filename,
+        )
+        part = Path(str(base) + ".part")
+        meta = Path(str(part) + ".meta")
+        plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        provenance = ProvenanceRegistry("session")
+        approval = provenance.issue_approval(target)
+        runner = OperationRunner(tick_s=0.01, render_interval_s=0.02)
+        cancel = EventCancel()
+
+        def cancel_after_progress(stage: str, data: dict[str, Any]) -> None:
+            if stage == "download" and int(data.get("downloaded_bytes", 0)) > 0:
+                cancel.set()
+                runner.cancel()
+
+        try:
+            result = execute_download(
+                plan,
+                approval,
+                cfg=cfg,
+                run_blocking=runner,
+                emit=cancel_after_progress,
+                systems=systems,
+                allow_insecure_loopback=True,
+            )
+        finally:
+            runner.close()
+        assert result.status == "cancelled"
+        assert result.keep_partial is True
+        assert not destination.exists()
+        assert part.exists()
+        assert meta.exists()
+        assert 0 < part.stat().st_size < len(payload)
+        assert (
+            json.loads(meta.read_text(encoding="utf-8"))["bytes_written"]
+            == part.stat().st_size
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2046,6 +2542,199 @@ def test_prepare_download_disk_usage_warning(
     )
     assert "disk_usage:95" in plan.warnings
     assert plan.space.ok is False
+
+
+def test_prepare_download_resume_warning_and_reduced_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    target = make_target(
+        system="snes",
+        filename="Game (USA).sfc",
+        size_bytes=1000,
+        title="Game",
+    )
+    destination = cfg.paths.roms_root / "snes" / "Game (USA).sfc"
+    temp_dir = cfg.paths.effective_temp_dir
+    temp_dir.mkdir(parents=True)
+    base = partial_base_path(temp_dir, target.url, destination, target.filename)
+    part = Path(str(base) + ".part")
+    meta = Path(str(part) + ".meta")
+    part.write_bytes(b"P" * 250)
+    meta.write_text(
+        json.dumps(
+            {
+                "url": target.url,
+                "expected_size": 1000,
+                "etag": '"v1"',
+                "last_modified": None,
+                "md5": None,
+                "sha1": None,
+                "bytes_written": 250,
+            }
+        ),
+        encoding="utf-8",
+    )
+    before_part = part.read_bytes()
+    before_meta = meta.read_text(encoding="utf-8")
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert "resume:25" in plan.warnings
+    assert plan.space.download_bytes == 750
+    assert part.read_bytes() == before_part
+    assert meta.read_text(encoding="utf-8") == before_meta
+    assert sorted(p.name for p in temp_dir.iterdir()) == sorted(
+        [part.name, meta.name]
+    )
+    assert not cfg.paths.roms_root.exists()
+
+    # Percent clamps at 100 and the remaining download size bottoms out at 0.
+    part.write_bytes(b"P" * 1500)
+    plan_full = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert "resume:100" in plan_full.warnings
+    assert plan_full.space.download_bytes == 0
+
+    # An unknown plan size uses the meta expected size for the percentage.
+    part.write_bytes(b"P" * 250)
+    unknown = prepare_download(
+        make_target(
+            system="snes",
+            filename="Game (USA).sfc",
+            size_bytes=None,
+            title="Game",
+        ),
+        cfg=cfg,
+        systems=systems,
+        state_store=None,
+    )
+    assert "resume:25" in unknown.warnings
+    assert unknown.space.download_bytes == 0
+
+    # The meta URL is compared after URL normalization.
+    raw_url = "https://ARCHIVE.ORG:443/download/item/Game.sfc"
+    normalized_url = "https://archive.org/download/item/Game.sfc"
+    raw_target = make_target(
+        url=raw_url,
+        system="snes",
+        filename="Game.sfc",
+        size_bytes=1000,
+        title="Game",
+    )
+    raw_destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+    raw_base = partial_base_path(temp_dir, raw_url, raw_destination, "Game.sfc")
+    raw_part = Path(str(raw_base) + ".part")
+    raw_meta = Path(str(raw_part) + ".meta")
+    raw_part.write_bytes(b"R" * 100)
+    raw_meta.write_text(
+        json.dumps(
+            {
+                "url": normalized_url,
+                "expected_size": 1000,
+                "etag": None,
+                "last_modified": None,
+                "md5": None,
+                "sha1": None,
+                "bytes_written": 100,
+            }
+        ),
+        encoding="utf-8",
+    )
+    raw_plan = prepare_download(
+        raw_target, cfg=cfg, systems=systems, state_store=None
+    )
+    assert "resume:10" in raw_plan.warnings
+    assert raw_plan.space.download_bytes == 900
+    assert raw_part.read_bytes() == b"R" * 100
+    assert raw_meta.exists()
+
+
+def test_prepare_download_ignores_invalid_or_mismatched_partial_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    target = make_target(
+        system="snes",
+        filename="Game.sfc",
+        size_bytes=1000,
+        title="Game",
+    )
+    destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+    temp_dir = cfg.paths.effective_temp_dir
+    temp_dir.mkdir(parents=True)
+    base = partial_base_path(temp_dir, target.url, destination, target.filename)
+    part = Path(str(base) + ".part")
+    meta = Path(str(part) + ".meta")
+    part.write_bytes(b"P" * 250)
+
+    def write_meta(**overrides: Any) -> None:
+        payload: dict[str, Any] = {
+            "url": target.url,
+            "expected_size": 1000,
+            "etag": '"v1"',
+            "last_modified": None,
+            "md5": None,
+            "sha1": None,
+            "bytes_written": 250,
+        }
+        payload.update(overrides)
+        meta.write_text(json.dumps(payload), encoding="utf-8")
+
+    for overrides in (
+        {"url": "https://archive.org/download/item/Other.sfc"},
+        {"expected_size": 999},
+        {"expected_size": "1000"},
+        {"expected_size": True},
+    ):
+        write_meta(**overrides)
+        plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+        assert not any(w.startswith("resume:") for w in plan.warnings), overrides
+        assert plan.space.download_bytes == 1000
+        assert part.read_bytes() == b"P" * 250
+        assert meta.exists()
+
+    meta.unlink()
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan.warnings)
+    assert plan.space.download_bytes == 1000
+    assert part.exists()
+
+    meta.write_text("not json", encoding="utf-8")
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan.warnings)
+    assert plan.space.download_bytes == 1000
+    assert part.exists()
+
+    write_meta()
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"OUTSIDE")
+    part.unlink()
+    try:
+        part.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are not supported")
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan.warnings)
+    assert plan.space.download_bytes == 1000
+    assert outside.read_bytes() == b"OUTSIDE"
+    assert part.is_symlink()
+    assert meta.exists()
+
+    part.unlink()
+    part.write_bytes(b"P" * 250)
+    meta.unlink()
+    try:
+        meta.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are not supported")
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan.warnings)
+    assert plan.space.download_bytes == 1000
+    assert outside.read_bytes() == b"OUTSIDE"
+    assert meta.is_symlink()
+    assert part.read_bytes() == b"P" * 250
 
 
 def test_ensure_approval_plan_once_reuse_and_reject_per_turn(

@@ -310,6 +310,19 @@ def discard_partial_downloads(temp_dir: str | os.PathLike[str]) -> int:
     return removed
 
 
+def partial_base_path(
+    temp_dir: str | os.PathLike[str],
+    url: str,
+    destination: str | os.PathLike[str],
+    filename: str,
+) -> Path:
+    """Return the stable temp path prefix for a URL and final destination."""
+    digest = hashlib.sha256(
+        (url + "\0" + str(destination)).encode("utf-8")
+    ).hexdigest()[:16]
+    return Path(temp_dir) / f"{digest}-{filename}"
+
+
 # ---------------------------------------------------------------------------
 # Download helpers
 # ---------------------------------------------------------------------------
@@ -803,7 +816,11 @@ def download(
         exp_size = expected_size
 
     def _fail(
-        error: str, hint: str, attempts: int = 0, size: int | None = None
+        error: str,
+        hint: str,
+        attempts: int = 0,
+        size: int | None = None,
+        keep_partial: bool = False,
     ) -> DownloadResult:
         return DownloadResult(
             status="failed",
@@ -814,9 +831,12 @@ def download(
             size_bytes=size,
             checksum_verified=False,
             warnings=list(warnings),
+            keep_partial=keep_partial,
         )
 
-    def _cancelled(attempts: int = 0) -> DownloadResult:
+    def _cancelled(
+        attempts: int = 0, keep_partial: bool = False
+    ) -> DownloadResult:
         return DownloadResult(
             status="cancelled",
             error="cancelled",
@@ -825,6 +845,7 @@ def download(
             backend="urllib",
             checksum_verified=False,
             warnings=list(warnings),
+            keep_partial=keep_partial,
         )
 
     try:
@@ -847,7 +868,7 @@ def download(
             f"The file exceeds the maximum download size of {cfg.max_download_mb} MB.",
         )
     if _is_cancelled(cancel):
-        return _cancelled(0)
+        return _cancelled(0, keep_partial=True)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -946,10 +967,19 @@ def download(
     stall_limit = float(cfg.stall_timeout_s)
     chunk_size = max(1, int(cfg.chunk_size_bytes))
 
+    def _kept_fail(
+        error: str, hint: str, attempts: int = 0, size: int | None = None
+    ) -> DownloadResult:
+        _sync_meta_bytes(meta_path, part, meta)
+        return _fail(error, hint, attempts, size, keep_partial=True)
+
+    def _kept_cancelled(attempts: int = 0) -> DownloadResult:
+        _sync_meta_bytes(meta_path, part, meta)
+        return _cancelled(attempts, keep_partial=True)
+
     while True:
         if _is_cancelled(cancel):
-            _cleanup_download_files(part, meta_path)
-            return _cancelled(attempts)
+            return _kept_cancelled(attempts)
 
         try:
             current_stat = os.lstat(part)
@@ -1052,8 +1082,7 @@ def download(
                         )
                         retry_needed = True
                     else:
-                        _cleanup_download_files(part, meta_path)
-                        return _fail(
+                        return _kept_fail(
                             "download_failed",
                             f"Server returned HTTP {code}.",
                             attempts,
@@ -1079,8 +1108,7 @@ def download(
                     retry_delay = _backoff_delay(cfg, attempts - 1)
                     retry_needed = True
                 else:
-                    _cleanup_download_files(part, meta_path)
-                    return _fail(
+                    return _kept_fail(
                         "download_failed",
                         "Network error while downloading the file.",
                         attempts,
@@ -1097,8 +1125,7 @@ def download(
                     retry_delay = _backoff_delay(cfg, attempts - 1)
                     retry_needed = True
                 else:
-                    _cleanup_download_files(part, meta_path)
-                    return _fail(
+                    return _kept_fail(
                         "download_failed",
                         "Network error while downloading the file.",
                         attempts,
@@ -1107,8 +1134,7 @@ def download(
             if retry_needed:
                 _sync_meta_bytes(meta_path, part, meta)
                 if not _sleep_with_cancel(retry_delay or 0.0, sleeper, cancel):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
 
             if response is None:
@@ -1156,16 +1182,19 @@ def download(
                         "The URL redirected to a disallowed location.",
                         attempts,
                     )
-                if status in _TRANSIENT_STATUSES and attempts < max_attempts:
+                if status in _TRANSIENT_STATUSES:
                     _sync_meta_bytes(meta_path, part, meta)
-                    if not _sleep_with_cancel(
-                        _retry_delay(cfg, attempts - 1, status, response_headers),
-                        sleeper,
-                        cancel,
-                    ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
-                    continue
+                    if attempts < max_attempts:
+                        if not _sleep_with_cancel(
+                            _retry_delay(cfg, attempts - 1, status, response_headers),
+                            sleeper,
+                            cancel,
+                        ):
+                            return _kept_cancelled(attempts)
+                        continue
+                    return _kept_fail(
+                        "download_failed", f"Server returned HTTP {status}.", attempts
+                    )
                 _cleanup_download_files(part, meta_path)
                 return _fail(
                     "download_failed", f"Server returned HTTP {status}.", attempts
@@ -1365,11 +1394,9 @@ def download(
                     if not _sleep_with_cancel(
                         _backoff_delay(cfg, attempts - 1), sleeper, cancel
                     ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
+                        return _kept_cancelled(attempts)
                     continue
-                _cleanup_download_files(part, meta_path)
-                return _fail(
+                return _kept_fail(
                     "download_failed",
                     "Download was incomplete: fewer bytes were received than declared.",
                     attempts,
@@ -1401,24 +1428,27 @@ def download(
                     if not _sleep_with_cancel(
                         _backoff_delay(cfg, attempts - 1), sleeper, cancel
                     ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
+                        return _kept_cancelled(attempts)
                     continue
-                _cleanup_download_files(part, meta_path)
-                return _fail(
+                return _kept_fail(
                     "download_failed",
                     "Download was incomplete: fewer bytes were received than expected.",
                     attempts,
                 )
             if exp_size is not None and final_size < exp_size:
-                if content_length is None and attempts < max_attempts:
+                if content_length is None:
                     _sync_meta_bytes(meta_path, part, meta)
-                    if not _sleep_with_cancel(
-                        _backoff_delay(cfg, attempts - 1), sleeper, cancel
-                    ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
-                    continue
+                    if attempts < max_attempts:
+                        if not _sleep_with_cancel(
+                            _backoff_delay(cfg, attempts - 1), sleeper, cancel
+                        ):
+                            return _kept_cancelled(attempts)
+                        continue
+                    return _kept_fail(
+                        "download_failed",
+                        "Download was incomplete: fewer bytes were received than expected.",
+                        attempts,
+                    )
                 _cleanup_download_files(part, meta_path)
                 return _fail(
                     "download_failed",
@@ -1497,8 +1527,7 @@ def download(
                 warnings=list(warnings),
             )
         except _Cancelled:
-            _cleanup_download_files(part, meta_path)
-            return _cancelled(attempts)
+            return _kept_cancelled(attempts)
         except _TooLarge:
             _cleanup_download_files(part, meta_path)
             return _fail(
@@ -1532,11 +1561,9 @@ def download(
                 if not _sleep_with_cancel(
                     _backoff_delay(cfg, attempts - 1), sleeper, cancel
                 ):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
-            _cleanup_download_files(part, meta_path)
-            return _fail(
+            return _kept_fail(
                 "download_failed",
                 "Download stalled or timed out.",
                 attempts,
@@ -1554,11 +1581,9 @@ def download(
                 if not _sleep_with_cancel(
                     _backoff_delay(cfg, attempts - 1), sleeper, cancel
                 ):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
-            _cleanup_download_files(part, meta_path)
-            return _fail(
+            return _kept_fail(
                 "download_failed",
                 "Network error while downloading the file.",
                 attempts,
@@ -1636,6 +1661,18 @@ def _installed_title_match(
         if cleaned:
             return cleaned
     return None
+
+
+def _partial_plan_url(url: str, cfg: Any) -> str:
+    """Return the URL form stored in partial metadata for this plan."""
+    try:
+        return validate_https_url(
+            url,
+            cfg.download.allowed_hosts,
+            allow_insecure_loopback=True,
+        )
+    except Exception:
+        return url
 
 
 def prepare_download(
@@ -1726,7 +1763,55 @@ def prepare_download(
         warnings.append(f"bios_missing:{missing_text}")
 
     temp_dir = cfg.paths.effective_temp_dir
-    space = check_space(temp_dir, dest_dir, size_value or 0, 0, cfg.download)
+    destination = dest_dir / safe_filename
+    partial_base = partial_base_path(
+        temp_dir, target.url, destination, safe_filename
+    )
+    partial_path = Path(str(partial_base) + ".part")
+    partial_meta_path = Path(str(partial_path) + ".meta")
+    resume_bytes = 0
+    has_resume = False
+    partial_expected = size_value
+    try:
+        partial_stat = os.lstat(partial_path)
+    except OSError:
+        partial_stat = None
+    if partial_stat is not None and stat.S_ISREG(partial_stat.st_mode):
+        partial_meta = _read_meta(partial_meta_path)
+        if partial_meta is not None:
+            stored_url = partial_meta.get("url")
+            plan_url = _partial_plan_url(target.url, cfg)
+            if isinstance(stored_url, str) and stored_url == plan_url:
+                stored_size = partial_meta.get("expected_size")
+                size_matches = True
+                if stored_size is not None:
+                    if (
+                        isinstance(stored_size, bool)
+                        or not isinstance(stored_size, int)
+                        or stored_size < 0
+                    ):
+                        size_matches = False
+                    elif size_value is not None and stored_size != size_value:
+                        size_matches = False
+                if size_matches:
+                    has_resume = True
+                    resume_bytes = int(partial_stat.st_size)
+                    if partial_expected is None and isinstance(stored_size, int):
+                        partial_expected = stored_size
+    if has_resume:
+        if partial_expected is not None and partial_expected > 0:
+            percent = int(100 * resume_bytes / partial_expected)
+            percent = max(0, min(100, percent))
+        else:
+            percent = 0
+        warnings.append(f"resume:{percent}")
+    space = check_space(
+        temp_dir,
+        dest_dir,
+        max(0, (size_value or 0) - resume_bytes),
+        0,
+        cfg.download,
+    )
     try:
         ancestor = nearest_existing_ancestor(temp_dir)
         usage = shutil.disk_usage(ancestor)
@@ -2054,8 +2139,13 @@ def execute_download(
             plan=plan,
             warnings=list(plan.warnings),
         )
-    op_id = f"dl-{uuid.uuid4().hex[:12]}"
-    tmp_path = temp_dir / f"{op_id}-{plan.filename}"
+    tmp_path = partial_base_path(
+        temp_dir,
+        plan.url,
+        Path(plan.dest_dir) / plan.filename,
+        plan.filename,
+    )
+    keep_partial = {"value": False}
 
     def work(worker_emit: Any, worker_cancel: Any) -> DownloadResult:
         effective_emit = worker_emit if worker_emit is not None else emit
@@ -2072,8 +2162,10 @@ def execute_download(
             allow_insecure_loopback=allow_insecure_loopback,
         )
         if dl.status != "done":
-            _cleanup_companions(tmp_path)
-            _remove_quiet(tmp_path)
+            keep_partial["value"] = bool(dl.keep_partial)
+            if not dl.keep_partial:
+                _cleanup_companions(tmp_path)
+                _remove_quiet(tmp_path)
             dl.system = plan.system
             dl.plan = plan
             if not dl.warnings:
@@ -2272,8 +2364,12 @@ def execute_download(
         plan=plan,
     )
     if result.status != "done":
-        _cleanup_companions(tmp_path)
-        _remove_quiet(tmp_path)
+        kept = bool(result.keep_partial or keep_partial["value"])
+        if kept:
+            result.keep_partial = True
+        else:
+            _cleanup_companions(tmp_path)
+            _remove_quiet(tmp_path)
         if not result.warnings:
             result.warnings = list(plan.warnings)
         if result.system is None:
@@ -2907,5 +3003,6 @@ __all__ = [
     "execute_download",
     "finalize_download",
     "nearest_existing_ancestor",
+    "partial_base_path",
     "prepare_download",
 ]

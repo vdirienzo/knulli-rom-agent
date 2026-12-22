@@ -334,6 +334,7 @@ class DownloadResult:
     plan: DownloadPlan | None = None
     staging_dir: str | None = None
     kind: str = "single"
+    keep_partial: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the public tool-facing payload without internal fields."""
