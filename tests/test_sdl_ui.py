@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
+import time
 from collections import deque
 from hashlib import sha256
 from pathlib import Path
@@ -25,7 +27,7 @@ from ui.input import EOF, Key
 from ui.sdl_ui import SdlKeyReader, SdlUI
 from ui.sdl_views import home_actions, render_ui
 from ui.terminal_ui import Option, make_option
-from ui.theme import DEFAULT_THEME, THEME_NAMES
+from ui.theme import DEFAULT_THEME, THEME_NAMES, get_theme
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYWORDS = json.loads((ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
@@ -2554,3 +2556,565 @@ def test_run_app_sdl_without_bundle_keeps_three_actions(tmp_path) -> None:
         ("history", "canvas.home.history"),
         ("exit", "canvas.home.exit"),
     ]
+
+
+# ----------------------------------------------------------------------
+# M3 header chips, idle exit, diagnostics panel and settings jobs
+# ----------------------------------------------------------------------
+
+
+class _StyledCanvas(Canvas):
+    def __init__(self, width: int, height: int) -> None:
+        super().__init__(width, height)
+        self.text_draws: list[tuple[int, int, str, tuple, str]] = []
+
+    def draw_text(self, x, y, text, color, font="normal", tracking=0):
+        self.text_draws.append((int(x), int(y), str(text), tuple(color), str(font)))
+        return super().draw_text(x, y, text, color, font, tracking)
+
+
+class _QuietBackend:
+    def __init__(self, actions: Any = ()) -> None:
+        self.queue = deque(actions)
+        self.presented = 0
+        self.closed = False
+
+    def present(self, canvas: Any) -> None:
+        self.presented += 1
+
+    def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if self.queue:
+            return [self.queue.popleft()]
+        time.sleep(0.001)
+        return []
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _JobController(_StubController):
+    def __init__(
+        self,
+        *,
+        rows: Any = None,
+        runner: Any = None,
+        writer: Any = None,
+        read_only: bool = False,
+    ) -> None:
+        self._rows = list(
+            rows
+            if rows is not None
+            else (
+                ("diagnostics", "action"),
+                ("export_report", "action"),
+                ("clear_history", "action"),
+            )
+        )
+        self.diagnostics_runner = runner
+        self.report_writer = writer
+        self.read_only = read_only
+        self.last_action_key = ""
+        self.last_action_params: dict[str, Any] = {}
+        self.perform_calls: list[str] = []
+
+    def rows(self) -> list[tuple[str, str]]:
+        return list(self._rows)
+
+    def perform(self, action: str) -> None:
+        self.perform_calls.append(action)
+        if self.read_only:
+            from core.settings import SettingsReadOnlyError
+
+            raise SettingsReadOnlyError("read-only mode")
+
+
+def test_header_draws_clock_and_battery_chips_only_when_enabled() -> None:
+    ui = make_ui()
+    ui.set_battery(SimpleNamespace(capacity=80, charging=False))
+    ui.set_clock_text("12:34")
+
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "80%" not in texts
+
+    ui.set_show_clock(True)
+    ui.set_show_battery(True)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" in texts
+    assert "80%" in texts
+
+    ui.set_show_clock(False)
+    ui.set_show_battery(False)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "80%" not in texts
+
+    # A malformed battery status hides the chip and never raises.
+    ui.set_show_battery(True)
+    for malformed in (
+        SimpleNamespace(capacity="bad", charging=False),
+        SimpleNamespace(capacity=True, charging=False),
+        {"capacity": None, "charging": True},
+        None,
+    ):
+        ui.set_battery(malformed)
+        ui.canvas.texts.clear()
+        texts = render(ui)
+        assert "%" not in "\n".join(texts)
+
+
+def test_header_battery_colors_by_capacity_and_charging() -> None:
+    theme = get_theme(DEFAULT_THEME)
+    cases = (
+        (SimpleNamespace(capacity=10, charging=True), theme.lime),
+        (SimpleNamespace(capacity=15, charging=False), theme.red),
+        (SimpleNamespace(capacity=16, charging=False), theme.amber),
+        (SimpleNamespace(capacity=30, charging=False), theme.amber),
+        (SimpleNamespace(capacity=31, charging=False), theme.text),
+        ({"capacity": 5, "charging": False}, theme.red),
+    )
+    for battery, expected in cases:
+        ui = make_ui()
+        ui.set_show_battery(True)
+        ui.set_battery(battery)
+        canvas = _StyledCanvas(ui.width, ui.height)
+        render_ui(canvas, ui, now=10.0)
+        capacity = (
+            battery["capacity"]
+            if isinstance(battery, dict)
+            else battery.capacity
+        )
+        label = f"{capacity}%"
+        matches = [entry for entry in canvas.text_draws if entry[2] == label]
+        assert matches, label
+        assert matches[-1][3] == expected, label
+
+
+def test_header_chips_skip_when_tagline_collides() -> None:
+    ui = make_ui()
+    original_t = ui.translator.t
+    long_tagline = "X" * 160
+
+    def fake_t(key: str, **kwargs: Any) -> str:
+        if key == "canvas.tagline":
+            return long_tagline
+        return original_t(key, **kwargs)
+
+    ui.translator.t = fake_t  # type: ignore[method-assign]
+    ui.set_show_clock(True)
+    ui.set_show_battery(True)
+    ui.set_clock_text("12:34")
+    ui.set_battery(SimpleNamespace(capacity=55, charging=False))
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "55%" not in texts
+
+
+def test_home_does_not_redraw_when_chips_are_off() -> None:
+    now = [10.0]
+    ticks: list[float] = []
+
+    class TickingBackend:
+        def __init__(self) -> None:
+            self.polls = 0
+            self.frames: list[bytes] = []
+            self.closed = False
+
+        def present(self, canvas: Canvas) -> None:
+            self.frames.append(bytes(canvas.buffer))
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            self.polls += 1
+            if self.polls <= 2:
+                now[0] += 30.0
+                return []
+            return ["quit"]
+
+        def close(self) -> None:
+            self.closed = True
+
+    backend = TickingBackend()
+    ui = make_ui(backend=backend, clock=lambda: now[0])
+
+    def tick(current: float) -> None:
+        ticks.append(current)
+        ui.set_battery(SimpleNamespace(capacity=75, charging=True))
+        ui.set_clock_text("12:34")
+
+    ui.set_tick_callback(tick)
+    assert ui.run_prompt() is None
+    assert len(ticks) >= 2
+    assert backend.frames
+    assert all(frame == backend.frames[0] for frame in backend.frames[1:])
+
+
+def test_clock_text_change_marks_frame_dirty_once() -> None:
+    ui = make_ui()
+    ui.set_show_clock(True)
+    assert ui.refresh(force=True, now=10.0) is True
+    assert ui.refresh() is False
+
+    ui.set_clock_text("12:00")
+    assert ui._dirty is True
+    ui.canvas.texts.clear()
+    assert ui.refresh() is True
+    assert ui._dirty is False
+    assert "12:00" in ui.canvas.texts
+
+    ui.set_clock_text("12:00")
+    assert ui._dirty is False
+    ui.set_clock_text("12:01")
+    assert ui._dirty is True
+    assert ui.refresh() is True
+    assert ui._dirty is False
+
+    ui.set_show_clock(False)
+    assert ui.refresh() is True
+    ui.set_clock_text("12:02")
+    assert ui._dirty is False
+
+
+def test_idle_warning_appears_in_last_twenty_seconds() -> None:
+    from ui.sdl_views import FOOTER_RULE_Y
+
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    assert ui.idle_timeout == 300.0
+    assert ui.last_input_at is None
+    assert ui.idle_remaining is None
+    ui.set_idle_timeout(30.0)
+
+    ui._tick_idle(now[0])
+    assert ui.last_input_at == 0.0
+    assert ui.idle_remaining is None
+
+    now[0] = 11.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 19
+    assert ui._dirty is True
+
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=now[0])
+    warning = ui.translator.t("idle.warning", seconds=19)
+    matches = [item for item in canvas.text_draws if item[2] == warning]
+    assert matches
+    assert matches[0][4] == "normal"
+    assert matches[0][1] + 22 <= FOOTER_RULE_Y
+
+    # No redraw until the shown second actually changes.
+    ui._dirty = False
+    now[0] = 11.4
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 19
+    assert ui._dirty is False
+    now[0] = 12.1
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 18
+    assert ui._dirty is True
+
+    ui.reset_idle()
+    assert ui.idle_remaining is None
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=now[0])
+    assert ui.translator.t("idle.warning", seconds=18) not in [
+        item[2] for item in canvas.text_draws
+    ]
+
+
+def test_idle_exit_quits_after_timeout_and_any_input_resets() -> None:
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    ui.set_idle_timeout(30.0)
+    ui._tick_idle(0.0)
+
+    now[0] = 20.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 10
+    ui.handle_action("down")
+    assert ui.last_input_at == 20.0
+    assert ui.idle_remaining is None
+    assert ui._quit_requested is False
+
+    now[0] = 35.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 15
+    ui.handle_key(Key("up"))
+    assert ui.last_input_at == 35.0
+    assert ui.idle_remaining is None
+
+    now[0] = 64.9
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 1
+    assert ui._quit_requested is False
+    now[0] = 65.0
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is True
+    assert ui.key_reader.eof is True
+
+
+def test_idle_paused_while_busy_and_during_startup() -> None:
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    ui.set_idle_timeout(30.0)
+    ui._tick_idle(0.0)
+
+    now[0] = 100.0
+    ui.set_busy("busy.working")
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is False
+    assert ui.idle_remaining is None
+    ui.clear_busy()
+    assert ui.last_input_at == 100.0
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is False
+
+    now[0] = 129.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 1
+
+    now2 = [1000.0]
+    startup = make_ui(clock=lambda: now2[0], startup=True)
+    startup.set_idle_timeout(30.0)
+    startup._tick_idle(now2[0])
+    assert startup.last_input_at is None
+    assert startup.idle_remaining is None
+    assert startup._quit_requested is False
+    startup.startup_stage = None
+    startup._tick_idle(now2[0])
+    assert startup.last_input_at == 1000.0
+    assert startup._quit_requested is False
+    now2[0] = 1031.0
+    startup._tick_idle(now2[0])
+    assert startup._quit_requested is True
+
+    now3 = [0.0]
+    disabled = make_ui(clock=lambda: now3[0])
+    disabled.set_idle_timeout(0)
+    disabled._tick_idle(0.0)
+    now3[0] = 10000.0
+    disabled._tick_idle(now3[0])
+    assert disabled._quit_requested is False
+
+
+def test_settings_status_resolves_params() -> None:
+    controller = _JobController(rows=[("export_report", "action")])
+    ui = make_ui(settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._set_settings_status(
+        "settings.done_report", "ok", file="diagnostics-20261222.txt"
+    )
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_key == "settings.done_report"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_status_params == {"file": "diagnostics-20261222.txt"}
+
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    expected = ui.translator.t(
+        "settings.done_report", file="diagnostics-20261222.txt"
+    )
+    assert expected in texts
+    assert "{file}" not in "\n".join(texts)
+
+    controller.last_action_key = "settings.done_report"
+    controller.last_action_params = {"file": "later.txt"}
+    ui._settings_perform("export_report")
+    assert controller.perform_calls == ["export_report"]
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_params == {"file": "later.txt"}
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert ui.translator.t("settings.done_report", file="later.txt") in texts
+
+
+def test_settings_diagnostics_runs_runner_with_cancel() -> None:
+    cancel_events: list[threading.Event] = []
+    started = threading.Event()
+    thread_info: dict[str, Any] = {}
+
+    def runner(cancel: Any) -> list[tuple[str, str, str]]:
+        assert isinstance(cancel, threading.Event)
+        cancel_events.append(cancel)
+        thread_info["daemon"] = threading.current_thread().daemon
+        thread_info["name"] = threading.current_thread().name
+        started.set()
+        assert cancel.wait(2.0) is True
+        return [("warn", "Network", "cancelled")]
+
+    controller = _JobController(runner=runner)
+    backend = _QuietBackend(["south"])
+    ui = make_ui(backend=backend, settings_controller=controller)
+    assert ui.open_settings() is True
+    ui.handle_action("east")
+
+    assert started.is_set()
+    assert controller.perform_calls == []
+    assert cancel_events and cancel_events[0].is_set()
+    assert thread_info["daemon"] is True
+    assert thread_info["name"] != "MainThread"
+    assert ui.busy is False
+    assert ui.cancel_requested is False
+    assert ui.settings_status == "diagnostics.cancelled"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_open is True
+    assert ui.info_panel is None
+    ui.canvas.texts.clear()
+    assert ui.translator.t("diagnostics.cancelled") in "\n".join(render(ui))
+
+
+def test_show_diagnostics_opens_info_panel_with_status_styles() -> None:
+    from ui.sdl_views import _INFO_STYLES
+
+    ui = make_ui()
+    ui.show_diagnostics(
+        [
+            ("ok", "Python", "3.12"),
+            ("warn", "Disk", "low"),
+            ("fail", "Network\n\x1b[31mdown", "line1\x00line2"),
+        ]
+    )
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("diagnostics.title")
+    rows = ui.info_panel["rows"]
+    assert [style for style, _text in rows] == ["ok", "warn", "fail"]
+    assert rows[0][1] == (
+        f"Python — {ui.translator.t('diagnostics.status.ok')}: 3.12"
+    )
+    assert rows[1][1] == (
+        f"Disk — {ui.translator.t('diagnostics.status.warn')}: low"
+    )
+    assert "\x1b" not in rows[2][1]
+    assert "\x00" not in rows[2][1]
+    assert rows[2][1].startswith("Network down — ")
+    assert _INFO_STYLES["fail"] == ("small", "red")
+
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=10.0)
+    fail_text = [item for item in canvas.text_draws if "Network down" in item[2]]
+    assert fail_text
+    assert fail_text[-1][3] == get_theme(ui.theme_name).red
+
+
+def test_settings_diagnostics_success_and_error() -> None:
+    controller = _JobController(
+        runner=lambda cancel: [
+            ("ok", "Python", "3.12"),
+            ("warn", "Disk", "low"),
+        ]
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert controller.perform_calls == []
+    assert ui.busy is False
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("diagnostics.title")
+    assert [style for style, _text in ui.info_panel["rows"]] == ["ok", "warn"]
+    assert ui.settings_open is True
+
+    def broken(cancel: Any) -> None:
+        raise RuntimeError("boom")
+
+    broken_controller = _JobController(runner=broken)
+    ui2 = make_ui(
+        backend=_QuietBackend(), settings_controller=broken_controller
+    )
+    assert ui2.open_settings() is True
+    ui2._settings_perform("diagnostics")
+    assert ui2.busy is False
+    assert ui2.info_panel is None
+    assert ui2.settings_open is True
+    assert ui2.settings_status == "settings.status_error"
+    assert ui2.settings_status_kind == "error"
+
+
+def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:
+    calls: list[threading.Event] = []
+
+    def writer(cancel: Any) -> Path:
+        assert isinstance(cancel, threading.Event)
+        calls.append(cancel)
+        return tmp_path / "diagnostics-20261222.txt"
+
+    controller = _JobController(writer=writer)
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("export_report")
+    assert len(calls) == 1
+    assert calls[0].is_set() is False
+    assert ui.busy is False
+    assert ui.settings_open is True
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_status_params == {"file": "diagnostics-20261222.txt"}
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert (
+        ui.translator.t(
+            "settings.done_report", file="diagnostics-20261222.txt"
+        )
+        in texts
+    )
+
+    cancel_event: list[threading.Event] = []
+
+    def cancelling_writer(cancel: Any) -> Path:
+        cancel_event.append(cancel)
+        assert cancel.wait(2.0) is True
+        return tmp_path / "never.txt"
+
+    cancel_controller = _JobController(writer=cancelling_writer)
+    ui2 = make_ui(
+        backend=_QuietBackend(["south"]),
+        settings_controller=cancel_controller,
+    )
+    assert ui2.open_settings() is True
+    ui2._settings_perform("export_report")
+    assert cancel_event and cancel_event[0].is_set()
+    assert ui2.busy is False
+    assert ui2.settings_open is True
+    assert ui2.settings_status == ""
+    assert ui2.settings_status_kind == ""
+
+    def failing_writer(cancel: Any) -> Path:
+        raise OSError("disk full")
+
+    error_controller = _JobController(writer=failing_writer)
+    ui3 = make_ui(
+        backend=_QuietBackend(), settings_controller=error_controller
+    )
+    assert ui3.open_settings() is True
+    ui3._settings_perform("export_report")
+    assert ui3.busy is False
+    assert ui3.settings_open is True
+    assert ui3.settings_status == "settings.error_report"
+    assert ui3.settings_status_kind == "error"
+
+
+def test_settings_jobs_respect_read_only() -> None:
+    runner_calls: list[Any] = []
+    writer_calls: list[Any] = []
+    controller = _JobController(
+        runner=lambda cancel: runner_calls.append(cancel) or [],
+        writer=lambda cancel: writer_calls.append(cancel) or Path("x"),
+        read_only=True,
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert runner_calls == []
+    assert ui.busy is False
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"
+    ui._settings_perform("export_report")
+    assert writer_calls == []
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"
+    ui._settings_perform("clear_history")
+    assert controller.perform_calls == ["clear_history"]
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"

@@ -7,7 +7,9 @@ selection, confirmation, busy progress and read-only command panels.
 
 from __future__ import annotations
 
+import math
 import os
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -24,6 +26,7 @@ from ui.theme import DEFAULT_THEME, get_theme
 from ui.sdl_views import (
     HEIGHT,
     WIDTH,
+    _battery_values,
     _progress_values,
     draw_startup_animation,
     home_actions,
@@ -177,6 +180,15 @@ class SdlUI:
         "restore_defaults": "settings.done_restore",
     }
 
+    _ERROR_STATUS_KEYS = frozenset(
+        {
+            "settings.error_report",
+            "settings.status_error",
+            "settings.status_save_error",
+            "settings.status_read_only_action",
+        }
+    )
+
     def __init__(
         self,
         translator: Any,
@@ -277,6 +289,14 @@ class SdlUI:
         self.cancel_callback: Callable[[], Any] | None = None
 
         self.disk_usage_percent: float | None = None
+        self.show_battery = False
+        self.show_clock = False
+        self.battery: Any = None
+        self.clock_text = ""
+        self.idle_timeout = 300.0
+        self.last_input_at: float | None = None
+        self.idle_remaining: int | None = None
+        self._tick_callback: Callable[[float], None] | None = None
         self.info_panel: dict[str, Any] | None = None
         self.startup_stage: str | None = "startup.stage.ui" if startup else None
         self.key_reader = SdlKeyReader(self)
@@ -290,7 +310,9 @@ class SdlUI:
         self.settings_dropdown: dict[str, Any] | None = None
         self.settings_confirm: dict[str, Any] | None = None
         self.settings_status = ""
+        self.settings_status_key = ""
         self.settings_status_kind = ""
+        self.settings_status_params: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Properties and small helpers
@@ -807,6 +829,8 @@ class SdlUI:
         if predictor is not None:
             self.predictor = predictor
         self.startup_stage = None
+        self.last_input_at = None
+        self.idle_remaining = None
         self._dirty = True
 
     def stop(self) -> None:
@@ -943,6 +967,105 @@ class SdlUI:
                 return
         self._dirty = True
 
+    def set_show_battery(self, enabled: bool) -> None:
+        value = bool(enabled)
+        if value != self.show_battery:
+            self.show_battery = value
+            self._dirty = True
+
+    def set_show_clock(self, enabled: bool) -> None:
+        value = bool(enabled)
+        if value != self.show_clock:
+            self.show_clock = value
+            self._dirty = True
+
+    def set_battery(self, status: Any) -> None:
+        old = _battery_values(self.battery)
+        new = _battery_values(status)
+        if new == old:
+            self.battery = status
+            return
+        self.battery = status
+        if self.show_battery:
+            self._dirty = True
+
+    def set_clock_text(self, text: str) -> None:
+        value = str(text or "")
+        if value == self.clock_text:
+            return
+        self.clock_text = value
+        if self.show_clock:
+            self._dirty = True
+
+    def set_idle_timeout(self, seconds: Any) -> None:
+        value = _to_float(seconds)
+        if value is None or value < 0:
+            value = 0.0
+        if value == self.idle_timeout:
+            return
+        self.idle_timeout = value
+        self.last_input_at = None
+        if self.idle_remaining is not None:
+            self.idle_remaining = None
+            self._dirty = True
+
+    def reset_idle(self, now: float | None = None) -> None:
+        if now is None:
+            try:
+                current = float(self._clock())
+            except Exception:
+                return
+        else:
+            try:
+                current = float(now)
+            except (TypeError, ValueError):
+                return
+        self.last_input_at = current
+        if self.idle_remaining is not None:
+            self.idle_remaining = None
+            self._dirty = True
+
+    def _tick_idle(self, now: Any) -> None:
+        if self._quit_requested:
+            return
+        if self.busy or self.startup_stage or self.idle_timeout <= 0:
+            return
+        try:
+            current = float(now)
+        except (TypeError, ValueError):
+            return
+        if self.last_input_at is None:
+            self.last_input_at = current
+            return
+        remaining = self.idle_timeout - (current - self.last_input_at)
+        if remaining > 20.0:
+            if self.idle_remaining is not None:
+                self.idle_remaining = None
+                self._dirty = True
+            return
+        if remaining <= 0.0:
+            self.idle_remaining = 0
+            self._request_quit()
+            return
+        value = int(math.ceil(remaining))
+        if value != self.idle_remaining:
+            self.idle_remaining = value
+            self._dirty = True
+
+    def set_tick_callback(
+        self, callback: Callable[[float], None] | None
+    ) -> None:
+        self._tick_callback = callback if callable(callback) else None
+
+    def _call_tick_callback(self, now: float) -> None:
+        callback = self._tick_callback
+        if callback is None:
+            return
+        try:
+            callback(float(now))
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------
     # Transcript and input buffer
     # ------------------------------------------------------------------
@@ -1006,9 +1129,11 @@ class SdlUI:
     # Settings screen
     # ------------------------------------------------------------------
 
-    def _set_settings_status(self, key: str, kind: str) -> None:
+    def _set_settings_status(self, key: str, kind: str, **params: Any) -> None:
         self.settings_status = str(key or "")
+        self.settings_status_key = self.settings_status
         self.settings_status_kind = str(kind or "")
+        self.settings_status_params = dict(params)
         self._dirty = True
 
     def _refresh_settings_rows(self) -> None:
@@ -1044,8 +1169,7 @@ class SdlUI:
         self.settings_scroll = 0
         self.settings_dropdown = None
         self.settings_confirm = None
-        self.settings_status = ""
-        self.settings_status_kind = ""
+        self._set_settings_status("", "")
         self.info_panel = None
         self.settings_open = True
         if getattr(self.settings_controller, "read_only", False):
@@ -1060,8 +1184,7 @@ class SdlUI:
         self.settings_scroll = 0
         self.settings_dropdown = None
         self.settings_confirm = None
-        self.settings_status = ""
-        self.settings_status_kind = ""
+        self._set_settings_status("", "")
         self._dirty = True
         flush = getattr(self.settings_controller, "flush", None)
         if callable(flush):
@@ -1114,8 +1237,142 @@ class SdlUI:
             else:
                 self._set_settings_status("settings.status_saved", "ok")
 
+    def _restore_settings_after_job(
+        self, was_open: bool, index: int, scroll: int
+    ) -> None:
+        if not was_open or self._quit_requested:
+            return
+        self._refresh_settings_rows()
+        self.settings_open = True
+        self.settings_dropdown = None
+        self.settings_confirm = None
+        self.info_panel = None
+        if self.settings_rows:
+            index = max(0, min(index, len(self.settings_rows) - 1))
+            scroll = max(
+                0,
+                min(scroll, max(0, len(self.settings_rows) - SETTINGS_VISIBLE_ROWS)),
+            )
+            if index < scroll:
+                scroll = index
+            elif index >= scroll + SETTINGS_VISIBLE_ROWS:
+                scroll = index - SETTINGS_VISIBLE_ROWS + 1
+            scroll = max(
+                0,
+                min(scroll, max(0, len(self.settings_rows) - SETTINGS_VISIBLE_ROWS)),
+            )
+            self.settings_index = index
+            self.settings_scroll = scroll
+        else:
+            self.settings_index = 0
+            self.settings_scroll = 0
+        self._dirty = True
+
+    def _run_cancel_job(
+        self, callback: Callable[[threading.Event], Any]
+    ) -> tuple[threading.Event, Any, BaseException | None]:
+        cancel = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def worker() -> None:
+            try:
+                outcome["value"] = callback(cancel)
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        thread = threading.Thread(
+            target=worker, name="knulli-settings-job", daemon=True
+        )
+        self.set_busy("settings.diagnostics_running", None, cancel.set)
+        try:
+            thread.start()
+            while thread.is_alive() and not self._quit_requested:
+                thread.join(timeout=0.001)
+                if not thread.is_alive() or self._quit_requested:
+                    break
+                try:
+                    actions = self._poll_backend(POLL_TIMEOUT_MS)
+                except Exception:
+                    actions = []
+                for action in actions:
+                    self.handle_action(action)
+                    if action == "quit":
+                        cancel.set()
+                        break
+                    if action in ("east", "south", "select", "start", "ctrl_c"):
+                        self._request_cancel()
+                if self._quit_requested:
+                    cancel.set()
+                    break
+                if self._dirty:
+                    self._render_if_needed(force=True)
+                elif self._animation_due():
+                    self._render_animation_tick()
+            thread.join(timeout=0.05)
+        finally:
+            self.clear_busy()
+        return cancel, outcome.get("value"), outcome.get("error")
+
     def _settings_perform(self, action: str) -> None:
-        runner = getattr(self.settings_controller, "perform", None)
+        controller = self.settings_controller
+        if action == "diagnostics":
+            runner = getattr(controller, "diagnostics_runner", None)
+            if callable(runner):
+                if getattr(controller, "read_only", False):
+                    self._set_settings_status(
+                        "settings.status_read_only_action", "error"
+                    )
+                    return
+                was_open = self.settings_open
+                index = self.settings_index
+                scroll = self.settings_scroll
+                cancel, result, error = self._run_cancel_job(runner)
+                self._restore_settings_after_job(was_open, index, scroll)
+                if self._quit_requested:
+                    return
+                if cancel.is_set():
+                    self._set_settings_status("diagnostics.cancelled", "ok")
+                elif error is not None or result is None:
+                    self._set_settings_status("settings.status_error", "error")
+                else:
+                    self.show_diagnostics(result)
+                return
+        if action == "export_report":
+            writer = getattr(controller, "report_writer", None)
+            if callable(writer):
+                if getattr(controller, "read_only", False):
+                    self._set_settings_status(
+                        "settings.status_read_only_action", "error"
+                    )
+                    return
+                was_open = self.settings_open
+                index = self.settings_index
+                scroll = self.settings_scroll
+                cancel, result, error = self._run_cancel_job(writer)
+                self._restore_settings_after_job(was_open, index, scroll)
+                if self._quit_requested:
+                    return
+                if cancel.is_set():
+                    self._set_settings_status("", "")
+                elif error is not None or result is None:
+                    self._set_settings_status("settings.error_report", "error")
+                else:
+                    name = getattr(result, "name", None)
+                    if not isinstance(name, str) or not name:
+                        try:
+                            name = Path(str(result)).name
+                        except Exception:
+                            name = ""
+                    if not name:
+                        self._set_settings_status(
+                            "settings.error_report", "error"
+                        )
+                    else:
+                        self._set_settings_status(
+                            "settings.done_report", "ok", file=name
+                        )
+                return
+        runner = getattr(controller, "perform", None)
         if not callable(runner):
             return
         try:
@@ -1129,11 +1386,21 @@ class SdlUI:
         except Exception:
             self._set_settings_status("settings.status_error", "error")
             return
-        done_key = self._ACTION_DONE_KEYS.get(action)
-        if done_key:
-            self._set_settings_status(done_key, "ok")
+        last_key = getattr(controller, "last_action_key", None)
+        key_text = str(last_key) if isinstance(last_key, str) else ""
+        if key_text:
+            last_params = getattr(controller, "last_action_params", None)
+            params = (
+                dict(last_params) if isinstance(last_params, Mapping) else {}
+            )
+            kind = "error" if key_text in self._ERROR_STATUS_KEYS else "ok"
+            self._set_settings_status(key_text, kind, **params)
         else:
-            self._set_settings_status("", "")
+            done_key = self._ACTION_DONE_KEYS.get(action)
+            if done_key:
+                self._set_settings_status(done_key, "ok")
+            else:
+                self._set_settings_status("", "")
         self._refresh_settings_rows()
         self.settings_index = max(
             0, min(self.settings_index, max(0, len(self.settings_rows) - 1))
@@ -1347,6 +1614,7 @@ class SdlUI:
     def _request_quit(self) -> None:
         self._quit_requested = True
         self.key_reader.eof = True
+        self.idle_remaining = None
         if self.keyboard_open:
             self.close_keyboard()
         if self.system_dropdown_open:
@@ -1871,6 +2139,7 @@ class SdlUI:
         self.busy_progress = progress
         self.cancel_callback = cancel_callback
         self.cancel_requested = False
+        self.idle_remaining = None
         if self.keyboard_open:
             self.picker.close()
             self.keyboard_open = False
@@ -1894,6 +2163,11 @@ class SdlUI:
         self.cancel_callback = None
         self.cancel_requested = False
         if was_busy:
+            self.idle_remaining = None
+            try:
+                self.last_input_at = float(self._clock())
+            except Exception:
+                self.last_input_at = None
             self._dirty = True
 
     def set_cancel_callback(self, callback: Callable[[], Any] | None) -> None:
@@ -1980,6 +2254,11 @@ class SdlUI:
                 if is_done():
                     break
             if not is_done():
+                now = self._clock()
+                self._tick_idle(now)
+                self._call_tick_callback(now)
+                if is_done():
+                    break
                 if actions or self._dirty:
                     self._render_if_needed(force=True)
                 elif self._animation_due():
@@ -2004,6 +2283,9 @@ class SdlUI:
                     self.handle_action(action)
                     if self._submitted_text is not None or self._quit_requested:
                         break
+            now = self._clock()
+            self._tick_idle(now)
+            self._call_tick_callback(now)
             if self._dirty:
                 self._render_if_needed()
             elif self._animation_due():
@@ -2086,6 +2368,7 @@ class SdlUI:
     def handle_action(self, action: str) -> None:
         if not isinstance(action, str) or not action:
             return
+        self.reset_idle()
         if action == "quit":
             self._request_quit()
             return
@@ -2114,6 +2397,7 @@ class SdlUI:
         self._handle_home_action(action)
 
     def handle_key(self, key: Any) -> None:
+        self.reset_idle()
         if isinstance(key, str):
             from ui.input import Key
 
@@ -2174,6 +2458,35 @@ class SdlUI:
         }
         self.close_keyboard()
         self._dirty = True
+
+    def show_diagnostics(self, rows: Any) -> None:
+        """Open the diagnostics panel from ``(status, title, detail)`` rows."""
+        items: Any = rows
+        if isinstance(items, (str, bytes, Mapping)):
+            items = []
+        else:
+            try:
+                items = list(items or [])
+            except TypeError:
+                items = []
+        output: list[tuple[str, str]] = []
+        for item in items:
+            try:
+                status, title, detail = item
+            except (TypeError, ValueError):
+                continue
+            status_key = str(status or "").strip().lower()
+            style = status_key if status_key in ("ok", "warn", "fail") else "body"
+            if style != "body":
+                status_text = self._t(f"diagnostics.status.{status_key}")
+            else:
+                status_text = sanitize_untrusted(str(status or ""), max_len=40)
+            title_text = sanitize_untrusted(str(title or ""), max_len=160)
+            detail_text = sanitize_untrusted(str(detail or ""), max_len=500)
+            status_clean = sanitize_untrusted(str(status_text), max_len=40)
+            line = f"{title_text} — {status_clean}: {detail_text}"
+            output.append((style, line))
+        self._open_info(self._t("diagnostics.title"), output)
 
     def show_help(self) -> None:
         rows: list[tuple[str, str]] = [

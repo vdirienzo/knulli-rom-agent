@@ -8,6 +8,7 @@ state still renders.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from ui.canvas import Canvas, Color
@@ -268,10 +269,16 @@ def draw_settings(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> Non
         scroll,
     )
 
-    status_key = str(getattr(ui, "settings_status", "") or "")
+    status_key = str(
+        getattr(ui, "settings_status", "")
+        or getattr(ui, "settings_status_key", "")
+        or ""
+    )
     if status_key:
         kind = str(getattr(ui, "settings_status_kind", "") or "")
-        text = _clean(_translate(translator, status_key), max_len=160)
+        raw_params = getattr(ui, "settings_status_params", None)
+        params = dict(raw_params) if isinstance(raw_params, Mapping) else {}
+        text = _clean(_translate(translator, status_key, **params), max_len=160)
         canvas.draw_text(
             x + 18,
             SETTINGS_STATUS_Y,

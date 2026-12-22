@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -401,6 +402,80 @@ def draw_header_rule(
     _draw_header_rule(canvas, theme, now, busy)
 
 
+def _battery_values(status: Any) -> tuple[int, bool] | None:
+    if status is None:
+        return None
+    try:
+        if isinstance(status, Mapping):
+            capacity = status.get("capacity")
+            charging = status.get("charging", False)
+        else:
+            capacity = getattr(status, "capacity", None)
+            charging = getattr(status, "charging", False)
+        if capacity is None or isinstance(capacity, bool):
+            return None
+        value = int(capacity)
+    except Exception:
+        return None
+    if value < 0 or value > 100:
+        return None
+    try:
+        is_charging = bool(charging)
+    except Exception:
+        return None
+    return value, is_charging
+
+
+def _battery_chip_width(canvas: Canvas, capacity: int, pad: int = 7) -> int:
+    label = f"{capacity}%"
+    return 2 * pad + 16 + 4 + canvas.text_width(label, "small")
+
+
+def _draw_battery_chip(
+    canvas: Canvas,
+    theme: Theme,
+    x: int,
+    y: int,
+    capacity: int,
+    charging: bool,
+) -> int:
+    label = f"{capacity}%"
+    if charging:
+        color = theme.lime
+    elif capacity <= 15:
+        color = theme.red
+    elif capacity <= 30:
+        color = theme.amber
+    else:
+        color = theme.text
+    pad = 7
+    height = 22
+    width = _battery_chip_width(canvas, capacity, pad)
+    chamfer_fill(canvas, x, y, width, height, 3, mix(theme.bg, color, 0.58))
+    chamfer_fill(
+        canvas,
+        x + 1,
+        y + 1,
+        width - 2,
+        height - 2,
+        2,
+        mix(theme.panel_deep, color, 0.10),
+    )
+    icon_x = x + pad
+    icon_y = y + (height - 8) // 2
+    canvas.fill_rect(icon_x, icon_y, 14, 1, color)
+    canvas.fill_rect(icon_x, icon_y + 7, 14, 1, color)
+    canvas.fill_rect(icon_x, icon_y, 1, 8, color)
+    canvas.fill_rect(icon_x + 13, icon_y, 1, 8, color)
+    canvas.fill_rect(icon_x + 14, icon_y + 2, 2, 4, color)
+    inner_w = 12
+    fill_w = max(0, min(inner_w, int(round(inner_w * capacity / 100.0))))
+    if fill_w > 0:
+        canvas.fill_rect(icon_x + 1, icon_y + 1, fill_w, 6, color)
+    canvas.draw_text(icon_x + 16 + 4, y + 1, label, color, "small")
+    return width
+
+
 def draw_header(
     canvas: Canvas,
     theme: Theme,
@@ -409,6 +484,8 @@ def draw_header(
     *,
     now: float = 0.0,
     busy: bool = False,
+    clock_text: str = "",
+    battery: Any = None,
 ) -> None:
     _cartridge_icon(canvas, theme, MARGIN, 12)
     brand = sanitize_untrusted(str(translator.t("app.name")), max_len=60)
@@ -417,23 +494,35 @@ def draw_header(
     canvas.draw_text(x_brand, 5, brand, theme.text, "title")
     tagline = sanitize_untrusted(str(translator.t("canvas.tagline")), max_len=80)
     canvas.draw_text(x_brand, 38, fit_text(canvas, tagline, "small", 320), theme.muted, "small")
+    min_left = x_brand + canvas.text_width(tagline, "small") + 8
 
     x_right = WIDTH - MARGIN
+    drawn_any = False
+
+    def reserve(width: int) -> int | None:
+        nonlocal x_right, drawn_any
+        left = x_right - width - (8 if drawn_any else 0)
+        if left < min_left:
+            return None
+        x_right = left
+        drawn_any = True
+        return left
+
     language = str(getattr(translator, "language", "en")).upper()
     width = chip_width(canvas, language, "small", 7)
-    x_right -= width
-    chip(
-        canvas,
-        theme,
-        x_right,
-        17,
-        language,
-        theme.violet,
-        font="small",
-        pad=7,
-        height=22,
-    )
-    x_right -= 8
+    left = reserve(width)
+    if left is not None:
+        chip(
+            canvas,
+            theme,
+            left,
+            17,
+            language,
+            theme.violet,
+            font="small",
+            pad=7,
+            height=22,
+        )
     if disk_usage_percent is not None:
         try:
             percent = float(disk_usage_percent)
@@ -450,18 +539,44 @@ def draw_header(
         color = theme.amber if percent >= 90.0 else theme.cyan
         label = sanitize_untrusted(label, max_len=32)
         width = chip_width(canvas, label, "small", 7)
-        x_right -= width
-        chip(
-            canvas,
-            theme,
-            x_right,
-            17,
-            label,
-            color,
-            font="small",
-            pad=7,
-            height=22,
-        )
+        left = reserve(width)
+        if left is not None:
+            chip(
+                canvas,
+                theme,
+                left,
+                17,
+                label,
+                color,
+                font="small",
+                pad=7,
+                height=22,
+            )
+
+    clock_label = sanitize_untrusted(str(clock_text or ""), max_len=16)
+    if clock_label:
+        width = chip_width(canvas, clock_label, "small", 7)
+        left = reserve(width)
+        if left is not None:
+            chip(
+                canvas,
+                theme,
+                left,
+                17,
+                clock_label,
+                theme.muted,
+                font="small",
+                pad=7,
+                height=22,
+            )
+
+    battery_values = _battery_values(battery)
+    if battery_values is not None:
+        capacity, charging = battery_values
+        width = _battery_chip_width(canvas, capacity, 7)
+        left = reserve(width)
+        if left is not None:
+            _draw_battery_chip(canvas, theme, left, 17, capacity, charging)
 
     _draw_header_rule(canvas, theme, now, busy)
 
@@ -602,6 +717,121 @@ def draw_hints(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
             )
             canvas.draw_text(x + 5, y + 1, button_text, color, "small")
             canvas.draw_text(x + badge_w + 5, y + 1, action_text, theme.row_text, "small")
+
+
+def _idle_remaining_value(ui: Any) -> int | None:
+    value = getattr(ui, "idle_remaining", None)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value <= 0:
+        return None
+    return value
+
+
+def _focused_row_rect(ui: Any) -> tuple[int, int, int, int] | None:
+    """Return the focused row rectangle of the active list screen, if any."""
+    if getattr(ui, "info_panel", None):
+        return None
+    if getattr(ui, "settings_open", False):
+        if getattr(ui, "settings_dropdown", None) or getattr(
+            ui, "settings_confirm", None
+        ):
+            return None
+        rows = list(getattr(ui, "settings_rows", None) or [])
+        if not rows:
+            return None
+        try:
+            from ui.settings_view import (
+                SETTINGS_PANEL,
+                SETTINGS_ROW_H,
+                SETTINGS_ROWS_TOP,
+                SETTINGS_VISIBLE_ROWS,
+            )
+        except Exception:
+            return None
+        index = int(getattr(ui, "settings_index", 0) or 0)
+        index = max(0, min(index, len(rows) - 1))
+        scroll = int(getattr(ui, "settings_scroll", 0) or 0)
+        if index < scroll:
+            scroll = index
+        elif index >= scroll + SETTINGS_VISIBLE_ROWS:
+            scroll = index - SETTINGS_VISIBLE_ROWS + 1
+        scroll = max(0, min(scroll, max(0, len(rows) - SETTINGS_VISIBLE_ROWS)))
+        slot = index - scroll
+        if 0 <= slot < SETTINGS_VISIBLE_ROWS:
+            return (
+                SETTINGS_PANEL[0],
+                SETTINGS_ROWS_TOP + slot * SETTINGS_ROW_H,
+                SETTINGS_PANEL[2],
+                SETTINGS_ROW_H,
+            )
+        return None
+    if getattr(ui, "selection_active", False) and not getattr(
+        ui, "confirm_active", False
+    ):
+        options = list(getattr(ui, "selection_options", None) or [])
+        if not options:
+            return None
+        index = int(getattr(ui, "selection_index", 0) or 0)
+        index = max(0, min(index, len(options) - 1))
+        visible = min(VISIBLE_CARDS, len(options))
+        start = int(getattr(ui, "selection_window_start", 0) or 0)
+        if index < start:
+            start = index
+        elif index >= start + visible:
+            start = index - visible + 1
+        start = max(0, min(start, max(0, len(options) - visible)))
+        slot = index - start
+        if 0 <= slot < visible:
+            cy = 122 + slot * (CARD_HEIGHT + CARD_GAP)
+            return (MARGIN, cy, SELECTION_LIST_W, CARD_HEIGHT)
+    return None
+
+
+def draw_idle_banner(
+    canvas: Canvas, theme: Theme, translator: Any, ui: Any
+) -> None:
+    remaining = _idle_remaining_value(ui)
+    if remaining is None:
+        return
+    text = sanitize_untrusted(
+        str(translator.t("idle.warning", seconds=remaining)), max_len=120
+    )
+    if not text:
+        return
+    width = min(WIDTH - 2 * MARGIN, canvas.text_width(text, "normal") + 32)
+    height = NORMAL_LH + 8
+    x = (WIDTH - width) // 2
+    y = FOOTER_RULE_Y - height - 2
+    focused = _focused_row_rect(ui)
+    if focused is not None:
+        fx, fy, fw, fh = focused
+        if not (
+            x + width <= fx
+            or fx + fw <= x
+            or y + height <= fy
+            or fy + fh <= y
+        ):
+            y = max(MAIN_Y + 2, fy - height - 4)
+    panel(
+        canvas,
+        theme,
+        x,
+        y,
+        width,
+        height,
+        border=theme.amber,
+        fill=theme.panel_deep,
+        cut=5,
+    )
+    center_text(
+        canvas,
+        WIDTH // 2,
+        y + (height - NORMAL_LH) // 2,
+        fit_text(canvas, text, "normal", width - 20),
+        theme.amber,
+        "normal",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2523,6 +2753,7 @@ _INFO_STYLES = {
     "accent": ("bold", "violet"),
     "warn": ("small", "amber"),
     "ok": ("small", "lime"),
+    "fail": ("small", "red"),
     "command": ("normal", "row_text"),
 }
 
@@ -2562,6 +2793,7 @@ def draw_info(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
         "label": SMALL_LH + 1,
         "warn": SMALL_LH + 1,
         "ok": SMALL_LH + 1,
+        "fail": SMALL_LH + 1,
     }
     total_h = sum(line_heights.get(style, NORMAL_LH + 1) + 1 for style, _ in rendered)
     max_scroll = max(0, total_h - area_h)
@@ -2617,6 +2849,8 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
         current = float(now)
     _draw_background(canvas, theme)
     busy = bool(getattr(ui, "busy", False))
+    show_clock = bool(getattr(ui, "show_clock", False))
+    show_battery = bool(getattr(ui, "show_battery", False))
     draw_header(
         canvas,
         theme,
@@ -2624,6 +2858,8 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
         getattr(ui, "disk_usage_percent", None),
         now=current,
         busy=busy,
+        clock_text=getattr(ui, "clock_text", "") if show_clock else "",
+        battery=getattr(ui, "battery", None) if show_battery else None,
     )
     if getattr(ui, "startup_stage", None):
         draw_startup(canvas, theme, translator, ui, current)
@@ -2653,6 +2889,7 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
             draw_settings_confirm(canvas, theme, translator, ui)
     else:
         draw_home(canvas, theme, translator, ui)
+    draw_idle_banner(canvas, theme, translator, ui)
     draw_hints(canvas, theme, translator, ui)
     canvas.reset_clip()
 
