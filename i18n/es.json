@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Idioma",
-      "usage": "/idioma en|es|auto (alias /lang)"
+      "usage": "/idioma en|es|fr|de|it|pt-BR|auto (alias /lang)"
     },
     "space": {
       "label": "Espacio",
@@ -102,7 +102,7 @@
     "auto_enabled": "Detección automática de idioma activada.",
     "fixed": "El idioma de la interfaz está fijado para esta sesión.",
     "auto_unavailable": "El idioma automático no está habilitado en la configuración.",
-    "unknown": "Idioma desconocido: {language}. Usá en, es o auto."
+    "unknown": "Idioma desconocido: {language}. Usá en, es, fr, de, it, pt-BR o auto."
   },
   "help": {
     "title": "Ayuda",

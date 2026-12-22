@@ -55,7 +55,7 @@ def test_version_priority_over_help_and_check(capsys) -> None:
 def test_invalid_flags_return_two(capsys) -> None:
     assert main_module.main(["--unknown-flag"]) == 2
     assert "error:" in capsys.readouterr().err
-    assert main_module.main(["--lang", "fr"]) == 2
+    assert main_module.main(["--lang", "xx"]) == 2
     assert "error:" in capsys.readouterr().err
     assert main_module.main(["--roms-root", ""]) == 2
     assert "error:" in capsys.readouterr().err

@@ -36,6 +36,7 @@ from core.settings import (
     validate_region,
 )
 from ui.theme import THEME_LABELS
+from utils.text import format_mb_for
 
 LOGGER = logging.getLogger(__name__)
 
@@ -242,13 +243,13 @@ class SettingsController:
                 ),
             )
         pairs = [
-            (value, self._translator.t("settings.large_file_value", size=value))
+            (value, format_mb_for(self._translator, value))
             for value in LARGE_FILE_CHOICES
         ]
         return self._offer_current_first(
             pairs,
             current,
-            lambda value: self._translator.t("settings.large_file_value", size=value),
+            lambda value: format_mb_for(self._translator, value),
         )
 
     # ------------------------------------------------------------------

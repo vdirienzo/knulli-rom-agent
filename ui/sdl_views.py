@@ -12,10 +12,11 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from i18n.format import format_duration, format_percent, format_speed
 from ui.canvas import Canvas, Color
 from ui.font import get_font
 from ui.theme import DEFAULT_THEME, Theme, get_theme, mix
-from utils.text import human_size, sanitize_untrusted
+from utils.text import format_size_for, sanitize_untrusted
 
 WIDTH = 640
 HEIGHT = 480
@@ -439,7 +440,13 @@ def draw_header(
         except (TypeError, ValueError):
             percent = 0.0
         percent = max(0.0, min(100.0, percent))
-        label = str(translator.t("canvas.disk", percent=str(int(round(percent)))))
+        language = str(getattr(translator, "language", "en"))
+        label = str(
+            translator.t(
+                "canvas.disk",
+                percent=format_percent(percent, language),
+            )
+        )
         color = theme.amber if percent >= 90.0 else theme.cyan
         label = sanitize_untrusted(label, max_len=32)
         width = chip_width(canvas, label, "small", 7)
@@ -1676,7 +1683,7 @@ def _format_meta(
     size_bytes = _option_value(option, "size_bytes", None)
     if size_bytes is not None:
         try:
-            size_text = human_size(int(size_bytes))
+            size_text = format_size_for(translator, int(size_bytes))
         except (TypeError, ValueError):
             size_text = str(translator.t("history.size_unknown"))
     else:
@@ -1950,7 +1957,7 @@ def _draw_system_panel(
     size_bytes = _option_value(option, "size_bytes", None)
     if size_bytes is not None:
         try:
-            size_text = human_size(int(size_bytes))
+            size_text = format_size_for(translator, int(size_bytes))
         except (TypeError, ValueError):
             size_text = str(translator.t("history.size_unknown"))
     else:
@@ -2110,7 +2117,7 @@ def draw_confirm(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None
     size_bytes = getattr(details, "size_bytes", None)
     if size_bytes is not None:
         try:
-            size_text = human_size(int(size_bytes))
+            size_text = format_size_for(translator, int(size_bytes))
         except (TypeError, ValueError):
             size_text = str(translator.t("history.size_unknown"))
     else:
@@ -2147,10 +2154,20 @@ def draw_confirm(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None
         ("confirm.labels.destination", dest),
     ]
     if free_bytes is not None:
-        right_rows.append(("confirm.labels.free_space", human_size(free_bytes)))
+        right_rows.append(
+            (
+                "confirm.labels.free_space",
+                format_size_for(translator, free_bytes),
+            )
+        )
         consumed = int(size_bytes) if isinstance(size_bytes, int) else 0
         remaining = max(0, free_bytes - consumed)
-        right_rows.append(("confirm.labels.remaining", human_size(remaining)))
+        right_rows.append(
+            (
+                "confirm.labels.remaining",
+                format_size_for(translator, remaining),
+            )
+        )
     right_y = details_top + 2
     for label_key, value in right_rows:
         label = sanitize_untrusted(str(translator.t(label_key)), max_len=40)
@@ -2301,6 +2318,9 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
     activity_text = sanitize_untrusted(activity_text, max_len=120)
 
     values = _progress_values(activity, progress)
+    language = str(getattr(translator, "language", "en"))
+    units_method = getattr(translator, "units", None)
+    units = units_method() if callable(units_method) else None
     percent = values["percent"]
     if isinstance(progress, str) and progress.strip():
         activity_text = sanitize_untrusted(progress, max_len=200)
@@ -2315,7 +2335,12 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
         "title",
     )
     if percent is not None:
-        percent_text = str(translator.t("progress.percent", percent=percent))
+        percent_text = str(
+            translator.t(
+                "progress.percent",
+                percent=format_percent(percent, language),
+            )
+        )
         canvas.draw_text(
             WIDTH - MARGIN - 20 - canvas.text_width(percent_text, "huge"),
             92,
@@ -2393,10 +2418,11 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
     if values["downloaded"] or values["total"]:
         if values["total"]:
             received = (
-                f"{human_size(values['downloaded'])} / {human_size(values['total'])}"
+                f"{format_size_for(translator, values['downloaded'])} / "
+                f"{format_size_for(translator, values['total'])}"
             )
         else:
-            received = human_size(values["downloaded"])
+            received = format_size_for(translator, values["downloaded"])
         stats.append((str(translator.t("canvas.progress.received")), received))
     if values["speed"]:
         stats.append(
@@ -2404,14 +2430,24 @@ def draw_busy(canvas: Canvas, theme: Theme, translator: Any, ui: Any, now: float
                 str(translator.t("canvas.progress.speed")),
                 str(
                     translator.t(
-                        "progress.speed", speed=human_size(int(values["speed"]))
+                        "progress.speed",
+                        speed=format_speed(
+                            int(values["speed"]),
+                            language,
+                            units=units,
+                        ),
                     )
                 ),
             )
         )
     if values["eta"] is not None:
         seconds = int(max(0.0, values["eta"]))
-        eta_text = str(translator.t("progress.eta_seconds", seconds=seconds))
+        eta_text = str(
+            translator.t(
+                "progress.eta_seconds",
+                eta=format_duration(seconds, language),
+            )
+        )
         stats.append((str(translator.t("canvas.progress.eta")), eta_text))
     if stats:
         visible_stats = stats[:3]

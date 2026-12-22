@@ -42,7 +42,7 @@ def test_human_size_formats_known_and_unknown_values() -> None:
     assert human_size(None) == "?"
     assert human_size(-1) == "?"
     assert human_size(0) == "0 B"
-    assert human_size(1023) == "1023 B"
+    assert human_size(1023) == "1,023 B"
     assert human_size(1024) == "1.0 KiB"
     assert human_size(1536) == "1.5 KiB"
     assert human_size(1024**2) == "1.0 MiB"

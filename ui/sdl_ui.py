@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable
 
 import i18n
 from core.settings import SettingsError, SettingsReadOnlyError
+from i18n.format import format_date, format_duration, format_percent, format_speed
 from ui.canvas import Canvas
 from ui.sdl import SdlBackend
 from ui.settings_view import SETTINGS_VISIBLE_ROWS
@@ -31,7 +32,7 @@ from ui.sdl_views import (
     system_short_name,
 )
 from ui.options import Option, make_option, normalize_confirmation
-from utils.text import human_size, sanitize_untrusted
+from utils.text import format_mb_for, format_size_for, sanitize_untrusted
 
 MAX_BUFFER_LENGTH = 500
 MAX_TRANSCRIPT_ENTRIES = 80
@@ -75,6 +76,15 @@ def _to_int(value: Any) -> int | None:
         return None
     try:
         return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
     except (TypeError, ValueError):
         return None
 
@@ -1581,8 +1591,8 @@ class SdlUI:
             add(
                 self._t(
                     "warnings.large_file",
-                    size_mb=f"{size_mb:.1f}",
-                    limit_mb=limit_mb,
+                    size=format_mb_for(self.translator, size_mb),
+                    limit=format_mb_for(self.translator, limit_mb),
                 )
             )
             covered.add("large_file")
@@ -1693,7 +1703,13 @@ class SdlUI:
         ):
             percent = self.disk_usage_percent
         if percent is not None and percent > 90.0:
-            text = f"{int(percent)}" if float(percent).is_integer() else f"{percent:.1f}"
+            percent_number = float(percent)
+            digits = 0 if percent_number.is_integer() else 1
+            text = format_percent(
+                percent_number,
+                self.translator.language,
+                digits=digits,
+            )
             add(self._t("warnings.disk_usage", percent=text))
             covered.add("disk_usage")
         for raw in getattr(details, "warnings", []) or []:
@@ -1703,22 +1719,41 @@ class SdlUI:
                 continue
             if code == "large_file":
                 parts = rest.split(":")
-                size_text = parts[0] if parts else "?"
-                try:
-                    size_text = f"{float(size_text):.1f}"
-                except (TypeError, ValueError):
-                    pass
-                limit_text = parts[1] if len(parts) > 1 else str(limit_mb)
+                size_raw = parts[0] if parts else "?"
+                limit_raw = parts[1] if len(parts) > 1 else limit_mb
+                size_value = _to_float(size_raw)
+                limit_value = _to_float(limit_raw)
+                size_text = (
+                    format_mb_for(self.translator, size_value)
+                    if size_value is not None
+                    else sanitize_untrusted(size_raw, max_len=40)
+                )
+                limit_text = (
+                    format_mb_for(self.translator, limit_value)
+                    if limit_value is not None
+                    else sanitize_untrusted(str(limit_raw), max_len=40)
+                )
                 add(
                     self._t(
                         "warnings.large_file",
-                        size_mb=size_text,
-                        limit_mb=limit_text,
+                        size=size_text,
+                        limit=limit_text,
                     )
                 )
                 covered.add(code)
             elif code == "disk_usage":
-                add(self._t("warnings.disk_usage", percent=rest or "90"))
+                raw_percent = rest or "90"
+                percent_value = _to_float(raw_percent)
+                if percent_value is not None:
+                    digits = 0 if percent_value.is_integer() else 1
+                    percent_text = format_percent(
+                        percent_value,
+                        self.translator.language,
+                        digits=digits,
+                    )
+                else:
+                    percent_text = sanitize_untrusted(raw_percent, max_len=20)
+                add(self._t("warnings.disk_usage", percent=percent_text))
                 covered.add(code)
             elif code == "bundle":
                 add(self._t("warnings.bundle"))
@@ -1880,24 +1915,46 @@ class SdlUI:
         values = _progress_values(None, progress)
         if values["total"]:
             percent = values["percent"] or 0
-            eta = (
-                str(self._t("progress.eta_seconds", seconds=int(max(0.0, values["eta"]))))
-                if values["eta"] is not None
-                else str(self._t("progress.eta_unknown"))
-            )
+            if values["eta"] is not None:
+                eta = str(
+                    self._t(
+                        "progress.eta_seconds",
+                        eta=format_duration(
+                            int(max(0.0, values["eta"])),
+                            self.translator.language,
+                        ),
+                    )
+                )
+            else:
+                eta = str(self._t("progress.eta_unknown"))
             return self._t(
                 "progress.download",
-                percent=percent,
-                downloaded=human_size(values["downloaded"]),
-                total=human_size(values["total"]),
-                speed=human_size(int(values["speed"])),
+                percent=format_percent(percent, self.translator.language),
+                downloaded=format_size_for(self.translator, values["downloaded"]),
+                total=format_size_for(self.translator, values["total"]),
+                speed=format_speed(
+                    int(values["speed"]),
+                    self.translator.language,
+                    units=self.translator.units(),
+                ),
                 eta=eta,
             )
         parts = [str(self._t("progress.indeterminate", activity=self._t("busy.working")))]
         if values["downloaded"]:
-            parts.append(human_size(values["downloaded"]))
+            parts.append(format_size_for(self.translator, values["downloaded"]))
         if values["speed"]:
-            parts.append(str(self._t("progress.speed", speed=human_size(int(values["speed"])))))
+            parts.append(
+                str(
+                    self._t(
+                        "progress.speed",
+                        speed=format_speed(
+                            int(values["speed"]),
+                            self.translator.language,
+                            units=self.translator.units(),
+                        ),
+                    )
+                )
+            )
         return "  ".join(parts)
 
     def show_progress(self, progress_or_text: Any) -> None:
@@ -2246,11 +2303,14 @@ class SdlUI:
                 system = _get_field(record, "system", default="")
                 size_bytes = _to_int(_get_field(record, "size_bytes", "size", default=None))
                 size_text = (
-                    human_size(size_bytes)
+                    format_size_for(self.translator, size_bytes)
                     if size_bytes is not None
                     else self._t("history.size_unknown")
                 )
                 date = _get_field(record, "timestamp", "date", "created_at", default="")
+                date_text = (
+                    format_date(date, self.translator.language) if date else ""
+                )
                 path = _get_field(record, "path", "dest_dir", default="")
                 rows.append(
                     (
@@ -2260,7 +2320,7 @@ class SdlUI:
                             title=sanitize_untrusted(str(title or ""), max_len=160),
                             system=sanitize_untrusted(str(system or ""), max_len=60),
                             size=size_text,
-                            date=sanitize_untrusted(str(date or ""), max_len=60),
+                            date=sanitize_untrusted(str(date_text or ""), max_len=60),
                             path=sanitize_untrusted(str(path or ""), max_len=240),
                         ),
                     )
@@ -2364,9 +2424,9 @@ class SdlUI:
                     "body",
                     self._t(
                         "space.summary",
-                        free_bytes=free,
-                        required_bytes=required,
-                        reserve_bytes=reserve,
+                        free=format_size_for(self.translator, free),
+                        required=format_size_for(self.translator, required),
+                        reserve=format_size_for(self.translator, reserve),
                     ),
                 )
             )
@@ -2378,7 +2438,10 @@ class SdlUI:
                     "warn",
                     self._t(
                         "space.insufficient",
-                        missing_bytes=missing if missing is not None else 0,
+                        missing=format_size_for(
+                            self.translator,
+                            missing if missing is not None else 0,
+                        ),
                     ),
                 )
             )
@@ -2398,9 +2461,9 @@ class SdlUI:
                 "space.row",
                 label=sanitize_untrusted(str(label or ""), max_len=60),
                 path=sanitize_untrusted(str(path or ""), max_len=240),
-                free=human_size(entry_free),
-                required=human_size(entry_required),
-                missing=human_size(entry_missing),
+                free=format_size_for(self.translator, entry_free),
+                required=format_size_for(self.translator, entry_required),
+                missing=format_size_for(self.translator, entry_missing),
                 status=status,
             )
             rows.append(("ok" if entry_ok else "warn", line))

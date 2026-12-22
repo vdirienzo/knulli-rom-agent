@@ -24,6 +24,7 @@ from core.models import (
     SpaceCheck,
 )
 from i18n import Translator
+from i18n.format import format_mb, format_percent, format_size
 from ui.input import EOF, Key, Wakeup
 from ui.terminal_ui import (
     ConfirmationDetails,
@@ -1279,7 +1280,10 @@ def test_confirmation_warnings_large_file_bios_bundle_unknown_collision_m3u_disk
         (
             {"size_bytes": 600 * 1024 * 1024},
             "warnings.large_file",
-            {"size_mb": "600.0", "limit_mb": 512},
+            {
+                "size": format_mb(600, "en"),
+                "limit": format_mb(512, "en"),
+            },
         ),
         (
             {"bios": {"system": "psx", "bios_required": True, "ok": False, "missing": ["scph.bin"]}},
@@ -1298,7 +1302,7 @@ def test_confirmation_warnings_large_file_bios_bundle_unknown_collision_m3u_disk
             "warnings.m3u_collision",
             {"path": "/userdata/roms/psx/game.m3u"},
         ),
-        ({"disk_usage": 95}, "warnings.disk_usage", {"percent": "95"}),
+        ({"disk_usage": 95}, "warnings.disk_usage", {"percent": format_percent(95, "en")}),
     ]
     for extra, key, params in cases:
         base = {
@@ -1328,7 +1332,10 @@ def test_disk_usage_warning_in_help_line_when_above_ninety() -> None:
     ui, _console = make_ui()
     ui.set_disk_usage(97)
     lines = snapshot_lines(ui)
-    warning = ui.translator.t("warnings.disk_usage", percent="97")
+    warning = ui.translator.t(
+        "warnings.disk_usage",
+        percent=format_percent(97, "en"),
+    )
     assert warning in " ".join(lines[-1].split()) or warning in " ".join(lines[-2].split())
     ui.set_disk_usage(50)
     assert warning not in snapshot_text(ui)
@@ -1399,10 +1406,9 @@ def test_busy_progress_row_and_cancel_once() -> None:
     assert_widths(lines, 64)
     text = "\n".join(lines)
     assert "50%" in text
-    assert "5.0 MiB" in text
-    assert "10.0 MiB" in text
+    assert "5.0 MiB/10.0 MiB" in text
     assert "1.0 MiB/s" in text
-    assert "ETA 5s" in text
+    assert "5 s" in text
     assert ui.translator.t("hints.busy") in text
 
     ui.handle_key(Key("char", "b"))
@@ -1456,7 +1462,8 @@ def test_show_progress_updates_busy_and_prints_when_idle() -> None:
     ui.show_progress(DownloadProgress("downloading", 512, 1024, 256, 2))
     text = snapshot_text(ui)
     assert "50%" in text
-    assert "ETA 2s" in text
+    assert "512 B/1.0 KiB" in text
+    assert "2 s" in text
     ui.clear_busy()
     ui.show_progress("plain progress message")
     assert "plain progress message" in transcript_text(console)
@@ -1469,13 +1476,19 @@ def test_busy_search_progress_percent_without_byte_totals() -> None:
     lines = snapshot_lines(ui)
     assert_widths(lines, 64)
     text = snapshot_text(ui)
-    expected = ui.translator.t("progress.percent", percent=50)
+    expected = ui.translator.t(
+        "progress.percent",
+        percent=format_percent(50, "en"),
+    )
     assert expected in text
     assert ui.translator.t("busy.searching") in text
     assert "0 B / 2 B" not in text
 
     no_total = ui._format_progress_value("busy.searching", {"percent": 25})
-    assert ui.translator.t("progress.percent", percent=25) in no_total
+    assert (
+        ui.translator.t("progress.percent", percent=format_percent(25, "en"))
+        in no_total
+    )
     assert ui.translator.t("busy.searching") in no_total
 
     ui_es, _console_es = make_ui(lang="es", width=40, height=12)
@@ -1483,7 +1496,11 @@ def test_busy_search_progress_percent_without_byte_totals() -> None:
     lines_es = snapshot_lines(ui_es)
     assert_widths(lines_es, 40)
     assert len(lines_es) <= 12
-    assert ui_es.translator.t("progress.percent", percent=50) in snapshot_text(ui_es)
+    expected_es = ui_es.translator.t(
+        "progress.percent",
+        percent=format_percent(50, "es"),
+    )
+    assert " ".join(expected_es.split()) in " ".join(snapshot_text(ui_es).split())
     assert ui_es.translator.t("busy.searching") in snapshot_text(ui_es)
 
 
@@ -1567,6 +1584,8 @@ def test_show_systems_history_space_and_message() -> None:
     ui3.show_history(records)
     history_output = transcript_text(console3)
     assert history_output.index("Newer Game") < history_output.index("Older Game")
+    assert "2026-12-20T10:00:00" not in history_output
+    assert "2026-12-21T10:00:00" not in history_output
     ui4, console4 = make_ui(width=60, height=20)
     ui4.show_history([])
     assert ui4.translator.t("history.empty") in transcript_text(console4)
@@ -1604,11 +1623,32 @@ def test_show_systems_history_space_and_message() -> None:
     )
     space_output = transcript_text(console5)
     assert ui5.translator.t("space.title") in space_output
-    assert ui5.translator.t("space.insufficient", missing_bytes=624) in space_output
+    assert (
+        ui5.translator.t(
+            "space.summary",
+            free=format_size(500, "en"),
+            required=format_size(1124, "en"),
+            reserve=format_size(1024, "en"),
+        )
+        in space_output
+    )
+    assert (
+        ui5.translator.t(
+            "space.insufficient",
+            missing=format_size(624, "en"),
+        )
+        in space_output
+    )
     assert "/userdata/roms" in space_output
     assert "/userdata/system" in space_output
     assert ui5.disk_usage_percent == 95.0
-    assert ui5.translator.t("warnings.disk_usage", percent="95") in snapshot_text(ui5)
+    assert (
+        ui5.translator.t(
+            "warnings.disk_usage",
+            percent=format_percent(95, "en"),
+        )
+        in snapshot_text(ui5)
+    )
 
     ui6, console6 = make_ui(width=60, height=20)
     ui6.show_space(None)

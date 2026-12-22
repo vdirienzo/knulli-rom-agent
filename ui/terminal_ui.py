@@ -21,6 +21,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
+from i18n.format import format_date, format_duration, format_percent, format_speed
 from ui.input import EOF, Key
 from ui.keyboard import KeyboardPicker
 from ui.options import (
@@ -31,7 +32,7 @@ from ui.options import (
     normalize_confirmation,
     option_from,
 )
-from utils.text import human_size, sanitize_untrusted
+from utils.text import format_mb_for, format_size_for, sanitize_untrusted
 
 
 MAX_BUFFER_LENGTH = 500
@@ -1219,8 +1220,8 @@ class TerminalUI:
             add(
                 self._t(
                     "warnings.large_file",
-                    size_mb=f"{size_mb:.1f}",
-                    limit_mb=limit_mb,
+                    size=format_mb_for(self.translator, size_mb),
+                    limit=format_mb_for(self.translator, limit_mb),
                 )
             )
 
@@ -1351,9 +1352,9 @@ class TerminalUI:
         return warnings
 
     def _format_percent(self, value: float) -> str:
-        if float(value).is_integer():
-            return str(int(value))
-        return f"{value:.1f}"
+        number = float(value)
+        digits = 0 if number.is_integer() else 1
+        return format_percent(number, self.translator.language, digits=digits)
 
     def _open_confirmation(self, details: Any) -> ConfirmationDetails:
         normalized = normalize_confirmation(details)
@@ -1531,7 +1532,10 @@ class TerminalUI:
                 try:
                     eta_text = self._t(
                         "progress.eta_seconds",
-                        seconds=int(max(0.0, float(eta))),
+                        eta=format_duration(
+                            int(max(0.0, float(eta))),
+                            self.translator.language,
+                        ),
                     )
                 except (TypeError, ValueError):
                     pass
@@ -1541,18 +1545,29 @@ class TerminalUI:
                 percent_value = 0
             return self._t(
                 "progress.download",
-                percent=percent_value,
-                downloaded=human_size(downloaded),
-                total=human_size(total),
-                speed=human_size(int(speed_value)),
+                percent=format_percent(percent_value, self.translator.language),
+                downloaded=format_size_for(self.translator, downloaded),
+                total=format_size_for(self.translator, total),
+                speed=format_speed(
+                    int(speed_value),
+                    self.translator.language,
+                    units=self.translator.units(),
+                ),
                 eta=eta_text,
             )
         parts = [activity_text]
         if downloaded:
-            parts.append(human_size(downloaded))
+            parts.append(format_size_for(self.translator, downloaded))
         if speed_value:
             parts.append(
-                self._t("progress.speed", speed=human_size(int(speed_value)))
+                self._t(
+                    "progress.speed",
+                    speed=format_speed(
+                        int(speed_value),
+                        self.translator.language,
+                        units=self.translator.units(),
+                    ),
+                )
             )
         if percent is not None and not downloaded:
             try:
@@ -1561,7 +1576,15 @@ class TerminalUI:
                 percent_value = None
             if percent_value is not None:
                 percent_value = max(0, min(100, percent_value))
-                parts.append(self._t("progress.percent", percent=percent_value))
+                parts.append(
+                    self._t(
+                        "progress.percent",
+                        percent=format_percent(
+                            percent_value,
+                            self.translator.language,
+                        ),
+                    )
+                )
         return sanitize_untrusted("  ".join(parts), max_len=300)
 
     def show_progress(self, progress_or_text: Any) -> None:
@@ -1991,12 +2014,15 @@ class TerminalUI:
             system = _get_field(record, "system", default="")
             size_bytes = _to_int(_get_field(record, "size_bytes", "size", default=None))
             size_text = (
-                human_size(size_bytes)
+                format_size_for(self.translator, size_bytes)
                 if size_bytes is not None
                 else self._t("history.size_unknown")
             )
             date = _get_field(
                 record, "timestamp", "date", "created_at", default=""
+            )
+            date_text = (
+                format_date(date, self.translator.language) if date else ""
             )
             path = _get_field(record, "path", "dest_dir", default="")
             line = self._t(
@@ -2004,7 +2030,7 @@ class TerminalUI:
                 title=sanitize_untrusted(str(title or ""), max_len=160),
                 system=sanitize_untrusted(str(system or ""), max_len=60),
                 size=size_text,
-                date=sanitize_untrusted(str(date or ""), max_len=60),
+                date=sanitize_untrusted(str(date_text or ""), max_len=60),
                 path=sanitize_untrusted(str(path or ""), max_len=240),
             )
             self.print_transcript(truncate_cell(line, width))
@@ -2145,9 +2171,9 @@ class TerminalUI:
             self.print_transcript(
                 self._t(
                     "space.summary",
-                    free_bytes=free,
-                    required_bytes=required,
-                    reserve_bytes=reserve,
+                    free=format_size_for(self.translator, free),
+                    required=format_size_for(self.translator, required),
+                    reserve=format_size_for(self.translator, reserve),
                 )
             )
         if ok is True:
@@ -2156,7 +2182,10 @@ class TerminalUI:
             self.print_transcript(
                 self._t(
                     "space.insufficient",
-                    missing_bytes=missing if missing is not None else 0,
+                    missing=format_size_for(
+                        self.translator,
+                        missing if missing is not None else 0,
+                    ),
                 )
             )
         if not paths and not any(
@@ -2179,9 +2208,9 @@ class TerminalUI:
                 "space.row",
                 label=sanitize_untrusted(str(label or ""), max_len=60),
                 path=sanitize_untrusted(str(path or ""), max_len=240),
-                free=human_size(entry_free),
-                required=human_size(entry_required),
-                missing=human_size(entry_missing),
+                free=format_size_for(self.translator, entry_free),
+                required=format_size_for(self.translator, entry_required),
+                missing=format_size_for(self.translator, entry_missing),
                 status=status,
             )
             self.print_transcript(truncate_cell(line, width))
@@ -2500,7 +2529,7 @@ class TerminalUI:
         for offset, option in enumerate(visible):
             position = window_start + offset
             size_text = (
-                human_size(option.size_bytes)
+                format_size_for(self.translator, option.size_bytes)
                 if option.size_bytes is not None
                 else self._t("history.size_unknown")
             )
@@ -2603,7 +2632,7 @@ class TerminalUI:
 
         def build_row(option: Option) -> str:
             size_text = (
-                human_size(option.size_bytes)
+                format_size_for(self.translator, option.size_bytes)
                 if option.size_bytes is not None
                 else self._t("history.size_unknown")
             )
@@ -2762,7 +2791,7 @@ class TerminalUI:
         )
         size_bytes = _to_int(details.size_bytes)
         size_text = (
-            human_size(size_bytes)
+            format_size_for(self.translator, size_bytes)
             if size_bytes is not None
             else self._t("history.size_unknown")
         )
@@ -2786,14 +2815,18 @@ class TerminalUI:
         space_values = self._space_summary(details.space)
         free_bytes = space_values.get("free_bytes")
         if free_bytes is not None:
-            add_detail(6, 1, "free_space", human_size(free_bytes))
+            add_detail(
+                6, 1, "free_space", format_size_for(self.translator, free_bytes)
+            )
             consumed = size_bytes
             if consumed is None:
                 consumed = space_values.get("download_bytes")
             if consumed is None:
                 consumed = 0
             remaining = max(0, free_bytes - consumed)
-            add_detail(7, 2, "remaining", human_size(remaining))
+            add_detail(
+                7, 2, "remaining", format_size_for(self.translator, remaining)
+            )
 
         warnings = self._confirmation_warnings(details)
         warning_lines: list[Text] = []

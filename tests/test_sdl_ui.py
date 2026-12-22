@@ -17,7 +17,8 @@ import ui.sdl_ui as sdl_ui_module
 import ui.sdl as sdl_module
 from core.models import DownloadProgress, RomCandidate
 from core.worker import OperationResult
-from i18n import Translator
+from i18n import LANGUAGE_NAMES, Translator
+from i18n.format import format_mb, format_percent
 from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.sdl_ui import SdlKeyReader, SdlUI
@@ -929,8 +930,18 @@ def test_confirmation_renders_details_warnings_and_previous_disk_usage() -> None
     assert "/userdata/roms/snes" in joined
     assert "4.0 GiB" in joined
     assert ui.translator.t("confirm.labels.warnings") in joined
-    assert "600.0 MB" in joined
-    assert "95%" in joined or "97.5%" in joined
+    assert "600.0 MiB" in joined
+    expected_large = ui.translator.t(
+        "warnings.large_file",
+        size=format_mb(600, "en", units=ui.translator.units()),
+        limit=format_mb(256, "en", units=ui.translator.units()),
+    )
+    assert expected_large in joined
+    expected_disk = ui.translator.t(
+        "warnings.disk_usage",
+        percent=format_percent(97.5, "en", digits=1),
+    )
+    assert expected_disk in joined
     assert ui.translator.t("help.notes.download") in joined
     assert ui.disk_usage_percent == 97.5
     assert ui.confirm_result is None
@@ -960,13 +971,22 @@ def test_confirmation_localizes_raw_warning_tokens() -> None:
         }
     )
     warnings = ui._rendered_warnings
-    joined = " | ".join(warnings)
+    joined = " ".join(" | ".join(warnings).split())
     assert "disk_usage:" not in joined
     assert "large_file:" not in joined
     assert "warnings.disk_usage" not in joined
     assert ui.translator.t("warnings.bundle") in joined
-    assert ui.translator.t("warnings.disk_usage", percent="96.1") in joined
-    assert ui.translator.t("warnings.large_file", size_mb="600.0", limit_mb=512) in joined
+    expected_disk = ui.translator.t(
+        "warnings.disk_usage",
+        percent=format_percent(96.1, "es", digits=1),
+    )
+    expected_large = ui.translator.t(
+        "warnings.large_file",
+        size=format_mb(600, "es", units=ui.translator.units()),
+        limit=format_mb(512, "es", units=ui.translator.units()),
+    )
+    assert " ".join(expected_disk.split()) in joined
+    assert " ".join(expected_large.split()) in joined
     assert "custom notice" in joined
     assert not any("disk_usage" in item for item in warnings)
     rendered = " ".join("\n".join(render(ui)).split())
@@ -1015,7 +1035,7 @@ def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
     assert "50%" in joined
     assert "5.0 MiB / 10.0 MiB" in joined
     assert "1.0 MiB/s" in joined
-    assert "5s" in joined
+    assert "5 s" in joined
     assert "Cancel" in joined
 
     ui.show_progress(
@@ -1050,7 +1070,10 @@ def test_busy_search_progress_payload_renders_percent_and_animates() -> None:
     ui.set_busy("busy.searching", progress)
     joined = "\n".join(render(ui))
     assert "Searching..." in joined
-    assert ui.translator.t("progress.percent", percent=50) in joined
+    assert (
+        ui.translator.t("progress.percent", percent=format_percent(50, "en"))
+        in joined
+    )
     assert "0 B / 2 B" not in joined
 
     c1 = Canvas(ui.width, ui.height)
@@ -1064,7 +1087,10 @@ def test_busy_search_progress_payload_renders_percent_and_animates() -> None:
     ui_es = make_ui(lang="es")
     ui_es.set_busy("busy.searching", progress)
     es_joined = "\n".join(render(ui_es))
-    assert ui_es.translator.t("progress.percent", percent=50) in es_joined
+    assert (
+        ui_es.translator.t("progress.percent", percent=format_percent(50, "es"))
+        in es_joined
+    )
     assert ui_es.translator.t("busy.searching") in es_joined
 
 
@@ -1382,6 +1408,7 @@ class _LanguagePredictor:
 
 
 def _set_lang_env(monkeypatch, value: str) -> None:
+    monkeypatch.delenv("LANGUAGE", raising=False)
     monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("LC_MESSAGES", raising=False)
     monkeypatch.setenv("LANG", value)
@@ -1405,8 +1432,8 @@ def test_apply_language_auto_resolves_from_the_environment(
     ui._dirty = False
     ui.predictor = predictor
     ui.apply_language("auto")
-    assert ui.translator.language == "es"
-    assert predictor.languages[-1] == "es"
+    assert ui.translator.language == "fr"
+    assert predictor.languages[-1] == "fr"
     assert ui._dirty is True
 
     _set_lang_env(monkeypatch, "en_US.UTF-8")
@@ -1436,14 +1463,22 @@ def test_language_disk_usage_clear_and_reset_behaviour() -> None:
     ui = make_ui(lang="en")
     ui.set_disk_usage(97.2)
     joined = " ".join("\n".join(render(ui)).split())
-    assert "Disk 97%" in joined
+    expected_en = ui.translator.t(
+        "canvas.disk",
+        percent=format_percent(97.2, "en"),
+    )
+    assert " ".join(expected_en.split()) in joined
     assert "EN" in joined
     assert ui.translator.t("canvas.ready_title") in joined
     assert ui.translator.t("canvas.ready_body") in joined
 
     ui.set_language("es")
     joined = " ".join("\n".join(render(ui)).split())
-    assert "Disco 97%" in joined
+    expected_es = ui.translator.t(
+        "canvas.disk",
+        percent=format_percent(97.2, "es"),
+    )
+    assert " ".join(expected_es.split()) in joined
     assert "ES" in joined
     assert "¿Qué juego estás buscando?" in joined
 
@@ -2363,7 +2398,10 @@ def test_lang_auto_is_accepted_after_menu_changes_to_auto(
     )
     assert code == 0, capsys.readouterr().err
     assert ui.translator.language == "es"
-    assert ui.transcript[-1][1] == ui.translator.t("language.auto")
+    assert ui.transcript[-1][1] == ui.translator.t(
+        "language.auto",
+        language=LANGUAGE_NAMES["es"],
+    )
 
 
 def test_lang_auto_is_rejected_after_menu_changes_to_a_fixed_language(

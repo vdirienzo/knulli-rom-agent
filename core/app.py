@@ -559,6 +559,21 @@ def _translator_message(translator: Any, key: str, default: str, **kwargs: Any) 
     return default
 
 
+def _translator_plural_message(
+    translator: Any, key: str, number: Any, default: str, **kwargs: Any
+) -> str:
+    if translator is not None:
+        try:
+            tn = getattr(translator, "tn", None)
+            if callable(tn):
+                text = tn(key, number, **kwargs)
+                if isinstance(text, str) and text and text != key:
+                    return text
+        except Exception:
+            pass
+    return default
+
+
 def _reader_eof(reader: Any) -> bool:
     if reader is None:
         return True
@@ -702,12 +717,19 @@ def _print_tool_result(ui: Any, translator: Any, result: Mapping[str, Any]) -> N
     if status == "done":
         path = str(result.get("path") or "")
         files = list(result.get("files") or [])
-        if len(files) > 1:
-            message = _translator_message(
+        if files:
+            count = len(files)
+            default = (
+                f"Saved {count} file to {path}."
+                if count == 1
+                else f"Saved {count} files to {path}."
+            )
+            message = _translator_plural_message(
                 translator,
                 "download.success_files",
-                f"Saved {len(files)} files to {path}.",
-                count=len(files),
+                count,
+                default,
+                count=count,
                 path=path,
             )
         else:
@@ -1373,7 +1395,12 @@ def run_app(
     settings_bundle: SettingsBundle | None = None,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
-    from i18n import SUPPORTED_LANGUAGES, Translator, resolve_initial_language
+    from i18n import (
+        LANGUAGE_NAMES,
+        SUPPORTED_LANGUAGES,
+        Translator,
+        resolve_initial_language,
+    )
     from ui.options import Option
 
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
@@ -1728,8 +1755,6 @@ def run_app(
                     pass
             command_ctx.cfg = new_cfg
             command_ctx.configured_language = new_cfg.ui.language
-            if translator is not None:
-                command_ctx.language = translator.language
 
         def _publish_predictor(predictor: Any) -> None:
             predictor_ref["p"] = predictor
@@ -2015,6 +2040,8 @@ def run_app(
             if not text:
                 continue
             if text.startswith("/"):
+                if translator is not None:
+                    command_ctx.language = translator.language
                 invocation = command_registry.resolve(text)
                 result = command_registry.execute(invocation, command_ctx)
                 if result.status == "unknown":
@@ -2052,7 +2079,12 @@ def run_app(
                                 current_predictor.set_language(
                                     translator.language
                                 )
-                        ui.print_transcript(translator.t(result.i18n_key, **result.params))
+                        params = dict(result.params)
+                        if result.i18n_key == "language.auto":
+                            params["language"] = LANGUAGE_NAMES.get(target, target)
+                        ui.print_transcript(
+                            translator.t(result.i18n_key, **params)
+                        )
                 elif result.action == "cancel_worker":
                     if proxy.busy:
                         proxy.cancel()

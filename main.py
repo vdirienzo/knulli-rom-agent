@@ -249,7 +249,12 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
                 cfg=cfg,
                 theme=args.theme or settings.theme or DEFAULT_THEME,
                 lang=args.lang or cfg.ui.language,
-                lang_value=args.lang or settings.language or "auto",
+                lang_value=(
+                    args.lang
+                    or settings.language
+                    or cfg.ui.language
+                    or "auto"
+                ),
             )
         except Exception as exc:
             _print_error(f"could not render preview: {type(exc).__name__}")
