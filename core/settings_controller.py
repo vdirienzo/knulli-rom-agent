@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -34,6 +33,7 @@ from core.settings import (
     apply_settings,
     clear_settings,
     save_settings,
+    validate_region,
 )
 from ui.theme import THEME_LABELS
 
@@ -45,7 +45,6 @@ _HEAD_REGIONS = ("USA", "World", "Europe")
 # The range config.yaml and the store accept for ui.large_file_mb; the menu
 # offers the smaller set of LARGE_FILE_CHOICES.
 _LARGE_FILE_RANGE = (1, 65536)
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # Menu rows whose Settings field has another name.
 _FIELD_BY_KEY = {"region": "preferred_region", "dats": "dats_enabled"}
 
@@ -123,6 +122,7 @@ class SettingsController:
         ui: Any,
         cfg_sink: Callable[[AppConfig], None],
         predictor_factory: Callable[[], Any] | None = None,
+        predictor_sink: Callable[[Any], None] | None = None,
         dat_store: Any = None,
         state_store: Any = None,
         diagnostics_runner: Any = None,
@@ -139,6 +139,7 @@ class SettingsController:
         self._ui = ui
         self._cfg_sink = cfg_sink
         self._predictor_factory = predictor_factory
+        self._predictor_sink = predictor_sink
         self._dat_store = dat_store
         # Reserved for the maintenance actions of a later milestone.
         self._state_store = state_store
@@ -263,6 +264,8 @@ class SettingsController:
         if key not in self._ROW_KINDS:
             raise ValueError(f"unknown settings row: {key!r}")
         validated = self._validate(key, value)
+        if key == "predictor" and validated is True and self._predictor_factory is None:
+            raise ValueError("cannot enable autocomplete without a predictor factory")
         setattr(self._settings, _FIELD_BY_KEY.get(key, key), validated)
         self._menu_changed.add(key)
         if key == "theme":
@@ -357,13 +360,7 @@ class SettingsController:
         if key == "max_results":
             return self._int_in_range(key, value, *MAX_RESULTS_RANGE)
         if key == "region":
-            if (
-                isinstance(value, str)
-                and 1 <= len(value) <= 32
-                and not _CONTROL_RE.search(value)
-            ):
-                return value
-            raise ValueError(f"invalid region: {value!r}")
+            return validate_region(value)
         if key in ("predictor", "dats"):
             if isinstance(value, bool):
                 return value
@@ -382,9 +379,13 @@ class SettingsController:
 
     def _apply_language(self, value: str) -> None:
         self._ui.apply_language(value)
+        ui_translator = getattr(self._ui, "translator", None)
+        language = getattr(ui_translator, "language", None)
+        if not isinstance(language, str) or language not in i18n.SUPPORTED_LANGUAGES:
+            language = self._resolve_language(value)
         setter = getattr(self._current_predictor(), "set_language", None)
         if callable(setter):
-            setter(self._resolve_language(value))
+            setter(language)
 
     @staticmethod
     def _resolve_language(value: str) -> str:
@@ -394,10 +395,28 @@ class SettingsController:
         language, _fixed = i18n.resolve_initial_language("auto")
         return language
 
+    def _current_language(self) -> str:
+        ui_translator = getattr(self._ui, "translator", None)
+        for translator in (ui_translator, self._translator):
+            language = getattr(translator, "language", None)
+            if isinstance(language, str) and language in i18n.SUPPORTED_LANGUAGES:
+                return language
+        value = self._settings.language or "auto"
+        return self._resolve_language(value)
+
     def _current_predictor(self) -> Any:
         if self._predictor is not None:
             return self._predictor
         return getattr(self._ui, "predictor", None)
+
+    def _publish_predictor(self, predictor: Any) -> None:
+        self._predictor = predictor
+        if self._predictor_sink is not None:
+            self._predictor_sink(predictor)
+            return
+        setter = getattr(self._ui, "set_predictor", None)
+        if callable(setter):
+            setter(predictor)
 
     def _apply_predictor(self, enabled: bool) -> None:
         predictor: Any = None
@@ -409,8 +428,11 @@ class SettingsController:
                     "Could not build the predictor: %s", exc.__class__.__name__
                 )
                 predictor = None
-        self._predictor = predictor
-        self._ui.set_predictor(predictor)
+            if predictor is not None:
+                setter = getattr(predictor, "set_language", None)
+                if callable(setter):
+                    setter(self._current_language())
+        self._publish_predictor(predictor)
 
     def _save(self) -> None:
         if self._read_only:

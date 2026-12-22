@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import i18n
 from core.settings import SettingsError, SettingsReadOnlyError
 from ui.canvas import Canvas
 from ui.sdl import SdlBackend
@@ -916,21 +917,10 @@ class SdlUI:
     def apply_language(self, value: str) -> None:
         """Apply a settings language value: ``auto`` or an explicit tag."""
         if value == "auto":
-            enabler = getattr(self.translator, "enable_auto", None)
-            if callable(enabler):
-                enabler()
+            tag, _fixed = i18n.resolve_initial_language("auto")
         else:
-            setter = getattr(self.translator, "set_language", None)
-            if callable(setter):
-                setter(value)
-        language = str(getattr(self.translator, "language", value))
-        if self.predictor is not None:
-            predictor_setter = getattr(self.predictor, "set_language", None)
-            if callable(predictor_setter):
-                predictor_setter(language)
-        if self.keyboard_open and self.picker is not None:
-            self.picker.set_layer(self.picker.layer)
-        self._dirty = True
+            tag = str(value)
+        self.set_language(tag)
 
     def set_disk_usage(self, percent: float | None) -> None:
         if percent is None:
@@ -1047,6 +1037,8 @@ class SdlUI:
         self.settings_status_kind = ""
         self.info_panel = None
         self.settings_open = True
+        if getattr(self.settings_controller, "read_only", False):
+            self._set_settings_status("settings.status_read_only", "ok")
         self._dirty = True
         return True
 

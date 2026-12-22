@@ -143,6 +143,48 @@ def test_unknown_key_and_wrong_type_fall_back_per_field_with_warning(
     assert path.read_text(encoding="utf-8") == raw
 
 
+def test_region_with_a_lone_surrogate_is_ignored_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "settings.json"
+    raw = '{"version": 1, "preferred_region": "US\\ud800", "theme": "matrix"}\n'
+    path.write_text(raw, encoding="utf-8")
+    settings, warnings = load_settings(path)
+    assert settings == Settings(theme="matrix")
+    assert len(warnings) == 1
+    assert "preferred_region" in warnings[0]
+    assert all(
+        not 0xD800 <= ord(ch) <= 0xDFFF for warning in warnings for ch in warning
+    )
+    assert path.read_text(encoding="utf-8") == raw
+
+
+def test_save_settings_converts_a_lone_surrogate_to_settings_error(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "settings.json"
+    with pytest.raises(SettingsError):
+        save_settings(path, Settings(preferred_region="\ud800"))
+    assert not path.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unknown_key_with_control_characters_is_sanitized_and_capped(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "settings.json"
+    key = "bad\x1b[31m\x07" + "x" * 200
+    path.write_text(json.dumps({"version": 1, key: True}), encoding="utf-8")
+    settings, warnings = load_settings(path)
+    assert settings == Settings()
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert "\x1b" not in warning
+    assert "\x07" not in warning
+    assert "bad" in warning
+    assert len(warning) < 200
+
+
 def test_unknown_language_and_theme_fall_back_with_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

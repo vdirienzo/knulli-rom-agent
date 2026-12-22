@@ -14,18 +14,20 @@ PPM_HEADER = b"P6\n640 480\n255\n"
 
 
 def make_cfg():
-    return SimpleNamespace(
-        ui=SimpleNamespace(
+    from core.config import AppConfig, InputConfig, PathsConfig, UIConfig
+
+    return AppConfig(
+        ui=UIConfig(
             language="en",
             max_results=6,
             large_file_mb=512,
             color="auto",
             preferred_regions=("USA", "Europe", "Japan"),
         ),
-        input=SimpleNamespace(predictor=True, max_suggestions=4),
-        paths=SimpleNamespace(
-            roms_root="/userdata/roms",
-            state_dir="/userdata/system/knulli-rom-agent",
+        input=InputConfig(predictor=True, max_suggestions=4),
+        paths=PathsConfig(
+            roms_root=Path("/userdata/roms"),
+            state_dir=Path("/userdata/system/knulli-rom-agent"),
         ),
     )
 
@@ -84,6 +86,72 @@ def test_render_preview_honors_theme_and_lang(tmp_path: Path) -> None:
     assert home_english != (spanish / "01-home.ppm").read_bytes()
     assert home_english != (matrix / "01-home.ppm").read_bytes()
     assert (spanish / "01-home.png").read_bytes() != (matrix / "01-home.png").read_bytes()
+
+
+def test_preview_controller_reports_resolved_theme_and_requested_language() -> None:
+    from i18n import Translator
+    from ui.preview import PreviewController
+    from ui.settings_view import row_value_text
+    from ui.theme import THEME_LABELS
+
+    translator = Translator("en")
+    controller = PreviewController(
+        make_cfg(), translator, theme="matrix", lang_value="auto"
+    )
+    assert controller.get("theme") == "matrix"
+    assert controller.get("language") == "auto"
+    ui = SimpleNamespace(settings_controller=controller)
+    assert row_value_text(ui, translator, "theme", "choice") == THEME_LABELS["matrix"]
+    assert row_value_text(ui, translator, "language", "choice") == translator.t(
+        "settings.language_auto"
+    )
+    labels = dict(controller.choices("language"))
+    assert labels["auto"] == translator.t("settings.language_auto")
+
+
+def test_render_preview_settings_image_uses_requested_language_value(
+    tmp_path: Path,
+) -> None:
+    auto_dir = tmp_path / "auto"
+    tag_dir = tmp_path / "tag"
+    render_preview(
+        auto_dir, cfg=make_cfg(), theme="matrix", lang="es", lang_value="auto"
+    )
+    render_preview(tag_dir, cfg=make_cfg(), theme="matrix", lang="es", lang_value="es")
+    assert (auto_dir / "07-settings.ppm").read_bytes() != (
+        tag_dir / "07-settings.ppm"
+    ).read_bytes()
+
+
+def test_render_preview_applies_stored_settings_to_cfg(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import ui.preview as preview_module
+
+    seen = []
+    original = preview_module._render_screen
+
+    def capture(screen, *, cfg, theme, lang, lang_value):
+        seen.append((screen, cfg, theme, lang, lang_value))
+        return original(screen, cfg=cfg, theme=theme, lang=lang, lang_value=lang_value)
+
+    monkeypatch.setattr(preview_module, "_render_screen", capture)
+    settings_path = tmp_path / "settings.json"
+    raw = (
+        b'{"version": 1, "theme": "matrix", "language": "auto", '
+        b'"max_results": 3, "predictor": false}\n'
+    )
+    settings_path.write_bytes(raw)
+    out = tmp_path / "out"
+    render_preview(out, cfg=make_cfg(), settings_path=settings_path)
+    assert len(seen) == len(PREVIEW_SCREENS)
+    screen, cfg, theme, _lang, lang_value = seen[0]
+    assert screen == "home"
+    assert theme == "matrix"
+    assert lang_value == "auto"
+    assert cfg.ui.max_results == 3
+    assert cfg.input.predictor is False
+    assert settings_path.read_bytes() == raw
 
 
 def test_render_preview_writes_no_state(tmp_path: Path) -> None:

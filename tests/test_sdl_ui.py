@@ -1373,6 +1373,65 @@ def test_read_only_panels_scroll_and_close() -> None:
     assert ui.translator.t("space.empty") in "\n".join(render(ui))
 
 
+class _LanguagePredictor:
+    def __init__(self) -> None:
+        self.languages: list[str] = []
+
+    def set_language(self, lang: str) -> None:
+        self.languages.append(lang)
+
+
+def _set_lang_env(monkeypatch, value: str) -> None:
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", value)
+
+
+def test_apply_language_auto_resolves_from_the_environment(
+    monkeypatch,
+) -> None:
+    _set_lang_env(monkeypatch, "")
+    ui = make_ui(lang="en")
+    predictor = _LanguagePredictor()
+    ui.predictor = predictor
+    ui._dirty = False
+    ui.apply_language("auto")
+    assert ui.translator.language == "es"
+    assert ui.translator.auto_enabled is False
+    assert predictor.languages[-1] == "es"
+    assert ui._dirty is True
+
+    _set_lang_env(monkeypatch, "fr_FR.UTF-8")
+    ui._dirty = False
+    ui.predictor = predictor
+    ui.apply_language("auto")
+    assert ui.translator.language == "es"
+    assert predictor.languages[-1] == "es"
+    assert ui._dirty is True
+
+    _set_lang_env(monkeypatch, "en_US.UTF-8")
+    ui._dirty = False
+    ui.apply_language("auto")
+    assert ui.translator.language == "en"
+    assert predictor.languages[-1] == "en"
+    assert ui._dirty is True
+
+
+def test_apply_language_explicit_tag_applies_and_updates_predictor(
+    monkeypatch,
+) -> None:
+    _set_lang_env(monkeypatch, "en_US.UTF-8")
+    ui = make_ui(lang="en")
+    predictor = _LanguagePredictor()
+    ui.predictor = predictor
+    ui._dirty = False
+    ui.apply_language("es")
+    assert ui.translator.language == "es"
+    assert ui.translator.auto_enabled is False
+    assert predictor.languages[-1] == "es"
+    assert ui._dirty is True
+
+
 def test_language_disk_usage_clear_and_reset_behaviour() -> None:
     ui = make_ui(lang="en")
     ui.set_disk_usage(97.2)
@@ -1776,6 +1835,7 @@ def _run_sdl_app_for_test(
     *,
     provider,
     client=None,
+    lang: str | None = "en",
 ):
     backend = FakeBackend(actions)
     instances: list[SdlUI] = []
@@ -1795,20 +1855,18 @@ def _run_sdl_app_for_test(
     }
     if client is not None:
         deps["client"] = client
-    code = main_module.main(
-        [
-            "--dry-run",
-            "--lang",
-            "en",
-            "--ui",
-            "sdl",
-            "--roms-root",
-            str(tmp_path / "roms"),
-            "--state-dir",
-            str(tmp_path / "state"),
-        ],
-        deps=deps,
-    )
+    args = [
+        "--dry-run",
+        "--ui",
+        "sdl",
+        "--roms-root",
+        str(tmp_path / "roms"),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    if lang is not None:
+        args.extend(["--lang", lang])
+    code = main_module.main(args, deps=deps)
     assert instances
     return code, instances[0], backend
 
@@ -2286,6 +2344,50 @@ def test_run_app_sdl_settings_menu_changes_theme_and_persists(
     assert main_module.main(args, deps=deps) == 0
     assert len(instances) == 2
     assert instances[1].theme_name == "matrix"
+
+
+def test_lang_auto_is_accepted_after_menu_changes_to_auto(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _set_lang_env(monkeypatch, "es_ES.UTF-8")
+    menu = ["down", "down", "right", "right", "right", "east"]
+    menu += ["east", "up", "east", "south"]
+    actions = menu + [f"char:{char}" for char in "/lang auto"] + ["start", "quit"]
+    code, ui, _backend = _run_sdl_app_for_test(
+        tmp_path,
+        monkeypatch,
+        actions,
+        provider=FakeProvider([]),
+        client=FakeClient([]),
+        lang="en",
+    )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "es"
+    assert ui.transcript[-1][1] == ui.translator.t("language.auto")
+
+
+def test_lang_auto_is_rejected_after_menu_changes_to_a_fixed_language(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _set_lang_env(monkeypatch, "es_ES.UTF-8")
+    menu = ["down", "down", "right", "right", "right", "east"]
+    menu += ["east", "down", "east", "south"]
+    actions = menu + [f"char:{char}" for char in "/lang auto"] + ["start", "quit"]
+    code, ui, _backend = _run_sdl_app_for_test(
+        tmp_path,
+        monkeypatch,
+        actions,
+        provider=FakeProvider([]),
+        client=FakeClient([]),
+        lang=None,
+    )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "en"
+    expected = ui.translator.t(
+        "commands.argument_usage",
+        usage=ui.translator.t("commands.language.usage"),
+    )
+    assert ui.transcript[-1][1] == expected
 
 
 def test_run_app_sdl_without_bundle_keeps_three_actions(tmp_path) -> None:

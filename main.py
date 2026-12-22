@@ -11,7 +11,7 @@ from typing import Any
 
 from core import PROJECT_ROOT, __version__
 from core.config import ConfigError, ConfigOverrides, load_config
-from utils.text import reconfigure_utf8_stdio
+from utils.text import reconfigure_utf8_stdio, sanitize_untrusted
 
 _CONTROL_CHARS = set(range(0x00, 0x20)) | {0x7F}
 
@@ -217,7 +217,9 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
         )
         for warning in warnings:
             try:
-                print(f"warning: {warning}", file=sys.stderr)
+                cleaned = sanitize_untrusted(str(warning), max_len=400)
+                if cleaned:
+                    print(f"warning: {cleaned}", file=sys.stderr)
             except Exception:
                 pass
     try:
@@ -239,12 +241,14 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
     if preview_dir is not None:
         try:
             from ui.preview import render_preview
+            from ui.theme import DEFAULT_THEME
 
             render_preview(
                 preview_dir,
                 cfg=cfg,
-                theme=args.theme or settings.theme,
+                theme=args.theme or settings.theme or DEFAULT_THEME,
                 lang=args.lang or cfg.ui.language,
+                lang_value=args.lang or settings.language or "auto",
             )
         except Exception as exc:
             _print_error(f"could not render preview: {type(exc).__name__}")

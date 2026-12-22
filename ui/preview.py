@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import i18n
-from core.settings import LANGUAGE_NAMES, LARGE_FILE_CHOICES, load_settings
+from core.settings import (
+    LANGUAGE_NAMES,
+    LARGE_FILE_CHOICES,
+    apply_settings,
+    load_settings,
+)
 from i18n import Translator
 from ui.canvas import Canvas
 from ui.options import Option
@@ -58,7 +63,14 @@ class NullBackend:
 class PreviewController:
     """Settings controller with fixed rows, used only to draw the screens."""
 
-    def __init__(self, cfg: Any, translator: Any) -> None:
+    def __init__(
+        self,
+        cfg: Any,
+        translator: Any,
+        *,
+        theme: str = DEFAULT_THEME,
+        lang_value: str = "auto",
+    ) -> None:
         self._cfg = cfg
         self._translator = translator
         ui_cfg = getattr(cfg, "ui", None)
@@ -66,7 +78,8 @@ class PreviewController:
         self._large_file_mb = int(getattr(ui_cfg, "large_file_mb", 512) or 512)
         regions = tuple(getattr(ui_cfg, "preferred_regions", ()) or ("USA",))
         self._regions = tuple(str(region) for region in regions)
-        self._language = str(getattr(translator, "language", "en"))
+        self._theme = get_theme(theme).name
+        self._language = str(lang_value)
 
     def rows(self) -> list[tuple[str, str]]:
         return [
@@ -84,7 +97,7 @@ class PreviewController:
         if key == "language":
             return self._language
         if key == "theme":
-            return DEFAULT_THEME
+            return self._theme
         if key == "max_results":
             return self._max_results
         if key == "region":
@@ -183,7 +196,14 @@ def _sample_confirmation() -> dict[str, Any]:
     }
 
 
-def _build_ui(cfg: Any, *, theme: str, lang: str | None, startup: bool) -> SdlUI:
+def _build_ui(
+    cfg: Any,
+    *,
+    theme: str,
+    lang: str | None,
+    lang_value: str,
+    startup: bool,
+) -> SdlUI:
     translator = _translator(lang)
     ui = SdlUI(
         translator,
@@ -192,7 +212,9 @@ def _build_ui(cfg: Any, *, theme: str, lang: str | None, startup: bool) -> SdlUI
         backend=NullBackend(),
         clock=lambda: PREVIEW_NOW,
         startup=startup,
-        settings_controller=PreviewController(cfg, translator),
+        settings_controller=PreviewController(
+            cfg, translator, theme=theme, lang_value=lang_value
+        ),
     )
     ui.set_theme(theme)
     return ui
@@ -229,8 +251,21 @@ def _prepare(ui: SdlUI, screen: str) -> None:
         ui.handle_action("east")
 
 
-def _render_screen(screen: str, *, cfg: Any, theme: str, lang: str | None) -> Canvas:
-    ui = _build_ui(cfg, theme=theme, lang=lang, startup=screen == "startup")
+def _render_screen(
+    screen: str,
+    *,
+    cfg: Any,
+    theme: str,
+    lang: str | None,
+    lang_value: str,
+) -> Canvas:
+    ui = _build_ui(
+        cfg,
+        theme=theme,
+        lang=lang,
+        lang_value=lang_value,
+        startup=screen == "startup",
+    )
     _prepare(ui, screen)
     render_ui(ui.canvas, ui, now=PREVIEW_NOW)
     return ui.canvas
@@ -262,17 +297,34 @@ def png_bytes(canvas: Canvas) -> bytes:
 
 
 def _resolve(
-    theme: str | None, lang: str | None, settings_path: Any
-) -> tuple[str, str | None]:
+    cfg: Any,
+    theme: str | None,
+    lang: str | None,
+    lang_value: str | None,
+    settings_path: Any,
+) -> tuple[Any, str, str | None, str]:
+    effective_cfg = cfg
     stored_theme: str | None = None
     stored_lang: str | None = None
     if settings_path is not None:
         # read_only keeps a damaged file in place: the preview writes nothing.
         settings, _warnings = load_settings(settings_path, read_only=True)
+        effective_cfg = apply_settings(cfg, settings)
         stored_theme = settings.theme
         stored_lang = settings.language
     name = theme or stored_theme or DEFAULT_THEME
-    return get_theme(name).name, (lang or stored_lang)
+    resolved_theme = get_theme(name).name
+    ui_language = getattr(getattr(effective_cfg, "ui", None), "language", None)
+    resolved_lang = lang or ui_language or stored_lang
+    if lang_value is not None:
+        requested_lang = lang_value
+    elif lang is not None:
+        requested_lang = lang
+    elif stored_lang is not None:
+        requested_lang = stored_lang
+    else:
+        requested_lang = ui_language or "auto"
+    return effective_cfg, resolved_theme, resolved_lang, str(requested_lang)
 
 
 def render_preview(
@@ -281,16 +333,26 @@ def render_preview(
     cfg: Any,
     theme: str | None = None,
     lang: str | None = None,
+    lang_value: str | None = None,
     settings_path: Any = None,
 ) -> list[str]:
     """Render every screen into ``directory`` and return the written paths."""
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
-    resolved_theme, resolved_lang = _resolve(theme, lang, settings_path)
+    (
+        effective_cfg,
+        resolved_theme,
+        resolved_lang,
+        requested_lang,
+    ) = _resolve(cfg, theme, lang, lang_value, settings_path)
     written: list[str] = []
     for index, screen in enumerate(PREVIEW_SCREENS, start=1):
         canvas = _render_screen(
-            screen, cfg=cfg, theme=resolved_theme, lang=resolved_lang
+            screen,
+            cfg=effective_cfg,
+            theme=resolved_theme,
+            lang=resolved_lang,
+            lang_value=requested_lang,
         )
         stem = f"{index:02d}-{screen}"
         ppm = target / f"{stem}.ppm"

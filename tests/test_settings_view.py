@@ -436,6 +436,16 @@ def test_settings_status_line_shows_a_save_error() -> None:
     assert ui.settings_open is True
 
 
+def test_settings_read_only_status_is_shown_on_open() -> None:
+    controller = FakeController(read_only=True)
+    ui = make_ui(controller=controller)
+    assert ui.open_settings() is True
+    assert ui.settings_status == "settings.status_read_only"
+    assert ui.settings_status_kind == "ok"
+    texts = render(ui)
+    assert texts.count(ui.translator.t("settings.status_read_only")) == 1
+
+
 def test_settings_read_only_status_is_shown_once() -> None:
     controller = FakeController(read_only=True)
     ui = make_ui(controller=controller)

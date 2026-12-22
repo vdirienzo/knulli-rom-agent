@@ -1727,10 +1727,25 @@ def run_app(
                 except Exception:
                     pass
             command_ctx.cfg = new_cfg
+            command_ctx.configured_language = new_cfg.ui.language
+            if translator is not None:
+                command_ctx.language = translator.language
+
+        def _publish_predictor(predictor: Any) -> None:
+            predictor_ref["p"] = predictor
+            ctx.predictor = predictor
+            if hasattr(ui_local, "set_predictor"):
+                try:
+                    ui_local.set_predictor(predictor)
+                except Exception:
+                    pass
 
         def _predictor_factory() -> Any:
             existing = predictor_ref.get("p")
             if existing is not None:
+                setter = getattr(existing, "set_language", None)
+                if callable(setter):
+                    setter(translator.language)
                 return existing
             cfg_local = cfg_ref["cfg"]
             from ui.predictor import Predictor
@@ -1744,8 +1759,9 @@ def run_app(
                 max_suggestions=cfg_local.input.max_suggestions,
                 commands=commands,
             )
-            predictor_ref["p"] = built
-            ctx.predictor = built
+            setter = getattr(built, "set_language", None)
+            if callable(setter):
+                setter(translator.language)
             return built
 
         if settings_bundle is not None and hasattr(ui_local, "settings_open"):
@@ -1761,6 +1777,7 @@ def run_app(
                 ui=ui_local,
                 cfg_sink=_set_cfg,
                 predictor_factory=_predictor_factory,
+                predictor_sink=_publish_predictor,
                 dat_store=dat_store,
                 state_store=state_store,
                 theme_override=settings_bundle.theme_override,

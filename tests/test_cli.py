@@ -524,9 +524,27 @@ def _install_scripted_sdl(monkeypatch, runs):
 
     class PatchedSdlUI(real_ui):
         def __init__(self, *args, **kwargs):
+            self.theme_calls: list[str] = []
+            self.action_log: list[tuple[str, bool, str, str, str]] = []
             kwargs["backend"] = backends[len(instances)]
             super().__init__(*args, **kwargs)
             instances.append(self)
+
+        def set_theme(self, name: str) -> None:
+            self.theme_calls.append(str(name))
+            return super().set_theme(name)
+
+        def handle_action(self, action: str) -> None:
+            super().handle_action(action)
+            self.action_log.append(
+                (
+                    str(action),
+                    bool(self.settings_open),
+                    str(self.settings_status),
+                    str(self.settings_status_kind),
+                    str(self.theme_name),
+                )
+            )
 
     monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
     return instances, backends
@@ -609,11 +627,13 @@ def test_settings_path_precedence_flag_then_env_then_state_dir(
 
 
 def test_no_settings_neither_reads_nor_writes(tmp_path: Path, monkeypatch) -> None:
+    from ui.theme import DEFAULT_THEME
+
     state = tmp_path / "state"
     custom = tmp_path / "custom"
     custom.mkdir()
     settings_path = custom / "settings.json"
-    raw = b'{"version": 1, "theme": "matrix"}\n'
+    raw = b'{"version": 1, "theme": "knulli"}\n'
     settings_path.write_bytes(raw)
     runs = [
         [
@@ -638,10 +658,60 @@ def test_no_settings_neither_reads_nor_writes(tmp_path: Path, monkeypatch) -> No
         deps=_sdl_deps(),
     )
     assert code == 0
-    assert instances[0].theme_name == "matrix"
+    ui = instances[0]
+    assert ui.theme_calls[0] == DEFAULT_THEME
+    assert ui.theme_name == "matrix"
     assert settings_path.read_bytes() == raw
     assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
     assert not state.exists()
+
+
+def test_no_settings_normal_run_is_read_only_and_never_creates_settings(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from ui.theme import DEFAULT_THEME
+
+    state = tmp_path / "state"
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    settings_path = custom / "settings.json"
+    raw = b'{"version": 1, "theme": "knulli"}\n'
+    settings_path.write_bytes(raw)
+    runs = [
+        [
+            "down",
+            "down",
+            "right",
+            "right",
+            "right",
+            "east",
+            "down",
+            "right",
+            "quit",
+        ]
+    ]
+    instances, _backends = _install_scripted_sdl(monkeypatch, runs)
+    code = main_module.main(
+        _sdl_args(
+            tmp_path,
+            ["--no-settings", "--settings", str(settings_path)],
+        ),
+        deps=_sdl_deps(),
+    )
+    assert code == 0
+    ui = instances[0]
+    assert ui.theme_calls[0] == DEFAULT_THEME
+    assert ui.theme_name == "matrix"
+    assert any(
+        action == "right"
+        and settings_open
+        and status == "settings.status_read_only"
+        and kind == "ok"
+        for action, settings_open, status, kind, _theme in ui.action_log
+    )
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
+    assert not (state / "settings.json").exists()
 
 
 def test_theme_flag_is_not_saved(tmp_path: Path, monkeypatch) -> None:
@@ -657,6 +727,60 @@ def test_theme_flag_is_not_saved(tmp_path: Path, monkeypatch) -> None:
 
     assert main_module.main(_sdl_args(tmp_path), deps=_sdl_deps()) == 0
     assert instances[1].theme_name == DEFAULT_THEME
+
+
+def test_preview_flag_with_settings_uses_stored_theme_without_writing(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state"
+    roms = tmp_path / "roms"
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    settings_path = custom / "settings.json"
+    raw = b'{"version": 1, "theme": "matrix", "language": "es"}\n'
+    settings_path.write_bytes(raw)
+    out_settings = tmp_path / "out-settings"
+    out_default = tmp_path / "out-default"
+
+    code = main_module.main(
+        [
+            "--preview",
+            str(out_settings),
+            "--settings",
+            str(settings_path),
+            "--state-dir",
+            str(state),
+            "--roms-root",
+            str(roms),
+        ]
+    )
+    assert code == 0
+    assert len(list(out_settings.iterdir())) == 20
+    assert (out_settings / "01-home.ppm").exists()
+    assert (out_settings / "07-settings.ppm").exists()
+
+    code = main_module.main(
+        [
+            "--preview",
+            str(out_default),
+            "--state-dir",
+            str(state),
+            "--roms-root",
+            str(roms),
+        ]
+    )
+    assert code == 0
+    assert len(list(out_default.iterdir())) == 20
+    assert (out_settings / "01-home.ppm").read_bytes() != (
+        out_default / "01-home.ppm"
+    ).read_bytes()
+    assert (out_settings / "01-home.png").read_bytes() != (
+        out_default / "01-home.png"
+    ).read_bytes()
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
+    assert not state.exists()
+    assert not roms.exists()
 
 
 def test_preview_flag_renders_without_touching_state(tmp_path: Path) -> None:

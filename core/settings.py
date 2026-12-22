@@ -29,6 +29,7 @@ from typing import Any, Callable
 import i18n
 from core.config import AppConfig, ConfigOverrides
 from ui.theme import DEFAULT_THEME, THEME_NAMES
+from utils.text import sanitize_untrusted
 
 LOGGER = logging.getLogger(__name__)
 
@@ -162,13 +163,18 @@ def _valid_idle_timeout(value: Any) -> int:
     return value
 
 
-def _valid_region(value: Any) -> str:
+def validate_region(value: Any) -> str:
+    """Validate a canonical region name, rejecting control and lone surrogate text."""
     if not isinstance(value, str):
         raise _InvalidField("expected a string")
     if not 1 <= len(value) <= 32:
         raise _InvalidField("expected 1 to 32 characters")
     if _CONTROL_RE.search(value):
         raise _InvalidField("must not contain control characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _InvalidField("must be valid UTF-8 text") from None
     return value
 
 
@@ -177,7 +183,7 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "language": _valid_language,
     "theme": _valid_theme,
     "max_results": _valid_max_results,
-    "preferred_region": _valid_region,
+    "preferred_region": validate_region,
     "predictor": _valid_bool,
     "dats_enabled": _valid_bool,
     "large_file_mb": _valid_large_file_mb,
@@ -202,6 +208,11 @@ def _reject_json_constant(value: str) -> Any:
 
 def _reason(exc: OSError) -> str:
     return exc.strerror or str(exc)
+
+
+def _warning_text(value: Any, max_len: int) -> str:
+    """Clean one untrusted key or message before it enters a warning."""
+    return sanitize_untrusted(str(value), max_len=max_len)
 
 
 def default_settings_path(state_dir: str | os.PathLike[str]) -> Path:
@@ -233,7 +244,8 @@ def _parse_document(data: dict[str, Any], name: str) -> tuple[Settings, list[str
             continue
         validator = _VALIDATORS.get(key)
         if validator is None:
-            warnings.append(f"{name}: ignored unknown key '{key}'")
+            safe_key = _warning_text(key, 80)
+            warnings.append(f"{name}: ignored unknown key '{safe_key}'")
             continue
         raw = data[key]
         if raw is None:
@@ -241,7 +253,9 @@ def _parse_document(data: dict[str, Any], name: str) -> tuple[Settings, list[str
         try:
             values[key] = validator(raw)
         except _InvalidField as exc:
-            warnings.append(f"{name}: ignored '{key}': {exc}")
+            safe_key = _warning_text(key, 80)
+            safe_message = _warning_text(exc, 200)
+            warnings.append(f"{name}: ignored '{safe_key}': {safe_message}")
     return Settings(**values), warnings
 
 
@@ -351,17 +365,29 @@ def save_settings(path: str | os.PathLike[str], settings: Settings) -> None:
     directory is not created.  Any ``OSError`` leaves the previous file intact
     and raises ``SettingsError``.
     """
-    target = Path(path)
-    payload: dict[str, Any] = {"version": SETTINGS_SCHEMA_VERSION}
-    payload.update(
-        {key: value for key, value in asdict(settings).items() if value is not None}
-    )
-    if len(payload) == 1:
-        _remove(target)
-        return
-    data = (
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    ).encode("utf-8")
+    try:
+        target = Path(path)
+    except (TypeError, ValueError) as exc:
+        raise SettingsError("invalid settings path") from exc
+    try:
+        payload: dict[str, Any] = {"version": SETTINGS_SCHEMA_VERSION}
+        payload.update(
+            {key: value for key, value in asdict(settings).items() if value is not None}
+        )
+        if len(payload) == 1:
+            _remove(target)
+            return
+        data = (
+            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise SettingsError(
+            f"could not save {target.name}: settings contain invalid text"
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise SettingsError(
+            f"could not save {target.name}: settings could not be serialized"
+        ) from exc
     temp_path: Path | None = None
     try:
         fd, temp_name = tempfile.mkstemp(
@@ -447,4 +473,5 @@ __all__ = [
     "default_settings_path",
     "load_settings",
     "save_settings",
+    "validate_region",
 ]

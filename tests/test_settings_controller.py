@@ -6,6 +6,7 @@ import errno
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -58,6 +59,7 @@ class FakeUI:
         self.predictors: list[Any] = []
         self.languages: list[str] = []
         self.predictor: Any = None
+        self.translator = i18n.Translator("en")
 
     def set_theme(self, name: str) -> None:
         self.themes.append(name)
@@ -68,6 +70,10 @@ class FakeUI:
 
     def apply_language(self, value: str) -> None:
         self.languages.append(value)
+        tag = value
+        if value == "auto":
+            tag, _fixed = i18n.resolve_initial_language("auto")
+        self.translator.set_language(tag)
 
 
 class FakeDatStore:
@@ -108,6 +114,7 @@ def _make_controller(
     read_only: bool = False,
     theme_override: str | None = None,
     predictor_factory: Any = None,
+    predictor_sink: Any = None,
     dat_store: Any = None,
 ) -> tuple[SettingsController, FakeUI, list[AppConfig], Path]:
     ui = FakeUI()
@@ -123,6 +130,7 @@ def _make_controller(
         ui=ui,
         cfg_sink=sink.append,
         predictor_factory=predictor_factory,
+        predictor_sink=predictor_sink,
         dat_store=dat_store,
         theme_override=theme_override,
     )
@@ -269,12 +277,14 @@ def test_set_language_auto_and_tag(
     controller.set("language", "auto")
     assert ui.languages == ["auto"]
     assert predictor.languages == ["es"]
+    assert ui.translator.language == predictor.languages[-1]
     assert controller.get("language") == "auto"
     assert _payload(path)["language"] == "auto"
 
     controller.set("language", "en")
     assert ui.languages == ["auto", "en"]
     assert predictor.languages == ["es", "en"]
+    assert ui.translator.language == predictor.languages[-1]
     assert controller.get("language") == "en"
     assert _payload(path)["language"] == "en"
 
@@ -327,6 +337,101 @@ def test_set_predictor_builds_through_the_factory_and_clears_on_off(
     assert _payload(path)["predictor"] is True
 
 
+def test_set_language_auto_keeps_ui_translator_and_predictor_languages_equal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    ui = FakeUI()
+    ui.translator.set_language("en")
+    controller = SettingsController(
+        file_cfg=_base_config(),
+        cli_overrides=ConfigOverrides(),
+        settings=Settings(),
+        settings_path=tmp_path / "settings.json",
+        translator=ui.translator,
+        ui=ui,
+        cfg_sink=lambda _cfg: None,
+    )
+    predictor = FakePredictor()
+    ui.predictor = predictor
+    controller.set("language", "auto")
+    assert ui.translator.language == "es"
+    assert predictor.languages
+    assert predictor.languages[-1] == ui.translator.language
+
+
+def test_predictor_toggle_uses_sink_refreshes_language_and_clears_target(
+    tmp_path: Path,
+) -> None:
+    initial = FakePredictor()
+    ui = FakeUI()
+    ui.predictor = initial
+    state: dict[str, Any] = {"predictor": initial}
+    ctx = SimpleNamespace(predictor=initial)
+    built: list[FakePredictor] = []
+
+    def factory() -> FakePredictor:
+        existing = state["predictor"]
+        if existing is not None:
+            return existing
+        predictor = FakePredictor()
+        built.append(predictor)
+        state["predictor"] = predictor
+        return predictor
+
+    def sink(predictor: Any) -> None:
+        state["predictor"] = predictor
+        ctx.predictor = predictor
+        ui.set_predictor(predictor)
+
+    controller = SettingsController(
+        file_cfg=_base_config(),
+        cli_overrides=ConfigOverrides(),
+        settings=Settings(),
+        settings_path=tmp_path / "settings.json",
+        translator=ui.translator,
+        ui=ui,
+        cfg_sink=lambda _cfg: None,
+        predictor_factory=factory,
+        predictor_sink=sink,
+    )
+    controller.set("predictor", False)
+    assert state["predictor"] is None
+    assert ctx.predictor is None
+    assert ui.predictor is None
+    assert controller.get("predictor") is False
+
+    controller.set("language", "es")
+    controller.set("predictor", True)
+    assert len(built) == 1
+    predictor = built[0]
+    assert predictor is not initial
+    assert state["predictor"] is predictor
+    assert ctx.predictor is predictor
+    assert ui.predictor is predictor
+    assert predictor.languages[-1] == "es"
+    assert controller.get("predictor") is True
+
+
+def test_enabling_predictor_without_factory_raises_without_mutating(
+    tmp_path: Path,
+) -> None:
+    controller, ui, sink, path = _make_controller(tmp_path)
+    controller.set("predictor", False)
+    before = path.read_bytes()
+    ui.predictors.clear()
+    sink.clear()
+    with pytest.raises(ValueError):
+        controller.set("predictor", True)
+    assert controller.get("predictor") is False
+    assert _payload(path)["predictor"] is False
+    assert path.read_bytes() == before
+    assert ui.predictors == []
+    assert sink == []
+
+
 def test_set_dats_calls_dat_store_set_enabled(tmp_path: Path) -> None:
     store = FakeDatStore()
     controller, _ui, sink, path = _make_controller(tmp_path, dat_store=store)
@@ -352,6 +457,7 @@ def test_set_rejects_invalid_values(tmp_path: Path) -> None:
         ("predictor", "maybe"),
         ("dats", 1),
         ("large_file_mb", 0),
+        ("region", "US\ud800"),
     ):
         with pytest.raises(ValueError):
             controller.set(key, value)
@@ -412,7 +518,10 @@ def test_flag_override_shows_first_and_a_menu_change_wins_for_the_session(
 ) -> None:
     overrides = ConfigOverrides(lang="es", no_predictor=True)
     controller, ui, _sink, path = _make_controller(
-        tmp_path, overrides=overrides, theme_override="matrix"
+        tmp_path,
+        overrides=overrides,
+        theme_override="matrix",
+        predictor_factory=FakePredictor,
     )
     assert controller.get("language") == "es"
     assert controller.get("predictor") is False
@@ -509,7 +618,9 @@ def test_unknown_keys_and_actions_are_rejected(tmp_path: Path) -> None:
 
 
 def test_accepted_values_survive_the_store_round_trip(tmp_path: Path) -> None:
-    controller, _ui, _sink, path = _make_controller(tmp_path)
+    controller, _ui, _sink, path = _make_controller(
+        tmp_path, predictor_factory=FakePredictor
+    )
     accepted: dict[str, list[Any]] = {
         "language": ["auto", *i18n.SUPPORTED_LANGUAGES],
         "theme": list(THEME_NAMES),

@@ -16,6 +16,10 @@ from ui.sdl_views import render_ui
 DEFAULT_HOME_FRAME_SHA256 = (
     "95df282604f88cfb5eebe55c9b2576b0f2c0ed2ea043b261bdb64089dee18de4"
 )
+# The same home screen with the settings controller present (four actions).
+DEFAULT_HOME_FRAME_WITH_SETTINGS_SHA256 = (
+    "0f385b0457b423ab9df9a22b706b37381683284ff129b2163c8d0ce6ed13bf36"
+)
 
 COLOR_ROLES = (
     "bg",
@@ -170,6 +174,22 @@ def test_default_home_frame_is_unchanged() -> None:
     render_ui(canvas, _HomeStub(), now=0.0)
     digest = hashlib.sha256(bytes(canvas.buffer)).hexdigest()
     assert digest == DEFAULT_HOME_FRAME_SHA256
+
+
+def test_default_four_action_home_frame_is_unchanged() -> None:
+    class _SettingsStub:
+        def rows(self) -> list[tuple[str, str]]:
+            return []
+
+        def get(self, key: str) -> object:
+            return None
+
+    stub = _HomeStub()
+    stub.settings_controller = _SettingsStub()
+    canvas = Canvas(640, 480)
+    render_ui(canvas, stub, now=0.0)
+    digest = hashlib.sha256(bytes(canvas.buffer)).hexdigest()
+    assert digest == DEFAULT_HOME_FRAME_WITH_SETTINGS_SHA256
 
 
 def test_every_theme_meets_contrast_thresholds() -> None:
