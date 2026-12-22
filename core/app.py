@@ -16,7 +16,10 @@ import uuid
 from core import PROJECT_ROOT
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
+
+if TYPE_CHECKING:
+    from core.settings import SettingsBundle
 
 
 class InstanceLockError(RuntimeError):
@@ -605,6 +608,13 @@ def _close_modals(ui: Any) -> None:
         if callable(cancel):
             try:
                 cancel()
+            except Exception:
+                pass
+    if getattr(ui, "settings_open", False):
+        close_settings = getattr(ui, "close_settings", None)
+        if callable(close_settings):
+            try:
+                close_settings()
             except Exception:
                 pass
 
@@ -1360,6 +1370,7 @@ def run_app(
     config_path: str | os.PathLike[str] | None = None,
     ui_mode: str = "auto",
     windowed: bool = False,
+    settings_bundle: SettingsBundle | None = None,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
     from i18n import Translator
@@ -1431,6 +1442,8 @@ def run_app(
     }
     ui: Any = injected_ui
     exit_code = 0
+    cfg_ref: dict[str, Any] = {"cfg": cfg}
+    predictor_ref: dict[str, Any] = {"p": None}
 
     def _initialize_runtime(stage_cb: Any) -> dict[str, Any]:
         stage_cb("startup.stage.data")
@@ -1599,6 +1612,7 @@ def run_app(
                 state_ref["ui"] = ui_local
         else:
             predictor = _dep(deps, "predictor", None)
+        predictor_ref["p"] = predictor
         from agent import Agent
         from core.llm import AnthropicCompatibleClient
         from core.models import ProvenanceRegistry, ToolContext
@@ -1690,7 +1704,7 @@ def run_app(
         )
         ctx.keywords = keywords
         ctx.turn_id = ""
-        ctx.predictor = predictor
+        ctx.predictor = predictor_ref["p"]
         ctx.search_provider = search_provider
         registry = build_tool_registry(ctx)
         agent = Agent(client, registry, ctx) if client is not None else None
@@ -1703,13 +1717,66 @@ def run_app(
             check_space=None,
             language=translator.language,
         )
+
+        def _set_cfg(new_cfg: Any) -> None:
+            cfg_ref["cfg"] = new_cfg
+            ctx.cfg = new_cfg
+            if ui_local is not None:
+                try:
+                    ui_local.cfg = new_cfg
+                except Exception:
+                    pass
+            command_ctx.cfg = new_cfg
+
+        def _predictor_factory() -> Any:
+            existing = predictor_ref.get("p")
+            if existing is not None:
+                return existing
+            cfg_local = cfg_ref["cfg"]
+            from ui.predictor import Predictor
+
+            built = Predictor(
+                PROJECT_ROOT / "data" / "lexicon",
+                PROJECT_ROOT / "data" / "dict",
+                state_store,
+                keywords,
+                translator.language,
+                max_suggestions=cfg_local.input.max_suggestions,
+                commands=commands,
+            )
+            predictor_ref["p"] = built
+            ctx.predictor = built
+            return built
+
+        if settings_bundle is not None and hasattr(ui_local, "settings_open"):
+            from core.settings_controller import SettingsController
+
+            controller = SettingsController(
+                file_cfg=settings_bundle.file_cfg,
+                cli_overrides=settings_bundle.overrides,
+                settings=settings_bundle.settings,
+                settings_path=settings_bundle.path,
+                read_only=settings_bundle.read_only,
+                translator=translator,
+                ui=ui_local,
+                cfg_sink=_set_cfg,
+                predictor_factory=_predictor_factory,
+                dat_store=dat_store,
+                state_store=state_store,
+                theme_override=settings_bundle.theme_override,
+            )
+            ui_local.settings_controller = controller
+            try:
+                ui_local.set_theme(controller.get("theme"))
+            except Exception:
+                pass
         return {
             "ui": ui_local,
             "systems": systems_local,
             "state_store": state_store,
             "resolution": resolution,
             "commands": commands,
-            "predictor": predictor,
+            "predictor": predictor_ref["p"],
             "client": client,
             "messages": messages,
             "disk_percent": disk_percent,
@@ -1834,7 +1901,7 @@ def run_app(
         state_store = result["state_store"]
         resolution = result["resolution"]
         commands = result["commands"]
-        predictor = result["predictor"]
+        predictor_ref["p"] = result["predictor"]
         client = result["client"]
         runner_obj = result["runner_obj"]
         proxy = result["proxy"]
@@ -1849,9 +1916,9 @@ def run_app(
         session = result["session"]
         state_ref["session"] = session
         reader = result["reader"]
-        if injected_ui is not None and predictor is not None and hasattr(ui, "set_predictor"):
+        if injected_ui is not None and predictor_ref["p"] is not None and hasattr(ui, "set_predictor"):
             try:
-                ui.set_predictor(predictor)
+                ui.set_predictor(predictor_ref["p"])
             except Exception:
                 pass
         for message in result.get("messages", []):
@@ -1896,7 +1963,7 @@ def run_app(
                         recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
                         history_records_fn=lambda: state_store.load_history(),
                         systems=systems,
-                        predictor=predictor,
+                        predictor=predictor_ref["p"],
                     )
                 except Exception:
                     pass
@@ -1922,6 +1989,9 @@ def run_app(
             reader = ui.key_reader
         while True:
             text = ui.run_prompt()
+            if hasattr(ui, "set_predictor"):
+                predictor_ref["p"] = getattr(ui, "predictor", None)
+            ctx.predictor = predictor_ref["p"]
             if text is None:
                 break
             text = text.strip()
@@ -1953,15 +2023,20 @@ def run_app(
                 elif result.command_id == "language":
                     if result.action == "set_language":
                         target = str(result.params.get("language", "en"))
-                        if target == "auto":
+                        apply_language = getattr(ui, "apply_language", None)
+                        if callable(apply_language):
+                            apply_language(target)
+                        elif target == "auto":
                             translator.enable_auto()
                             predictor_lang = translator.language
-                            if predictor is not None:
-                                predictor.set_language(predictor_lang)
+                            current_predictor = predictor_ref["p"]
+                            if current_predictor is not None:
+                                current_predictor.set_language(predictor_lang)
                         else:
                             translator.set_language(target)
-                            if predictor is not None:
-                                predictor.set_language(target)
+                            current_predictor = predictor_ref["p"]
+                            if current_predictor is not None:
+                                current_predictor.set_language(target)
                         ui.print_transcript(translator.t(result.i18n_key, **result.params))
                 elif result.action == "cancel_worker":
                     if proxy.busy:
@@ -2000,8 +2075,9 @@ def run_app(
             _register_local_paths(text, provenance, turn_id)
             try:
                 if translator.observe_user_text(text):
-                    if predictor is not None:
-                        predictor.set_language(translator.language)
+                    current_predictor = predictor_ref["p"]
+                    if current_predictor is not None:
+                        current_predictor.set_language(translator.language)
                     if hasattr(ui, "set_language"):
                         # Do not call TerminalUI.set_language here: it fixes the language.
                         pass

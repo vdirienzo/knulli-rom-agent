@@ -2204,3 +2204,116 @@ def test_run_app_sdl_url_under_all_scope_uses_detected_system(
     assert ui.search_all_systems is True
     dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
     assert dry_run and "/snes/" in dry_run[0]
+
+
+# ----------------------------------------------------------------------
+# Settings wiring in run_app
+# ----------------------------------------------------------------------
+
+
+def test_run_app_sdl_home_has_four_actions_with_a_settings_bundle(
+    tmp_path, monkeypatch
+) -> None:
+    backend = FakeBackend(["quit"])
+    instances = _patch_sdl_ui_with_backend(monkeypatch, backend)
+    deps = {"runner": SyncRunner(), "net_probe": lambda url, timeout=4: True}
+    code = _run_sdl_main_with_deps(tmp_path, deps)
+    assert code == 0
+    ui = instances[0]
+    assert ui.settings_controller is not None
+    assert home_actions(ui) == [
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+        ("settings", "canvas.home.settings"),
+    ]
+
+
+def test_run_app_sdl_settings_menu_changes_theme_and_persists(
+    tmp_path, monkeypatch
+) -> None:
+    from core.settings import load_settings
+
+    menu_actions = [
+        "down",
+        "down",
+        "right",
+        "right",
+        "right",
+        "east",
+        "down",
+        "right",
+        "south",
+        "quit",
+    ]
+    backends = [FakeBackend(menu_actions), FakeBackend(["quit"])]
+    instances: list[SdlUI] = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backends[len(instances)]
+            super().__init__(*args, **kwargs)
+            self.canvas = RecordingCanvas(self.width, self.height)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    deps = {
+        "client": FakeClient([]),
+        "search_provider": FakeProvider([]),
+        "runner": SyncRunner(),
+        "net_probe": lambda url, timeout=4: True,
+    }
+    args = [
+        "--lang",
+        "en",
+        "--ui",
+        "sdl",
+        "--roms-root",
+        str(tmp_path / "roms"),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    assert main_module.main(args, deps=deps) == 0
+    assert len(instances) == 1
+    assert instances[0].theme_name == "matrix"
+    settings_path = tmp_path / "state" / "settings.json"
+    assert settings_path.is_file()
+    stored, warnings = load_settings(settings_path)
+    assert warnings == []
+    assert stored.theme == "matrix"
+
+    assert main_module.main(args, deps=deps) == 0
+    assert len(instances) == 2
+    assert instances[1].theme_name == "matrix"
+
+
+def test_run_app_sdl_without_bundle_keeps_three_actions(tmp_path) -> None:
+    from core.app import run_app
+    from core.config import ConfigOverrides, load_config
+
+    cfg = load_config(
+        ROOT / "config.yaml",
+        overrides=ConfigOverrides(
+            roms_root=str(tmp_path / "roms"),
+            state_dir=str(tmp_path / "state"),
+            lang="en",
+        ),
+        project_root=ROOT,
+    )
+    backend = FakeBackend(["quit"])
+    ui = make_ui(cfg=cfg, backend=backend)
+    deps = {
+        "ui": ui,
+        "client": FakeClient([]),
+        "search_provider": FakeProvider([]),
+        "runner": SyncRunner(),
+    }
+    code = run_app(cfg, deps, dry_run=True, ui_mode="sdl")
+    assert code == 0
+    assert ui.settings_controller is None
+    assert home_actions(ui) == [
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+    ]
