@@ -279,6 +279,19 @@ def _dep(deps: Any, name: str, default: Any = None) -> Any:
     return getattr(deps, name, default)
 
 
+def _record_field(record: Any, *names: str, default: Any = None) -> Any:
+    if isinstance(record, Mapping):
+        for name in names:
+            if name in record and record[name] is not None:
+                return record[name]
+        return default
+    for name in names:
+        value = getattr(record, name, None)
+        if value is not None:
+            return value
+    return default
+
+
 def _session_reader_wrapper(reader: Any, session: Any) -> Any:
     if session is None:
         return reader
@@ -598,6 +611,34 @@ _COMMON_SYSTEMS = (
 _SYSTEM_CONFIDENCE_THRESHOLD = 0.5
 
 
+def _close_history_panel(ui: Any) -> None:
+    if not getattr(ui, "history_active", False):
+        return
+    close_history = getattr(ui, "close_history", None)
+    if callable(close_history):
+        try:
+            close_history()
+            return
+        except Exception:
+            pass
+    try:
+        ui.history_active = False
+    except Exception:
+        pass
+    try:
+        ui.history_menu = None
+    except Exception:
+        pass
+    try:
+        ui.history_confirm = False
+    except Exception:
+        pass
+    try:
+        ui._dirty = True
+    except Exception:
+        pass
+
+
 def _close_modals(ui: Any) -> None:
     close_keyboard = getattr(ui, "close_keyboard", None)
     if callable(close_keyboard):
@@ -632,6 +673,7 @@ def _close_modals(ui: Any) -> None:
                 close_settings()
             except Exception:
                 pass
+    _close_history_panel(ui)
 
 
 def _register_local_paths(text: str, provenance: Any, turn_id: str) -> None:
@@ -1655,6 +1697,22 @@ def run_app(
                 state_ref["ui"] = ui_local
         else:
             predictor = _dep(deps, "predictor", None)
+        if ui_local is not None:
+            def _delete_history_entry(index: int) -> bool:
+                if getattr(state_store, "read_only", False):
+                    return False
+                delete = getattr(state_store, "delete_history_entry", None)
+                if not callable(delete):
+                    return False
+                try:
+                    return bool(delete(index))
+                except Exception:
+                    return False
+
+            try:
+                ui_local.history_delete_fn = _delete_history_entry
+            except Exception:
+                pass
         predictor_ref["p"] = predictor
         from agent import Agent
         from core.llm import AnthropicCompatibleClient
@@ -2177,6 +2235,49 @@ def run_app(
             reader = ui.key_reader
         while True:
             text = ui.run_prompt()
+            take_redownload = getattr(ui, "take_history_redownload", None)
+            pending_record = None
+            if callable(take_redownload):
+                try:
+                    pending_record = take_redownload()
+                except Exception:
+                    pending_record = None
+            if pending_record is not None:
+                turn_id = uuid.uuid4().hex[:12]
+                if previous_turn:
+                    provenance.clear_turn(previous_turn)
+                previous_turn = turn_id
+                ctx.turn_id = turn_id
+                provenance.current_turn_id = turn_id
+                raw_url = _record_field(pending_record, "source_url")
+                raw_system = _record_field(pending_record, "system")
+                provenance.register_user_urls(
+                    turn_id, [raw_url] if isinstance(raw_url, str) else []
+                )
+                url = raw_url.strip() if isinstance(raw_url, str) else ""
+                system = _downloadable_system(raw_system, systems)
+                allowed = False
+                if url:
+                    try:
+                        from utils.http import validate_https_url
+
+                        validate_https_url(
+                            url,
+                            getattr(
+                                getattr(cfg_ref["cfg"], "download", None),
+                                "allowed_hosts",
+                                None,
+                            ),
+                        )
+                        allowed = True
+                    except Exception:
+                        allowed = False
+                if not allowed or system is None:
+                    ui.print_transcript(translator.t("history.error_redownload"))
+                    continue
+                result = registry["download_rom"](url=url, system=system)
+                _print_tool_result(ui, translator, result)
+                continue
             if hasattr(ui, "set_predictor"):
                 predictor_ref["p"] = getattr(ui, "predictor", None)
             ctx.predictor = predictor_ref["p"]
