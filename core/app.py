@@ -621,18 +621,21 @@ def _close_history_panel(ui: Any) -> None:
             return
         except Exception:
             pass
-    try:
-        ui.history_active = False
-    except Exception:
-        pass
-    try:
-        ui.history_menu = None
-    except Exception:
-        pass
-    try:
-        ui.history_confirm = False
-    except Exception:
-        pass
+    for attr, value in (
+        ("history_active", False),
+        ("history_records", []),
+        ("history_index", 0),
+        ("history_scroll", 0),
+        ("history_menu", None),
+        ("history_confirm", False),
+        ("history_confirm_index", 0),
+        ("history_status", ""),
+        ("_pending_history_redownload", None),
+    ):
+        try:
+            setattr(ui, attr, value)
+        except Exception:
+            pass
     try:
         ui._dirty = True
     except Exception:
@@ -2235,6 +2238,9 @@ def run_app(
             reader = ui.key_reader
         while True:
             text = ui.run_prompt()
+            if hasattr(ui, "set_predictor"):
+                predictor_ref["p"] = getattr(ui, "predictor", None)
+            ctx.predictor = predictor_ref["p"]
             take_redownload = getattr(ui, "take_history_redownload", None)
             pending_record = None
             if callable(take_redownload):
@@ -2278,9 +2284,6 @@ def run_app(
                 result = registry["download_rom"](url=url, system=system)
                 _print_tool_result(ui, translator, result)
                 continue
-            if hasattr(ui, "set_predictor"):
-                predictor_ref["p"] = getattr(ui, "predictor", None)
-            ctx.predictor = predictor_ref["p"]
             if text is None:
                 break
             text = text.strip()

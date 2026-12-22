@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 import main as main_module
+import tools as tools_module
 import tools.download as download_module
 import ui.sdl_ui as sdl_ui_module
 from core.app import _close_modals
@@ -62,8 +63,9 @@ class FakeProvider:
 
 
 class ScriptedBackend:
-    def __init__(self, steps) -> None:
+    def __init__(self, steps, *, observer=None) -> None:
         self.steps = deque(steps)
+        self.observer = observer
         self.presented = 0
         self.closed = False
 
@@ -71,6 +73,8 @@ class ScriptedBackend:
         self.presented += 1
 
     def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if self.observer is not None:
+            self.observer()
         if not self.steps:
             raise AssertionError("scripted backend ran out of actions")
         return [self.steps.popleft()]
@@ -151,6 +155,25 @@ def _history_record(
     )
 
 
+def _spy_download_rom(
+    monkeypatch, calls: list[dict[str, Any]]
+) -> None:
+    real_build = tools_module.build_tool_registry
+
+    def build(ctx: Any) -> dict[str, Any]:
+        registry = real_build(ctx)
+        real_download = registry["download_rom"]
+
+        def download_rom(**kwargs: Any) -> Any:
+            calls.append(dict(kwargs))
+            return real_download(**kwargs)
+
+        registry["download_rom"] = download_rom
+        return registry
+
+    monkeypatch.setattr(tools_module, "build_tool_registry", build)
+
+
 class HistoryRedownloadUI:
     def __init__(
         self,
@@ -186,6 +209,191 @@ class HistoryRedownloadUI:
     def confirm(self, details: Any) -> bool:
         self.confirmations.append(details)
         return self.confirm_result
+
+
+def test_sdl_history_panel_delete_flow_confirms_and_updates_state(
+    tmp_path: Path, monkeypatch
+) -> None:
+    state_dir = tmp_path / "state"
+    roms_root = tmp_path / "roms"
+    store = StateStore(state_dir)
+    store.append_download(
+        _history_record("Older", timestamp="2026-01-01T00:00:00Z")
+    )
+    store.append_download(
+        _history_record("Newer", timestamp="2026-01-02T00:00:00Z")
+    )
+    rom_file = roms_root / "snes" / "newer.sfc"
+    rom_file.parent.mkdir(parents=True)
+    rom_bytes = b"\x00rom-data\xff"
+    rom_file.write_bytes(rom_bytes)
+    states: list[dict[str, Any]] = []
+    records: Any = None
+
+    def observe() -> None:
+        if records is None or not records.instances:
+            return
+        current = records.instances[0]
+        states.append(
+            {
+                "history_active": current.history_active,
+                "history_status": current.history_status,
+                "titles": [
+                    getattr(record, "title", None)
+                    for record in current.history_records
+                ],
+                "index": current.history_index,
+            }
+        )
+
+    backend = ScriptedBackend(
+        [
+            "down",
+            "down",
+            "right",
+            "east",
+            "east",
+            "down",
+            "east",
+            "right",
+            "east",
+            "south",
+            "quit",
+        ],
+        observer=observe,
+    )
+    records = _install_sdl(monkeypatch, backend)
+    code = main_module.main(_sdl_args(tmp_path), deps=_deps())
+    assert code == 0
+    assert backend.closed is True
+    assert any(
+        state["history_active"]
+        and state["titles"] == ["Newer", "Older"]
+        and state["index"] == 0
+        for state in states
+    )
+    assert any(
+        state["history_active"]
+        and state["history_status"] == "history.done_delete"
+        and state["titles"] == ["Older"]
+        for state in states
+    )
+    payload = json.loads((state_dir / "history.json").read_text(encoding="utf-8"))
+    assert [item["title"] for item in payload["records"]] == ["Older"]
+    assert rom_file.read_bytes() == rom_bytes
+    ui = records.instances[0]
+    assert ui.history_active is False
+    assert ui._quit_requested is True
+
+
+@pytest.mark.parametrize(
+    ("source_url", "system"),
+    [
+        ("https://evil.example/download/blocked.sfc", "snes"),
+        ("https://archive.org/download/item/blocked.sfc", "not_a_system"),
+    ],
+)
+def test_sdl_history_panel_redownload_invalid_entry_prints_error(
+    tmp_path: Path, monkeypatch, source_url: str, system: str
+) -> None:
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(
+        _history_record("Blocked", system=system, source_url=source_url)
+    )
+    calls: list[dict[str, Any]] = []
+    _spy_download_rom(monkeypatch, calls)
+    pipeline_calls: list[Any] = []
+    monkeypatch.setattr(
+        download_module,
+        "download_rom_pipeline",
+        lambda *args, **kwargs: pipeline_calls.append(True),
+    )
+    backend = ScriptedBackend(
+        [
+            "down",
+            "down",
+            "right",
+            "east",
+            "east",
+            "east",
+            "quit",
+        ]
+    )
+    records = _install_sdl(monkeypatch, backend)
+    code = main_module.main(_sdl_args(tmp_path), deps=_deps())
+    assert code == 0
+    ui = records.instances[0]
+    assert ui.history_active is False
+    assert ui._pending_history_redownload is None
+    expected = ui.translator.t("history.error_redownload")
+    assert any(text == expected for _kind, text in ui.transcript)
+    assert calls == []
+    assert pipeline_calls == []
+
+
+def test_sdl_history_panel_redownload_cancel_records_nothing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    url = "https://archive.org/download/item/game.sfc"
+    store.append_download(_history_record("Game", system="snes", source_url=url))
+    history_path = state_dir / "history.json"
+    raw_before = history_path.read_bytes()
+    calls: list[dict[str, Any]] = []
+    _spy_download_rom(monkeypatch, calls)
+    pipeline_calls: list[Any] = []
+    monkeypatch.setattr(
+        download_module,
+        "download_rom_pipeline",
+        lambda *args, **kwargs: pipeline_calls.append(True),
+    )
+    confirmations: list[dict[str, Any]] = []
+    records: Any = None
+
+    def observe() -> None:
+        if records is None or not records.instances:
+            return
+        current = records.instances[0]
+        if current.confirm_active and current.confirmation is not None:
+            details = current.confirmation
+            confirmations.append(
+                {
+                    "source": getattr(details, "source", None),
+                    "system": getattr(details, "system", None),
+                    "filename": getattr(details, "filename", None),
+                }
+            )
+
+    backend = ScriptedBackend(
+        [
+            "down",
+            "down",
+            "right",
+            "east",
+            "east",
+            "east",
+            "south",
+            "quit",
+        ],
+        observer=observe,
+    )
+    records = _install_sdl(monkeypatch, backend)
+    code = main_module.main(_sdl_args(tmp_path), deps=_deps())
+    assert code == 0
+    ui = records.instances[0]
+    assert ui.history_active is False
+    assert ui._pending_history_redownload is None
+    assert calls == [{"url": url, "system": "snes"}]
+    assert confirmations == [
+        {"source": url, "system": "snes", "filename": "game.sfc"}
+    ]
+    assert pipeline_calls == []
+    assert history_path.read_bytes() == raw_before
+    assert any(
+        "confirmation was cancelled" in text for _kind, text in ui.transcript
+    )
 
 
 def test_sdl_app_wires_history_delete_callback_and_leaves_rom_files(
@@ -283,15 +491,27 @@ def test_close_modals_closes_history_panel_with_fallback() -> None:
 
     class FallbackUI:
         history_active = True
+        history_records = ["Newer"]
+        history_index = 2
+        history_scroll = 1
         history_menu = {"index": 0}
         history_confirm = True
+        history_confirm_index = 1
+        history_status = "history.done_delete"
+        _pending_history_redownload = {"source_url": "https://archive.org/item"}
         _dirty = False
 
     fallback = FallbackUI()
     _close_modals(fallback)
     assert fallback.history_active is False
+    assert fallback.history_records == []
+    assert fallback.history_index == 0
+    assert fallback.history_scroll == 0
     assert fallback.history_menu is None
     assert fallback.history_confirm is False
+    assert fallback.history_confirm_index == 0
+    assert fallback.history_status == ""
+    assert fallback._pending_history_redownload is None
     assert fallback._dirty is True
 
     class InactiveUI:

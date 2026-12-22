@@ -472,7 +472,7 @@ def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
         "history action menu",
         "Download again",
         "Delete from history",
-        "Cancel",
+        "**Cancel** (`history.action_cancel`)",
         "history.action_redownload",
         "history.action_delete",
         "history.action_cancel",
@@ -485,6 +485,8 @@ def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
         "resume.available",
         "A partial download exists ({percent}). It will be resumed.",
         "subtracts",
+        "sends `Range` with `If-Range` only when a validator (`ETag` or `Last-Modified`) was recorded",
+        "HTTP 408/429/500/502/503/504 after retries",
         "read-only",
     ):
         assert token in canvas, f"README.md Canvas UI controls: missing {token}"
@@ -493,23 +495,20 @@ def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
         "Resumable downloads",
         "partial_base_path",
         "sha256(url + NUL + destination)[:16]",
-        "Range",
-        "If-Range",
-        "206",
-        "200",
-        "416",
-        "408/429/5xx",
+        "sending `Range: bytes=<offset>-`",
+        "with `If-Range: <validator>` only when a validator (`ETag` or `Last-Modified`) was recorded",
+        "a 206 with the matching validator appends",
+        "a 200 restarts from zero",
+        "a coherent 416 whose total matches the bytes on disk validates size, hashes and magic and completes",
+        "an incoherent 416 deletes both files",
+        "Cancellations and transient failures (network/timeout, HTTP 408/429/500/502/503/504 after retries, incomplete body, stall) keep `.part` + `.meta` with `bytes_written` synced",
         "cleanup_stale_partials",
         "cleanup_max_age_h",
         "resume:NN",
         "Discard partial downloads",
         "settings.confirm_discard",
         "settings.done_discard",
-        "Cancellations",
-        "transient",
-        "incomplete",
-        "stall",
-        "integrity",
+        "terminal and integrity failures",
         "checksum mismatch",
         "size mismatch",
         "empty file",
@@ -530,7 +529,7 @@ def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
     for token in (
         "cleanup_max_age_h",
         "sha256(url + NUL + destination)[:16]",
-        "partial",
+        "partial data lives in `paths.temp_dir`",
         ".part",
         ".meta",
         "Discard partial downloads",
@@ -553,17 +552,32 @@ def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if cells and cells[0].isdigit():
             rows[int(cells[0])] = " | ".join(cells[1:])
-    assert 4 in rows and "keep" in rows[4] and ".meta" in rows[4]
-    assert 33 in rows and "Resum" in rows[33] and "resume.available" in rows[33]
+    assert 4 in rows
+    assert "keep download `.part` + `.meta` for resume" in rows[4]
+    assert "remove extraction staging" in rows[4]
+    assert "leave no destination files" in rows[4]
+    assert 18 in rows
+    assert "keeps the partial for resume" in rows[18]
+    assert "Partial (2026-12-21)" in rows[18]
+    assert "pending on device" in rows[18]
+    assert "see row 33" in rows[18]
+    assert (
+        33 in rows
+        and "Resum" in rows[33]
+        and "resume.available" in rows[33]
+        and "Pending" in rows[33]
+    )
     assert (
         34 in rows
         and "History actions" in rows[34]
         and "history.error_redownload" in rows[34]
+        and "Pending" in rows[34]
     )
     for stale in (
         "deletes `.part` files and staging",
         "Read-only from the in-memory history",
         "removes `.part` and staging files",
+        "408/429/5xx",
     ):
         assert stale not in text, f"README.md: stale behavior documented: {stale}"
 
