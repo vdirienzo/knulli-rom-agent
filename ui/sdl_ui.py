@@ -2085,6 +2085,17 @@ class SdlUI:
                     )
                 )
                 covered.add(code)
+            elif code == "resume":
+                percent_value = _to_int(rest)
+                if percent_value is not None:
+                    percent_text = format_percent(
+                        percent_value,
+                        self.translator.language,
+                    )
+                else:
+                    percent_text = sanitize_untrusted(rest or "?", max_len=20)
+                add(self._t("resume.available", percent=percent_text))
+                covered.add(code)
             elif code == "installed":
                 filename = sanitize_untrusted(
                     rest or str(getattr(details, "filename", "") or "") or "?",

@@ -1485,6 +1485,59 @@ def test_confirmation_localizes_installed_warning_at_all_geometries() -> None:
             assert "installed:" not in text
 
 
+def test_confirmation_localizes_resume_warning_token() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui, _console = make_ui(lang=lang)
+        ui.open_confirmation(
+            ConfirmationDetails(
+                title="Game",
+                filename="game.zip",
+                system="snes",
+                source="https://archive.org/x",
+                dest_dir="/userdata/roms/snes",
+                warnings=["resume:42"],
+            )
+        )
+        expected = translator.t(
+            "resume.available",
+            percent=format_percent(42, lang),
+        )
+        warnings = ui._confirmation_warnings(ui.confirmation)
+        assert " ".join(expected.split()) in {
+            " ".join(item.split()) for item in warnings
+        }
+        assert not any("resume:" in item for item in warnings)
+        assert "42" in expected
+        assert "%" in expected
+        text = " ".join(snapshot_text(ui).split())
+        assert " ".join(expected.split()) in text
+        assert "resume:" not in text
+
+
+def test_confirmation_resume_warning_with_non_numeric_payload_falls_back() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui, _console = make_ui(lang=lang)
+        ui.open_confirmation(
+            ConfirmationDetails(
+                title="Game",
+                filename="game.zip",
+                system="snes",
+                source="https://archive.org/x",
+                dest_dir="/userdata/roms/snes",
+                warnings=["resume:abc"],
+            )
+        )
+        expected = translator.t("resume.available", percent="abc")
+        warnings = ui._confirmation_warnings(ui.confirmation)
+        assert expected in warnings
+        assert not any("resume:" in item for item in warnings)
+        text = " ".join(snapshot_text(ui).split())
+        assert " ".join(expected.split()) in text
+        assert "resume:" not in text
+
+
 def test_confirmation_title_is_wrapped_not_truncated() -> None:
     title = " ".join(f"word{index}" for index in range(20)) + " FINALTOKEN"
     ui, _console = make_ui(width=40, height=12)

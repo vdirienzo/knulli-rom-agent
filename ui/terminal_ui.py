@@ -1444,6 +1444,14 @@ class TerminalUI:
                     )
                 )
                 covered.add(code)
+            elif code == "resume":
+                percent_value = _to_int(rest)
+                if percent_value is not None:
+                    percent_text = self._format_percent(percent_value)
+                else:
+                    percent_text = sanitize_untrusted(rest or "?", max_len=20)
+                add(self._t("resume.available", percent=percent_text))
+                covered.add(code)
             elif code == "installed":
                 filename = sanitize_untrusted(
                     rest or details.filename or "?", max_len=120

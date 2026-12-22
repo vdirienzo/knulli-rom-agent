@@ -1018,6 +1018,59 @@ def test_confirmation_disk_usage_token_with_non_numeric_payload_falls_back() -> 
         assert "disk_usage:" not in rendered
 
 
+def test_confirmation_localizes_resume_warning_token() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["resume:42"],
+            }
+        )
+        expected = translator.t(
+            "resume.available",
+            percent=format_percent(42, lang),
+        )
+        warnings = ui._rendered_warnings
+        assert " ".join(expected.split()) in {
+            " ".join(item.split()) for item in warnings
+        }
+        assert not any("resume:" in item for item in warnings)
+        joined = " ".join(" | ".join(warnings).split())
+        assert "resume:42" not in joined
+        assert "42" in expected
+        assert "%" in expected
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "resume:" not in rendered
+
+
+def test_confirmation_resume_warning_with_non_numeric_payload_falls_back() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["resume:abc"],
+            }
+        )
+        expected = translator.t("resume.available", percent="abc")
+        warnings = ui._rendered_warnings
+        assert expected in warnings
+        assert not any("resume:" in item for item in warnings)
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "resume:" not in rendered
+
+
 def test_confirmation_localizes_installed_warning_token() -> None:
     for lang in ("en", "es"):
         ui = make_ui(lang=lang)
