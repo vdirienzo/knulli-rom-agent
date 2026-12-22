@@ -55,6 +55,56 @@ KEYBOARD_LAYER_LETTERS = {
     "it": "Lettere",
     "pt-BR": "Letras",
 }
+LANGUAGE_EXONYMS = {
+    "en": {
+        "en": "English",
+        "es": "Spanish",
+        "fr": "French",
+        "de": "German",
+        "it": "Italian",
+        "pt-BR": "Portuguese (Brazil)",
+    },
+    "es": {
+        "en": "Ingl\u00e9s",
+        "es": "Espa\u00f1ol",
+        "fr": "Franc\u00e9s",
+        "de": "Alem\u00e1n",
+        "it": "Italiano",
+        "pt-BR": "Portugu\u00e9s (Brasil)",
+    },
+    "fr": {
+        "en": "Anglais",
+        "es": "Espagnol",
+        "fr": "Fran\u00e7ais",
+        "de": "Allemand",
+        "it": "Italien",
+        "pt-BR": "Portugais (Br\u00e9sil)",
+    },
+    "de": {
+        "en": "Englisch",
+        "es": "Spanisch",
+        "fr": "Franz\u00f6sisch",
+        "de": "Deutsch",
+        "it": "Italienisch",
+        "pt-BR": "Portugiesisch (Brasilien)",
+    },
+    "it": {
+        "en": "Inglese",
+        "es": "Spagnolo",
+        "fr": "Francese",
+        "de": "Tedesco",
+        "it": "Italiano",
+        "pt-BR": "Portoghese (Brasile)",
+    },
+    "pt-BR": {
+        "en": "Ingl\u00eas",
+        "es": "Espanhol",
+        "fr": "Franc\u00eas",
+        "de": "Alem\u00e3o",
+        "it": "Italiano",
+        "pt-BR": "Portugu\u00eas (Brasil)",
+    },
+}
 
 
 def _catalog_path(tag):
@@ -457,6 +507,20 @@ def _language_command():
     raise AssertionError("language command missing from data/commands.json")
 
 
+def test_every_catalog_has_all_six_language_names():
+    catalogs = _all_catalogs()
+    for catalog_tag in SUPPORTED_LANGUAGES:
+        flat = catalogs[catalog_tag]
+        expected = LANGUAGE_EXONYMS[catalog_tag]
+        assert set(expected) == set(SUPPORTED_LANGUAGES)
+        for tag in SUPPORTED_LANGUAGES:
+            key = f"languages.{tag}"
+            assert key in flat, (catalog_tag, key)
+            value = flat[key]
+            assert isinstance(value, str) and value.strip(), (catalog_tag, key)
+            assert value == expected[tag], (catalog_tag, key)
+
+
 def test_every_character_of_every_catalog_has_a_glyph_at_every_size():
     fonts = {size: get_font(size) for size in FONT_SIZES}
     fallbacks = {size: font.glyph("?") for size, font in fonts.items()}
@@ -554,7 +618,7 @@ def test_help_hints_include_positional_and_knulli_labels():
         assert flat["keyboard.layers.letters"] == KEYBOARD_LAYER_LETTERS[tag], tag
 
 
-def test_keyboard_layer_and_action_labels_exist_in_both_languages():
+def test_keyboard_layer_and_action_labels_exist_in_all_six_languages():
     catalogs = _all_catalogs()
     en = catalogs["en"]
     layer_keys = [
@@ -588,7 +652,7 @@ def test_keyboard_layer_and_action_labels_exist_in_both_languages():
             assert flat[key] != en[key], (tag, key)
 
 
-def test_settings_screen_keys_exist_in_both_catalogs_with_matching_placeholders():
+def test_settings_screen_keys_exist_in_all_six_catalogs_with_matching_placeholders():
     catalogs = _all_catalogs()
     # Every key of the settings screen with its English text.
     expected_english = {
@@ -639,22 +703,6 @@ def test_settings_screen_keys_exist_in_both_catalogs_with_matching_placeholders(
                 assert flat[key] == english, key
             elif key not in shared_text:
                 assert flat[key] != english, (tag, key)
-
-
-def test_home_action_labels_fit_four_buttons():
-    canvas = Canvas(640, 480)
-    home_action_keys = (
-        "canvas.home.search",
-        "canvas.home.history",
-        "canvas.home.exit",
-        "canvas.home.settings",
-    )
-    for lang in ("en", "es"):
-        translator = Translator(lang)
-        for key in home_action_keys:
-            label = translator.t(key)
-            assert label != key, f"missing in {lang}: {key}"
-            assert canvas.text_width(label, "normal") <= 123, (lang, key, label)
 
 
 def test_home_action_and_settings_labels_fit_in_all_six_languages():

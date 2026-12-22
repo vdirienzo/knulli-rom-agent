@@ -92,7 +92,11 @@
   },
   "languages": {
     "en": "English",
-    "es": "Spanish"
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt-BR": "Portuguese (Brazil)"
   },
   "language": {
     "current": "Interface language: {language}.",

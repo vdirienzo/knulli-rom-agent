@@ -2065,6 +2065,7 @@ def run_app(
                     }
                     ui.show_space(space, paths_info=paths_info)
                 elif result.command_id == "language":
+                    params = dict(result.params)
                     if result.action == "set_language":
                         target = str(result.params.get("language", "en"))
                         if target == "auto":
@@ -2079,12 +2080,27 @@ def run_app(
                                 current_predictor.set_language(
                                     translator.language
                                 )
-                        params = dict(result.params)
-                        if result.i18n_key == "language.auto":
-                            params["language"] = LANGUAGE_NAMES.get(target, target)
-                        ui.print_transcript(
-                            translator.t(result.i18n_key, **params)
+                        if result.i18n_key in (
+                            "language.auto",
+                            "language.changed",
+                        ):
+                            params["language"] = LANGUAGE_NAMES.get(
+                                target, target
+                            )
+                    elif result.i18n_key == "language.current":
+                        current = str(
+                            getattr(
+                                translator,
+                                "language",
+                                params.get("language", "en"),
+                            )
                         )
+                        params["language"] = LANGUAGE_NAMES.get(
+                            current, current
+                        )
+                    ui.print_transcript(
+                        translator.t(result.i18n_key, **params)
+                    )
                 elif result.action == "cancel_worker":
                     if proxy.busy:
                         proxy.cancel()

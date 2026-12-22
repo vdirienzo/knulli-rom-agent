@@ -92,7 +92,11 @@
   },
   "languages": {
     "en": "Englisch",
-    "es": "Spanisch"
+    "es": "Spanisch",
+    "fr": "Französisch",
+    "de": "Deutsch",
+    "it": "Italienisch",
+    "pt-BR": "Portugiesisch (Brasilien)"
   },
   "language": {
     "current": "Schnittstellensprache: {language}.",

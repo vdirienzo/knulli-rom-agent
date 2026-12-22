@@ -228,11 +228,16 @@ class CommandRegistry:
     def _execute_language(self, command: Command, args: list[str], ctx: Any) -> CommandResult:
         translator = getattr(ctx, "translator", None)
         current = getattr(translator, "language", None) if translator is not None else getattr(ctx, "language", "en")
+        if not isinstance(current, str) or not current:
+            current = str(getattr(ctx, "language", "en") or "en")
         if not args:
             return CommandResult(
                 status="ok",
                 i18n_key="language.current",
-                params={"language": current, "command": command.name},
+                params={
+                    "language": i18n.LANGUAGE_NAMES.get(current, current),
+                    "command": command.name,
+                },
                 command_id=command.id,
             )
         if len(args) != 1:

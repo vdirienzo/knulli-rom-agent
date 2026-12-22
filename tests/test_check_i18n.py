@@ -25,9 +25,11 @@ EN_CATALOG: dict[str, Any] = {
     "canvas": {"home": {"settings": "Settings"}},
     "settings": {
         "title": "Settings",
+        "language": "Language",
         "language_auto": "Auto",
         "large_file_value": "{size} MB",
     },
+    "hints": {"settings_move": "Move"},
     "units": {"kib": "KiB"},
     "progress": {"percent": "{percent}"},
     "download": {
@@ -42,9 +44,11 @@ ES_CATALOG: dict[str, Any] = {
     "canvas": {"home": {"settings": "Ajustes"}},
     "settings": {
         "title": "Ajustes",
+        "language": "Idioma",
         "language_auto": "Auto",
         "large_file_value": "{size} MB",
     },
+    "hints": {"settings_move": "Mover"},
     "units": {"kib": "KiB"},
     "progress": {"percent": "{percent}"},
     "download": {
@@ -379,6 +383,34 @@ def test_width_overflow_fails(check_i18n: ModuleType, tmp_path: Path) -> None:
         and "width" in line
         and "150" in line
         and "123" in line
+        for line in failures
+    ), failures
+
+
+def test_settings_label_width_overflow_fails(
+    check_i18n: ModuleType, tmp_path: Path
+) -> None:
+    es = _catalog(ES_CATALOG)
+    es["settings"]["language"] = "A" * 31
+    root = _make_root(tmp_path, es=es)
+    failures = _validate(check_i18n, root)
+    assert any(
+        line.startswith("i18n/es.json: settings.language:")
+        and "width 310 px exceeds budget 300 px" in line
+        for line in failures
+    ), failures
+
+
+def test_settings_hint_width_overflow_fails(
+    check_i18n: ModuleType, tmp_path: Path
+) -> None:
+    es = _catalog(ES_CATALOG)
+    es["hints"]["settings_move"] = "A" * 62
+    root = _make_root(tmp_path, es=es)
+    failures = _validate(check_i18n, root)
+    assert any(
+        line.startswith("i18n/es.json: hints.settings_move:")
+        and "width 620 px exceeds budget 612 px" in line
         for line in failures
     ), failures
 

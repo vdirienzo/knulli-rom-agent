@@ -20,6 +20,29 @@ _FONT_MAGIC = b"KRF2"
 _FONT_HEADER = struct.Struct("<HHHHI")
 _GLYPH_HEADER = struct.Struct("<IHhhHHH")
 WIDTH_BUDGETS = {"canvas.home.settings": (123, "normal")}
+SETTINGS_ROW_LABEL_KEYS = frozenset(
+    {
+        "settings.language",
+        "settings.theme",
+        "settings.max_results",
+        "settings.region",
+        "settings.predictor",
+        "settings.dats",
+        "settings.large_file_mb",
+        "settings.show_battery",
+        "settings.show_clock",
+        "settings.idle_timeout",
+        "settings.diagnostics",
+        "settings.export_report",
+        "settings.clear_history",
+        "settings.clear_lexicon",
+        "settings.discard_partials",
+        "settings.restore_defaults",
+    }
+)
+SETTINGS_LABEL_BUDGET = (300, "normal")
+SETTINGS_HINT_PREFIX = "hints.settings_"
+SETTINGS_HINT_BUDGET = (612, "normal")
 FORBIDDEN_CODEPOINTS = frozenset(
     {0x202F, 0x2007, 0x2009, 0x2011, 0x2060, 0x00AD, 0x2028, 0x2029}
 )
@@ -169,6 +192,17 @@ def _is_untranslatable(key: str) -> bool:
         elif key == pattern:
             return True
     return False
+
+
+def _width_budget(key: str) -> Optional[tuple[int, str]]:
+    budget = WIDTH_BUDGETS.get(key)
+    if budget is not None:
+        return budget
+    if key in SETTINGS_ROW_LABEL_KEYS:
+        return SETTINGS_LABEL_BUDGET
+    if key.startswith(SETTINGS_HINT_PREFIX):
+        return SETTINGS_HINT_BUDGET
+    return None
 
 
 def _placeholders(value: str) -> tuple[set[str], bool]:
@@ -566,10 +600,12 @@ def validate(
                     )
 
         if width_measurer is not None:
-            for key, (limit, font) in WIDTH_BUDGETS.items():
-                if key not in flat:
+            for key, value in flat.items():
+                budget = _width_budget(key)
+                if budget is None:
                     continue
-                width = width_measurer(flat[key], font)
+                limit, font = budget
+                width = width_measurer(value, font)
                 if width > limit:
                     failures.append(
                         _failure(

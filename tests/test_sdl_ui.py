@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from collections import deque
 from hashlib import sha256
@@ -2426,6 +2427,81 @@ def test_lang_auto_is_rejected_after_menu_changes_to_a_fixed_language(
         usage=ui.translator.t("commands.language.usage"),
     )
     assert ui.transcript[-1][1] == expected
+
+
+def test_help_panel_in_non_english_catalog_shows_language_name_without_warnings(
+    caplog,
+) -> None:
+    for lang in ("fr", "de", "it", "pt-BR"):
+        ui = make_ui(lang=lang)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            ui.show_help()
+        assert ui.info_panel is not None
+        rows = "\n".join(text for _style, text in ui.info_panel["rows"])
+        expected_name = ui.translator.t(f"languages.{lang}")
+        assert expected_name in rows, lang
+        assert f"languages.{lang}" not in rows, lang
+        missing = [
+            record.getMessage()
+            for record in caplog.records
+            if "Missing translation key" in record.getMessage()
+        ]
+        assert not missing, (lang, missing)
+
+
+def test_lang_without_arguments_prints_current_language_name_in_french(
+    tmp_path, monkeypatch, capsys, caplog
+) -> None:
+    actions = [f"char:{char}" for char in "/lang"] + ["start", "quit"]
+    with caplog.at_level(logging.WARNING):
+        code, ui, _backend = _run_sdl_app_for_test(
+            tmp_path,
+            monkeypatch,
+            actions,
+            provider=FakeProvider([]),
+            client=FakeClient([]),
+            lang="fr",
+        )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "fr"
+    expected = ui.translator.t(
+        "language.current", language=LANGUAGE_NAMES["fr"]
+    )
+    assert ui.transcript[-1][1] == expected
+    assert LANGUAGE_NAMES["fr"] in ui.transcript[-1][1]
+    assert not [
+        record
+        for record in caplog.records
+        if "Missing translation key" in record.getMessage()
+    ]
+
+
+def test_lang_tag_prints_german_endonym_in_french_interface(
+    tmp_path, monkeypatch, capsys, caplog
+) -> None:
+    actions = [f"char:{char}" for char in "/lang de"] + ["start", "quit"]
+    with caplog.at_level(logging.WARNING):
+        code, ui, _backend = _run_sdl_app_for_test(
+            tmp_path,
+            monkeypatch,
+            actions,
+            provider=FakeProvider([]),
+            client=FakeClient([]),
+            lang="fr",
+        )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "de"
+    expected = ui.translator.t(
+        "language.changed", language=LANGUAGE_NAMES["de"]
+    )
+    assert ui.transcript[-1][1] == expected
+    assert LANGUAGE_NAMES["de"] in ui.transcript[-1][1]
+    assert not [
+        record
+        for record in caplog.records
+        if "Missing translation key" in record.getMessage()
+    ]
 
 
 def test_run_app_sdl_without_bundle_keeps_three_actions(tmp_path) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -1537,6 +1538,26 @@ def test_show_help_both_languages_labels_and_no_west() -> None:
     assert "Este (A)" in outputs["es"]
     assert "Norte (X)" in outputs["es"]
     assert outputs["en"].splitlines() != outputs["es"].splitlines()
+
+
+def test_show_help_non_english_shows_language_name_without_missing_key_warnings(
+    caplog,
+) -> None:
+    for lang in ("fr", "de", "it", "pt-BR"):
+        ui, console = make_ui(lang=lang, width=64, height=28)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            ui.show_help()
+        text = transcript_text(console)
+        expected_name = ui.translator.t(f"languages.{lang}")
+        assert expected_name in text, lang
+        assert f"languages.{lang}" not in text, lang
+        missing = [
+            record.getMessage()
+            for record in caplog.records
+            if "Missing translation key" in record.getMessage()
+        ]
+        assert not missing, (lang, missing)
 
 
 def test_show_systems_history_space_and_message() -> None:
