@@ -261,7 +261,7 @@ The settings screen opens from the **Settings** action and shows eight rows in M
 | Autocomplete | toggle | `ON` or `OFF`; enables or disables the input predictor. |
 | DAT verification | toggle | `ON` or `OFF`; enables or disables No-Intro/Redump DAT metadata and drops cached indexes. |
 | Large file warning | choice | Localized size limit from 128 MB to 8192 MB. |
-| Restore defaults | action | Removes the `settings.json` overrides and re-applies the base configuration. |
+| Restore defaults | action | Clears the `settings.json` overrides and re-applies the `config.yaml` values and code defaults, plus any CLI flags (`--theme`, `--lang`, `--color`, `--no-predictor`) for the current run. |
 
 Controls:
 
@@ -270,12 +270,12 @@ Controls:
 - **East (A)** flips a toggle, opens the dropdown of a choice or starts an action.
 - **South (B)** closes the settings screen or an open dropdown.
 - **L1/R1** pages by eight rows.
-- Destructive actions ask for confirmation with **Cancel** focused by default; **East (A)** confirms and **South (B)** cancels.
+- Destructive actions ask for confirmation; it opens with **Cancel** focused by default, Left/Right/Up/Down move between **Cancel** and **Confirm**, **East (A)** activates the focused button and **South (B)** cancels.
 - The physical keyboard uses arrows, Enter, Backspace/Esc and PageUp/PageDown.
 
-Changes apply immediately and are saved to `settings.json` as soon as they are made. Only keys changed in the menu are stored; a save error keeps the value in memory and shows the error on the status line. Restoring defaults clears every override and removes the settings file, leaving only the `config.yaml` values and code defaults.
+Changes apply immediately and are saved to `settings.json` as soon as they are made. Only keys changed in the menu are stored; a save error keeps the value in memory and shows the error on the status line. Restoring defaults clears every `settings.json` override and removes the settings file, re-applying the `config.yaml` values and code defaults, plus any CLI flags (`--theme`, `--lang`, `--color`, `--no-predictor`) for the current run; CLI flags are one-run overrides and are kept.
 
-**Persistence and precedence:** the settings file is `<state_dir>/settings.json` by default, or the path given by `--settings PATH`, or the environment variable `KNULLI_ROM_AGENT_SETTINGS`. The app never writes `config.yaml`. Effective values follow the chain `defaults < config.yaml < settings.json < CLI flags` (`--lang`, `--color`, `--no-predictor` and `--theme`). The four CLI flags are one-run overrides and are never written to `settings.json`; a menu change in the same session persists, but the next run with the same flag still shows the flag value.
+**Persistence and precedence:** the settings file path is resolved in this order: `--settings PATH`, then the `KNULLI_ROM_AGENT_SETTINGS` environment variable, then `<state_dir>/settings.json`. The app never writes `config.yaml`. Effective values follow the chain `defaults < config.yaml < settings.json < CLI flags` (`--lang`, `--color`, `--no-predictor` and `--theme`). The four CLI flags are one-run overrides and are never written to `settings.json`; a menu change in the same session persists, but the next run with the same flag still shows the flag value.
 
 **Read-only modes:** `--dry-run` and `--no-settings` never write, create or quarantine files. The menu still opens and changes stay in memory; the status line reports read-only mode and write actions (such as restoring defaults) are refused. `--settings` only selects the file path; `--no-settings` skips loading and saving the settings file entirely.
 
@@ -322,13 +322,13 @@ These are the flags of `python3 /userdata/knulli-rom-agent/main.py`; `--help` ou
 | `--theme NAME` | theme name (`cyberpunk`, `matrix`, `amber_crt`, `synthwave`, `game_boy`, `knulli`) | Applies the selected color theme for this run only; the choice is never written to `settings.json`. | Invalid value: code 2. |
 | `--settings PATH` | path | Reads and writes the settings file at `PATH` instead of `KNULLI_ROM_AGENT_SETTINGS` or `<state_dir>/settings.json`. | - |
 | `--no-settings` | - | Skips loading and saving `settings.json`; opens the settings menu read-only so changes stay in memory and write actions are refused. | - |
-| `--preview DIR` | path | Renders the ten canvas screens to `NN-<screen>.ppm` and `.png` in `DIR` without opening SDL and without touching state; honors `--theme` and `--lang`. | - |
+| `--preview DIR` | path | Renders the ten canvas screens to `NN-<screen>.ppm` and `.png` in `DIR` without opening SDL; writes nothing (no state, no settings) while it still reads `settings.json` if present; honors `--theme` and `--lang`. | - |
 | `--version` | - | Prints `KnulliROM-Agent 1.0.0` and exits with 0; loads no configuration, imports no `rich` and creates no files, directories or logs. | - |
 | `--check` | - | Runs the English preflight and exits with 0 or 1; imports no `rich`, creates no files or logs and makes no API calls. | Any mandatory failure: code 1. |
 | `-h`, `--help` | - | Prints English CLI help and exits with 0. | - |
 
-- **Mode priority:** `--version` > `--help` > `--check` > normal run or `--dry-run`. `--version` and `--check` can be combined with configuration flags (`--config`, `--roms-root`, `--state-dir`); `--lang` does not affect `--check` output, which is English CLI text.
-- **Exit codes:** `0` success (normal exit via `/exit`, EOF on piped input, `--version`, `--check` with no mandatory failures, `--dry-run` completed); `1` runtime failure (invalid configuration or missing default `config.yaml`, `--check` with a mandatory failure, missing `rich` on a real run, `termios` error, SDL2 display/window failure, unhandled error); `2` CLI usage error (unknown flag, invalid or missing value, explicit missing `--config`, empty path). Startup errors are printed to stderr in English with an `error: ...` prefix and never show secret values.
+- **Mode priority:** `--version` > `--help` > `--check` > `--preview` > normal run or `--dry-run`. `--version` and `--check` can be combined with configuration flags (`--config`, `--roms-root`, `--state-dir`); `--lang` does not affect `--check` output, which is English CLI text.
+- **Exit codes:** `0` success (normal exit via `/exit`, EOF on piped input, `--version`, `--check` with no mandatory failures, `--preview` completed, `--dry-run` completed); `1` runtime failure (invalid configuration or missing default `config.yaml`, `--check` with a mandatory failure, missing `rich` on a real run, `termios` error, SDL2 display/window failure, unhandled error); `2` CLI usage error (unknown flag, invalid or missing value, explicit missing `--config`, empty path). Startup errors are printed to stderr in English with an `error: ...` prefix and never show secret values.
 - **`--dry-run`:** not an offline mode (it may read the network for search, metadata and the model), but it does not download or write anything: it creates no `roms_root`, `state_dir`, `tmp`, lock or logs; it does not create or delete `.part` files; it does not clean old partials; it does not extract archives; it does not generate `.m3u` files; it does not add history; it does not persist the learned lexicon; it does not quarantine corrupt files. At download time it prints a localized simulation line with the URL, computed destination path, expected size and resulting free space, treats the download as completed and continues to the final message. It may read configuration, `history.json`, `user_lexicon.json`, lexicons, dictionaries and `disk_usage` on the nearest existing ancestor without creating directories.
 - **`--check` (preflight):** prints one line per check with `[ok]`, `[warn]` or `[fail]`: Python version (`>= 3.10`, mandatory), `rich`, `pygments`, `markdown_it` and `mdurl` modules locatable (mandatory; suggests `scripts/bootstrap.sh` when missing), valid configuration (mandatory, with `file:line:column` and no values), `roms_root`/`state_dir`/`temp_dir` paths using the nearest-existing-ancestor rule (mandatory; reports `"will be created at startup"`), space and minimum reserve (informational; warns below reserve or above 90 % usage), API key presence and source without the value (warns when missing, when it comes from a file or when the file is readable by group/others), HTTPS probe of `archive.org`, the `llm.base_url` host and `pypi.org` (4 s each; any failure is a warning), tools (`vaixterm`, `7z`/`7zr`, `unzip`) and dictionaries, and locale (`LANG`/`LC_ALL` and initial language). It exits with 1 only if there is a mandatory `fail`; `warn` does not change the code. If configuration could not be loaded, path checks use defaults and are marked unverified.
 
@@ -391,7 +391,7 @@ About `llm.thinking`: the default is `"adaptive"` and it is omitted from request
 
 ### Settings file (`settings.json`)
 
-The settings menu stores only the values changed from the defaults in a versioned JSON file (`{"version": 1, ...}`, sorted keys, two-space indent and a trailing newline). The path is resolved in this order: `--settings PATH`, then the `KNULLI_ROM_AGENT_SETTINGS` environment variable, then `<state_dir>/settings.json`; `--no-settings` skips the file entirely. `config.yaml` is never written by the app.
+The settings menu stores only the keys set in the menu, in a versioned JSON file (`{"version": 1, ...}`, sorted keys, two-space indent and a trailing newline). The path is resolved in this order: `--settings PATH`, then the `KNULLI_ROM_AGENT_SETTINGS` environment variable, then `<state_dir>/settings.json`; `--no-settings` skips the file entirely. `config.yaml` is never written by the app.
 
 - **Shape and missing keys:** each key set in the menu is stored with its value; an absent key or `null` means no override, so the `config.yaml` value or code default applies.
 - **Precedence:** code defaults < `config.yaml` < `settings.json` < CLI flags (`--lang`, `--color`, `--no-predictor`, `--theme`). The CLI flags are one-run overrides and are never saved; `--check` stays configuration-only and does not read `settings.json`.
