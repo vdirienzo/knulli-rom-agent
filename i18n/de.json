@@ -478,6 +478,77 @@
     "confirm_restore": "Standard wiederherstellen?",
     "confirm_cancel": "Abbrechen",
     "confirm_ok": "Bestätigen",
-    "done_restore": "Standard wiederhergestellt."
+    "done_restore": "Standard wiederhergestellt.",
+    "show_battery": "Akku anzeigen",
+    "show_clock": "Uhrzeit anzeigen",
+    "idle_timeout": "Beenden bei Inaktivität",
+    "idle_never": "Nie",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Diagnose ausführen",
+    "export_report": "Bericht exportieren",
+    "clear_history": "Downloadverlauf löschen",
+    "clear_lexicon": "Gelernte Wörter löschen",
+    "discard_partials": "Teil-Downloads verwerfen",
+    "confirm_clear_history": "Downloadverlauf löschen?",
+    "confirm_clear_lexicon": "Gelernte Wörter löschen?",
+    "confirm_discard": "Alle Teil-Downloads verwerfen?",
+    "done_clear_history": "Downloadverlauf gelöscht.",
+    "done_clear_lexicon": "Gelernte Wörter gelöscht.",
+    "done_discard": "Teil-Downloads verworfen.",
+    "done_report": "Bericht gespeichert: {file}",
+    "error_report": "Der Bericht konnte nicht geschrieben werden.",
+    "diagnostics_running": "Diagnose läuft..."
+  },
+  "idle": {
+    "warning": "Beenden in {seconds} s. Beliebige Taste drücken, um zu bleiben."
+  },
+  "diagnostics": {
+    "title": "Diagnose",
+    "status": {
+      "ok": "OK",
+      "warn": "Warnung",
+      "fail": "Fehlgeschlagen"
+    },
+    "check": {
+      "python": "Python-Version",
+      "state_dir": "Statusverzeichnis",
+      "roms_root": "ROM-Verzeichnis",
+      "temp_dir": "Temporäres Verzeichnis",
+      "space": "Freier Speicher",
+      "network": "Internet Archive",
+      "llm_host": "API-Host des Modells",
+      "api_key": "API-Schlüssel",
+      "tools": "Externe Werkzeuge",
+      "dicts": "Häufigkeitswörterbücher",
+      "locale": "Sprache",
+      "battery": "Akku",
+      "partials": "Teil-Downloads",
+      "settings": "Einstellungsdatei",
+      "theme": "Design-Kontrast"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "nicht gefunden",
+      "will_create": "wird beim Start erstellt",
+      "not_writable": "nicht beschreibbar",
+      "reachable": "erreichbar",
+      "unreachable": "nicht erreichbar",
+      "present": "vorhanden",
+      "absent": "nicht vorhanden",
+      "from_env": "aus {source}",
+      "from_file": "aus {source}",
+      "missing_key": "nicht konfiguriert",
+      "free": "{free} frei von {total} ({percent})",
+      "below_reserve": "{free} frei; Reserve ist {reserve}",
+      "partials": "{count} unvollständige Dateien, {size}",
+      "none": "keine",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "nicht verfügbar",
+      "settings_default": "Standardwerte",
+      "settings_file": "Einstellungsdatei",
+      "contrast": "{passed} von {total} Paaren bestanden"
+    },
+    "cancelled": "Diagnose abgebrochen."
   }
 }

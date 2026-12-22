@@ -57,6 +57,12 @@ def test_german_catalog_spot_values() -> None:
         "units.gib": "GiB",
         "units.tib": "TiB",
         "units.mb": "MB",
+        "settings.show_battery": "Akku anzeigen",
+        "settings.idle_timeout": "Beenden bei Inaktivit\u00e4t",
+        "idle.warning": (
+            "Beenden in {seconds} s. Beliebige Taste dr\u00fccken, um zu bleiben."
+        ),
+        "diagnostics.title": "Diagnose",
     }
     for key, value in expected.items():
         assert de[key] == value, key
