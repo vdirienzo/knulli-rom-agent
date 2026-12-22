@@ -1413,6 +1413,16 @@ def run_app(
     dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
     clock = _dep(deps, "clock", time.monotonic)
     real_clock = _dep(deps, "real_clock", time.time)
+    battery_reader = _dep(deps, "battery_reader", None)
+    if not callable(battery_reader):
+        from core.power import read_battery
+
+        battery_reader = read_battery
+    wall_clock = _dep(deps, "wall_clock", None)
+    if not callable(wall_clock):
+        from datetime import datetime
+
+        wall_clock = datetime.now
     injected_ui = _dep(deps, "ui", None)
     console = _dep(deps, "console", None)
     reader = _dep(deps, "key_reader", None)
@@ -1790,14 +1800,63 @@ def run_app(
             return built
 
         if settings_bundle is not None and hasattr(ui_local, "settings_open"):
+            from core import diagnostics as diagnostics_module
+            from core.settings import SettingsReadOnlyError
             from core.settings_controller import SettingsController
+            from i18n.format import format_time
+
+            def _diagnostics_rows(cancel: Any) -> list[tuple[str, str, str]]:
+                cfg_now = cfg_ref["cfg"]
+                settings_path = settings_bundle.path
+                return diagnostics_module.run_diagnostics(
+                    cfg_now,
+                    translator,
+                    env=os.environ,
+                    net_probe=_dep(deps, "net_probe", None),
+                    battery_reader=battery_reader,
+                    settings_path=settings_path,
+                    settings_source=(
+                        "file" if settings_path.exists() else "defaults"
+                    ),
+                    state_dir=cfg_now.paths.state_dir,
+                    temp_dir=cfg_now.paths.effective_temp_dir,
+                    cancel=cancel,
+                )
+
+            def _diagnostics_runner(
+                cancel: Any,
+            ) -> list[tuple[str, str, str]]:
+                return _diagnostics_rows(cancel)
+
+            def _report_writer(cancel: Any) -> Path:
+                if dry_run or settings_bundle.read_only:
+                    raise SettingsReadOnlyError(
+                        "export_report is not available in read-only mode"
+                    )
+                cfg_now = cfg_ref["cfg"]
+                rows = _diagnostics_rows(cancel)
+                stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                secret_values = (
+                    [resolution.key.reveal()]
+                    if resolution is not None and resolution.key is not None
+                    else []
+                )
+                return diagnostics_module.write_report(
+                    settings_bundle.path.parent / f"diagnostics-{stamp}.txt",
+                    cfg_now,
+                    translator,
+                    rows,
+                    env=os.environ,
+                    log_path=cfg_now.paths.log_file,
+                    secrets=secret_values,
+                )
 
             controller = SettingsController(
                 file_cfg=settings_bundle.file_cfg,
                 cli_overrides=settings_bundle.overrides,
                 settings=settings_bundle.settings,
                 settings_path=settings_bundle.path,
-                read_only=settings_bundle.read_only,
+                read_only=bool(settings_bundle.read_only or dry_run),
                 translator=translator,
                 ui=ui_local,
                 cfg_sink=_set_cfg,
@@ -1805,13 +1864,67 @@ def run_app(
                 predictor_sink=_publish_predictor,
                 dat_store=dat_store,
                 state_store=state_store,
+                diagnostics_runner=_diagnostics_runner,
+                report_writer=_report_writer,
+                temp_dir=cfg.paths.effective_temp_dir,
                 theme_override=settings_bundle.theme_override,
             )
             ui_local.settings_controller = controller
-            try:
-                ui_local.set_theme(controller.get("theme"))
-            except Exception:
-                pass
+            apply_initial = getattr(controller, "apply_initial", None)
+            if callable(apply_initial):
+                try:
+                    apply_initial()
+                except Exception:
+                    pass
+            else:
+                try:
+                    ui_local.set_theme(controller.get("theme"))
+                except Exception:
+                    pass
+            set_tick_callback = getattr(ui_local, "set_tick_callback", None)
+            if callable(set_tick_callback):
+                last_battery_at: float | None = None
+                last_clock_text: str | None = None
+
+                def _tick(now: Any) -> None:
+                    nonlocal last_battery_at, last_clock_text
+                    try:
+                        current = float(now)
+                    except (TypeError, ValueError):
+                        current = None
+                    if bool(getattr(ui_local, "show_battery", False)):
+                        if current is not None and (
+                            last_battery_at is None
+                            or current - last_battery_at >= 30.0
+                        ):
+                            last_battery_at = current
+                            try:
+                                status = battery_reader()
+                            except Exception:
+                                status = None
+                            setter = getattr(ui_local, "set_battery", None)
+                            if callable(setter):
+                                try:
+                                    setter(status)
+                                except Exception:
+                                    pass
+                    if bool(getattr(ui_local, "show_clock", False)):
+                        try:
+                            text = format_time(
+                                wall_clock(), translator.language
+                            )
+                        except Exception:
+                            text = None
+                        if isinstance(text, str) and text != last_clock_text:
+                            last_clock_text = text
+                            setter = getattr(ui_local, "set_clock_text", None)
+                            if callable(setter):
+                                try:
+                                    setter(text)
+                                except Exception:
+                                    pass
+
+                set_tick_callback(_tick)
         return {
             "ui": ui_local,
             "systems": systems_local,
@@ -1936,6 +2049,29 @@ def run_app(
             )
         if result.get("exit_code"):
             return int(result["exit_code"])
+
+        try:
+            import ui.input_log as input_log_module
+        except ImportError:
+            input_log_module = None
+        if input_log_module is not None:
+            try:
+                input_log_enabled = bool(input_log_module.enabled())
+            except Exception:
+                input_log_enabled = False
+            if input_log_enabled:
+                input_log_target: Path | None = None
+                if not dry_run:
+                    state_dir_path = Path(cfg.paths.state_dir)
+                    try:
+                        if state_dir_path.is_dir():
+                            input_log_target = state_dir_path / "input.log"
+                    except OSError:
+                        input_log_target = None
+                try:
+                    input_log_module.configure(input_log_target)
+                except Exception:
+                    pass
 
         ui = result["ui"]
         state_ref["ui"] = ui
