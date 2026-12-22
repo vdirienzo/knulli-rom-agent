@@ -26,6 +26,7 @@ from ui.options import Option
 from ui.sdl_ui import SdlUI
 from ui.sdl_views import HEIGHT, WIDTH, render_ui
 from ui.theme import DEFAULT_THEME, THEME_LABELS, THEME_NAMES, get_theme
+from utils.text import format_mb_for
 
 PREVIEW_SCREENS: tuple[str, ...] = (
     "home",
@@ -125,7 +126,7 @@ class PreviewController:
             return [(region, region) for region in self._regions]
         if key == "large_file_mb":
             return [
-                (value, str(self._translator.t("settings.large_file_value", size=value)))
+                (value, format_mb_for(self._translator, value))
                 for value in LARGE_FILE_CHOICES
             ]
         return []

@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Sprache",
-      "usage": "/language en|es|fr|de|it|pt-BR|auto (Sprache)"
+      "usage": "/lang en|es|fr|de|it|pt-BR|auto (Sprache)"
     },
     "space": {
       "label": "Speicherplatz",
@@ -96,7 +96,7 @@
   },
   "language": {
     "current": "Schnittstellensprache: {language}.",
-    "usage": "Nutzung: /language en|es|fr|de|it|pt-BR|auto.",
+    "usage": "Nutzung: /lang en|es|fr|de|it|pt-BR|auto.",
     "changed": "Schnittstellensprache auf {language} geändert.",
     "auto": "Schnittstellensprache auf {language} gesetzt.",
     "auto_enabled": "Automatische Spracherkennung aktiviert.",
@@ -106,7 +106,7 @@
   },
   "help": {
     "title": "Hilfe",
-    "body": "Hilfe: / eingeben, um Befehle aufzulisten; Aliasse funktionieren in jeder Schnittstellensprache. /help zeigt diese Hilfe, /systems die Systeme, /history den Verlauf, /space den Speicherplatz, /language en|es|fr|de|it|pt-BR|auto wählt die Schnittstellensprache (English, Español, Français, Deutsch, Italiano oder Português (Brasil)), /clear leert die Sitzung, /cancel bricht ab und /exit beendet. Start mit leerer Zeile öffnet die Bildschirmtastatur; D-pad bewegt, Start wählt; Select wechselt die Ebene; Ost (A) löscht; Nord (X) fügt ein Leerzeichen ein; Esc schließt. In der Bestätigung bestätigt Start, Esc oder Select bricht ab. Der Agent antwortet in der Sprache der letzten natürlichen Nachricht.",
+    "body": "Hilfe: / eingeben, um Befehle aufzulisten; Aliasse funktionieren in jeder Schnittstellensprache. /help zeigt diese Hilfe, /systems die Systeme, /history den Verlauf, /space den Speicherplatz, /lang en|es|fr|de|it|pt-BR|auto wählt die Schnittstellensprache (English, Español, Français, Deutsch, Italiano oder Português (Brasil)), /clear leert die Sitzung, /cancel bricht ab und /exit beendet. Start mit leerer Zeile öffnet die Bildschirmtastatur; D-pad bewegt, Start wählt; Select wechselt die Ebene; Ost (A) löscht; Nord (X) fügt ein Leerzeichen ein; Esc schließt. In der Bestätigung bestätigt Start, Esc oder Select bricht ab. Der Agent antwortet in der Sprache der letzten natürlichen Nachricht.",
     "header_commands": "Befehle",
     "header_keys": "Tasten",
     "header_notes": "Hinweise",
@@ -134,7 +134,7 @@
       "cancel": "Den laufenden Vorgang mit Ost (A), Select, Esc oder Ctrl+C abbrechen.",
       "download": "Nur Inhalte herunterladen, für die das Recht zur Nutzung besteht.",
       "storage": "Der Speicherplatz auf der Konsole ist begrenzt; vor dem Herunterladen /space prüfen.",
-      "language": "/language ändert die Schnittstelle, ohne die Antwortsprache des Agenten zu ändern.",
+      "language": "/lang ändert die Schnittstelle, ohne die Antwortsprache des Agenten zu ändern.",
       "clear": "/clear leert die Sitzung; Downloadverlauf und gelerntes Lexikon bleiben erhalten.",
       "exit": "Zum Beenden /exit oder die Ebene „Beenden“ der Bildschirmtastatur (App beenden) verwenden; dadurch wird die App geschlossen und das Terminal wiederhergestellt.",
       "confirm": "Jeder Download erfordert eine ausdrückliche Bestätigung; das Modell kann nicht für den Benutzer bestätigen.",

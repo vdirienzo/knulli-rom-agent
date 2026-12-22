@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import logging
 import re
@@ -18,6 +19,7 @@ from i18n import (
     resolve_initial_language,
 )
 from ui.canvas import Canvas
+from ui.font import get_font
 
 ROOT = Path(__file__).resolve().parent.parent
 EN_PATH = ROOT / "i18n" / "en.json"
@@ -25,6 +27,45 @@ ES_PATH = ROOT / "i18n" / "es.json"
 LANGUAGES_PATH = ROOT / "i18n" / "languages.json"
 KEYWORDS_PATH = ROOT / "data" / "keywords.json"
 COMMANDS_PATH = ROOT / "data" / "commands.json"
+FONT_SIZES = ("small", "normal", "bold", "title", "huge")
+LANGUAGE_TAG_LIST = "en|es|fr|de|it|pt-BR|auto"
+CARDINAL_LABELS = {
+    "en": {"east": "East", "south": "South", "west": "West", "north": "North"},
+    "es": {"east": "Este", "south": "Sur", "west": "Oeste", "north": "Norte"},
+    "fr": {"east": "Est", "south": "Sud", "west": "Ouest", "north": "Nord"},
+    "de": {
+        "east": "Ost",
+        "south": "S\u00fcd",
+        "west": "West",
+        "north": "Nord",
+    },
+    "it": {"east": "Est", "south": "Sud", "west": "Ovest", "north": "Nord"},
+    "pt-BR": {
+        "east": "Leste",
+        "south": "Sul",
+        "west": "Oeste",
+        "north": "Norte",
+    },
+}
+KEYBOARD_LAYER_LETTERS = {
+    "en": "Letters",
+    "es": "Letras",
+    "fr": "Lettres",
+    "de": "Buchstaben",
+    "it": "Lettere",
+    "pt-BR": "Letras",
+}
+
+
+def _catalog_path(tag):
+    return ROOT / "i18n" / f"{tag}.json"
+
+
+def _all_catalogs():
+    return {
+        tag: _flatten(_read_json(_catalog_path(tag)))
+        for tag in SUPPORTED_LANGUAGES
+    }
 
 
 def _read_json(path):
@@ -74,6 +115,18 @@ def test_constants_match_specification():
         "it": "Italiano",
         "pt-BR": "Portugu\u00eas (Brasil)",
     }
+
+
+def test_endonyms_cover_all_supported_languages():
+    assert set(LANGUAGE_NAMES) == set(SUPPORTED_LANGUAGES)
+    for tag in SUPPORTED_LANGUAGES:
+        endonym = LANGUAGE_NAMES[tag]
+        assert isinstance(endonym, str), tag
+        assert endonym.strip(), tag
+        assert endonym == endonym.strip(), tag
+    assert len(set(LANGUAGE_NAMES.values())) == len(SUPPORTED_LANGUAGES)
+    raw = _read_json(LANGUAGES_PATH)
+    assert raw == LANGUAGE_NAMES
 
 
 def test_normalize_language_tag_variants():
@@ -309,7 +362,9 @@ def test_translator_initial_language_auto_and_explicit():
 
 
 def test_catalog_files_have_no_bom_and_are_strict_utf8_json():
-    for path in (EN_PATH, ES_PATH, LANGUAGES_PATH, COMMANDS_PATH, KEYWORDS_PATH):
+    paths = [_catalog_path(tag) for tag in SUPPORTED_LANGUAGES]
+    paths.extend((LANGUAGES_PATH, COMMANDS_PATH, KEYWORDS_PATH))
+    for path in paths:
         raw = path.read_bytes()
         assert not raw.startswith(b"\xef\xbb\xbf"), path
         decoded = raw.decode("utf-8")
@@ -346,6 +401,84 @@ def test_catalog_placeholders_are_named_and_match():
             assert value.count("{") == len(_placeholders(value)), (key, value)
 
 
+def test_all_six_catalogs_exist_with_identical_keys_and_placeholders():
+    catalogs = {}
+    for tag in SUPPORTED_LANGUAGES:
+        path = _catalog_path(tag)
+        assert path.is_file(), path
+        catalogs[tag] = _flatten(_read_json(path))
+    base = catalogs["en"]
+    assert len(base) > 100
+    identifier = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    language_command = _language_command()
+    for tag in SUPPORTED_LANGUAGES:
+        flat = catalogs[tag]
+        assert set(flat) == set(base), tag
+        for key, english_value in base.items():
+            value = flat[key]
+            assert isinstance(value, str) and value.strip(), (tag, key)
+            expected = _placeholders(english_value)
+            actual = _placeholders(value)
+            assert set(actual) == set(expected), (tag, key)
+            assert len(actual) == len(expected), (tag, key)
+            for placeholder in expected + actual:
+                assert identifier.match(placeholder), (tag, key, placeholder)
+            for template in (english_value, value):
+                assert template.count("{") == template.count("}"), (tag, key)
+                assert template.count("{") == len(_placeholders(template)), (
+                    tag,
+                    key,
+                )
+        for key in (
+            "commands.language.usage",
+            "language.usage",
+            "help.body",
+        ):
+            assert LANGUAGE_TAG_LIST in flat[key], (tag, key)
+        for key, value in flat.items():
+            assert "/language" not in value, (tag, key)
+        for key in (
+            "commands.language.usage",
+            "language.usage",
+            "help.body",
+            "help.notes.language",
+        ):
+            assert "/lang" in flat[key] or language_command in flat[key], (
+                tag,
+                key,
+            )
+
+
+def _language_command():
+    commands = _read_json(COMMANDS_PATH)["commands"]
+    for entry in commands:
+        if entry["id"] == "language":
+            return entry["name"]
+    raise AssertionError("language command missing from data/commands.json")
+
+
+def test_every_character_of_every_catalog_has_a_glyph_at_every_size():
+    fonts = {size: get_font(size) for size in FONT_SIZES}
+    fallbacks = {size: font.glyph("?") for size, font in fonts.items()}
+    for tag, flat in _all_catalogs().items():
+        characters = set("".join(flat.values()))
+        for size in FONT_SIZES:
+            font = fonts[size]
+            fallback = fallbacks[size]
+            missing = []
+            for char in sorted(characters):
+                if char == "?":
+                    font.glyph(char)
+                    continue
+                if font.glyph(char) is fallback:
+                    missing.append(char)
+            assert not missing, (
+                tag,
+                size,
+                [f"U+{ord(char):04X}" for char in missing],
+            )
+
+
 def test_catalog_has_no_emojis():
     emoji_ranges = (
         (0x1F000, 0x1FAFF),
@@ -353,7 +486,9 @@ def test_catalog_has_no_emojis():
         (0xFE00, 0xFE0F),
         (0x1F1E6, 0x1F1FF),
     )
-    for path in (EN_PATH, ES_PATH, LANGUAGES_PATH):
+    paths = [_catalog_path(tag) for tag in SUPPORTED_LANGUAGES]
+    paths.append(LANGUAGES_PATH)
+    for path in paths:
         text = path.read_text(encoding="utf-8")
         for char in text:
             code = ord(char)
@@ -382,48 +517,46 @@ def test_spanish_catalog_uses_voseo_and_english_catalog_does_not():
 
 
 def test_help_hints_include_positional_and_knulli_labels():
-    en = _flatten(_read_json(EN_PATH))
-    es = _flatten(_read_json(ES_PATH))
-    es_help = "\n".join(
-        value for key, value in es.items() if not key.startswith("canvas.")
-    )
-    en_help = "\n".join(
-        value for key, value in en.items() if not key.startswith("canvas.")
-    )
-    assert "Este (A)" in es_help
-    assert "Norte (X)" in es_help
-    for label in ("Start", "Select"):
-        assert label in es["hints.keyboard"]
-        assert label in en["hints.keyboard"]
-    assert "Esc/Select" in es["hints.confirmation"]
-    assert "Esc/Select" in en["hints.confirmation"]
-    assert "oeste" not in es_help.lower()
-    assert "west" not in en_help.lower()
-    expected_buttons = {"east": "A", "south": "B", "west": "Y", "north": "X"}
-    for name, label in expected_buttons.items():
-        assert es[f"canvas.buttons.{name}"] == label
-        assert en[f"canvas.buttons.{name}"] == label
-    for key in (
-        "overview",
-        "line_prompt",
-        "line_keyboard",
-        "line_selection",
-        "line_confirm",
-        "line_busy",
-    ):
-        es_text = es[f"canvas.help.{key}"]
-        en_text = en[f"canvas.help.{key}"]
-        for word in ("Este", "Sur", "Norte", "Oeste"):
-            assert word not in es_text, (key, word)
-        for word in ("East", "South", "North", "West"):
-            assert word not in en_text, (key, word)
-    es_layers = es["keyboard.layers.letters"]
-    assert es_layers == "Letras"
+    catalogs = _all_catalogs()
+    for tag in SUPPORTED_LANGUAGES:
+        flat = catalogs[tag]
+        labels = CARDINAL_LABELS[tag]
+        help_text = "\n".join(
+            value for key, value in flat.items() if not key.startswith("canvas.")
+        )
+        assert f"{labels['east']} (A)" in flat["hints.keyboard"], tag
+        assert f"{labels['north']} (X)" in flat["hints.keyboard"], tag
+        for label in ("Start", "Select"):
+            assert label in flat["hints.keyboard"], (tag, label)
+        assert "Esc/Select" in flat["hints.confirmation"], tag
+        assert not re.search(
+            r"(?<!\w)" + re.escape(labels["west"]) + r"(?!\w)",
+            help_text,
+            re.IGNORECASE,
+        ), (tag, labels["west"])
+        expected_buttons = {"east": "A", "south": "B", "west": "Y", "north": "X"}
+        for name, label in expected_buttons.items():
+            assert flat[f"canvas.buttons.{name}"] == label, (tag, name)
+        for key in (
+            "overview",
+            "line_prompt",
+            "line_keyboard",
+            "line_selection",
+            "line_confirm",
+            "line_busy",
+        ):
+            text = flat[f"canvas.help.{key}"]
+            for direction in ("east", "south", "west", "north"):
+                word = labels[direction]
+                assert not re.search(
+                    r"(?<!\w)" + re.escape(word) + r"(?!\w)", text
+                ), (tag, key, word)
+        assert flat["keyboard.layers.letters"] == KEYBOARD_LAYER_LETTERS[tag], tag
 
 
 def test_keyboard_layer_and_action_labels_exist_in_both_languages():
-    en = _flatten(_read_json(EN_PATH))
-    es = _flatten(_read_json(ES_PATH))
+    catalogs = _all_catalogs()
+    en = catalogs["en"]
     layer_keys = [
         "keyboard.layers.letters",
         "keyboard.layers.accents",
@@ -431,27 +564,32 @@ def test_keyboard_layer_and_action_labels_exist_in_both_languages():
         "keyboard.layers.commands",
         "keyboard.layers.close",
     ]
-    for flat in (en, es):
+    for tag in SUPPORTED_LANGUAGES:
+        flat = catalogs[tag]
         layers = [flat[key] for key in layer_keys]
-        assert len(set(layers)) == 5
-        assert flat["keyboard.close"]
-        assert flat["keyboard.quit"]
-        assert flat["keyboard.cancel"]
-        assert flat["keyboard.close"] != flat["keyboard.layers.close"]
-        assert flat["keyboard.quit"] != flat["keyboard.layers.close"]
-        assert flat["keyboard.close"] != flat["keyboard.cancel"]
-        assert flat["keyboard.quit"] != flat["keyboard.cancel"]
-    assert es["keyboard.close"] != en["keyboard.close"]
-    assert es["keyboard.quit"] != en["keyboard.quit"]
-    assert es["keyboard.cancel"] != en["keyboard.cancel"]
-    assert es["keyboard.recent_none"] != en["keyboard.recent_none"]
-    assert es["confirm.confirm"] != en["confirm.confirm"]
-    assert es["confirm.cancel"] != en["confirm.cancel"]
+        assert len(set(layers)) == 5, tag
+        assert flat["keyboard.close"], tag
+        assert flat["keyboard.quit"], tag
+        assert flat["keyboard.cancel"], tag
+        assert flat["keyboard.close"] != flat["keyboard.layers.close"], tag
+        assert flat["keyboard.quit"] != flat["keyboard.layers.close"], tag
+        assert flat["keyboard.close"] != flat["keyboard.cancel"], tag
+        assert flat["keyboard.quit"] != flat["keyboard.cancel"], tag
+    for tag in SUPPORTED_LANGUAGES[1:]:
+        flat = catalogs[tag]
+        for key in (
+            "keyboard.close",
+            "keyboard.quit",
+            "keyboard.cancel",
+            "keyboard.recent_none",
+            "confirm.confirm",
+            "confirm.cancel",
+        ):
+            assert flat[key] != en[key], (tag, key)
 
 
 def test_settings_screen_keys_exist_in_both_catalogs_with_matching_placeholders():
-    en = _flatten(_read_json(EN_PATH))
-    es = _flatten(_read_json(ES_PATH))
+    catalogs = _all_catalogs()
     # Every key of the settings screen with its English text.
     expected_english = {
         "canvas.home.settings": "Settings",
@@ -486,16 +624,21 @@ def test_settings_screen_keys_exist_in_both_catalogs_with_matching_placeholders(
         "hints.settings_back": "Back",
         "hints.settings_page": "Page",
     }
-    # Keys whose Spanish text is the same string as the English one.
+    # Keys whose text may legitimately be the same string as the English one.
     shared_text = {"settings.language_auto", "settings.large_file_value"}
-    for key, english in expected_english.items():
-        assert key in en, f"missing in en: {key}"
-        assert key in es, f"missing in es: {key}"
-        assert en[key] == english, key
-        assert isinstance(es[key], str) and es[key].strip(), key
-        assert _placeholders(es[key]) == _placeholders(english), key
-        if key not in shared_text:
-            assert es[key] != english, key
+    for tag in SUPPORTED_LANGUAGES:
+        flat = catalogs[tag]
+        for key, english in expected_english.items():
+            assert key in flat, f"missing in {tag}: {key}"
+            assert isinstance(flat[key], str) and flat[key].strip(), (tag, key)
+            assert _placeholders(flat[key]) == _placeholders(english), (
+                tag,
+                key,
+            )
+            if tag == "en":
+                assert flat[key] == english, key
+            elif key not in shared_text:
+                assert flat[key] != english, (tag, key)
 
 
 def test_home_action_labels_fit_four_buttons():
@@ -512,6 +655,80 @@ def test_home_action_labels_fit_four_buttons():
             label = translator.t(key)
             assert label != key, f"missing in {lang}: {key}"
             assert canvas.text_width(label, "normal") <= 123, (lang, key, label)
+
+
+def test_home_action_and_settings_labels_fit_in_all_six_languages():
+    canvas = Canvas(640, 480)
+    home_action_keys = (
+        "canvas.home.search",
+        "canvas.home.history",
+        "canvas.home.exit",
+        "canvas.home.settings",
+    )
+    settings_label_keys = (
+        "settings.language",
+        "settings.theme",
+        "settings.max_results",
+        "settings.region",
+        "settings.predictor",
+        "settings.dats",
+        "settings.large_file_mb",
+        "settings.restore_defaults",
+    )
+    settings_hint_keys = (
+        "hints.settings_move",
+        "hints.settings_change",
+        "hints.settings_select",
+        "hints.settings_back",
+        "hints.settings_page",
+    )
+    for lang in SUPPORTED_LANGUAGES:
+        translator = Translator(lang)
+        for key in home_action_keys:
+            label = translator.t(key)
+            assert label != key, f"missing in {lang}: {key}"
+            assert canvas.text_width(label, "normal") <= 123, (
+                lang,
+                key,
+                label,
+            )
+        for key in settings_label_keys:
+            label = translator.t(key)
+            assert label != key, f"missing in {lang}: {key}"
+            assert canvas.text_width(label, "normal") <= 300, (
+                lang,
+                key,
+                label,
+            )
+        for key in settings_hint_keys:
+            hint = translator.t(key)
+            assert hint != key, f"missing in {lang}: {key}"
+            assert canvas.text_width(hint, "normal") <= 612, (
+                lang,
+                key,
+                hint,
+            )
+            assert canvas.text_width(hint, "small") <= 612, (
+                lang,
+                key,
+                hint,
+            )
+
+
+def _load_repository_validator():
+    script = ROOT / "scripts" / "check_i18n.py"
+    spec = importlib.util.spec_from_file_location(
+        "check_i18n_repository_under_test", script
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_validator_is_clean_on_the_repository():
+    validator = _load_repository_validator()
+    assert validator.validate(ROOT, require_all=True) == []
 
 
 def test_strict_loader_rejects_duplicates_bom_and_non_object(tmp_path):

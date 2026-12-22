@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Language",
-      "usage": "/language en|es|fr|de|it|pt-BR|auto"
+      "usage": "/lang en|es|fr|de|it|pt-BR|auto"
     },
     "space": {
       "label": "Space",
@@ -96,7 +96,7 @@
   },
   "language": {
     "current": "Interface language: {language}.",
-    "usage": "Usage: /language en|es|fr|de|it|pt-BR|auto.",
+    "usage": "Usage: /lang en|es|fr|de|it|pt-BR|auto.",
     "changed": "Interface language changed to {language}.",
     "auto": "Interface language set to {language}.",
     "auto_enabled": "Automatic language detection enabled.",
@@ -106,7 +106,7 @@
   },
   "help": {
     "title": "Help",
-    "body": "Help: type / to list commands; aliases work in any interface language. Type /help for this help, /systems for systems, /history for history, /space for disk space, /language en|es|fr|de|it|pt-BR|auto for the interface language (English, Spanish, French, German, Italian or Brazilian Portuguese), /clear to clear the session, /cancel to cancel and /exit to quit. Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose; Select changes layers; East (A) deletes; North (X) inserts a space; Esc closes. In confirmation, Start confirms and Esc or Select cancels. The agent replies in the language of your last natural message.",
+    "body": "Help: type / to list commands; aliases work in any interface language. Type /help for this help, /systems for systems, /history for history, /space for disk space, /lang en|es|fr|de|it|pt-BR|auto for the interface language (English, Spanish, French, German, Italian or Brazilian Portuguese), /clear to clear the session, /cancel to cancel and /exit to quit. Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose; Select changes layers; East (A) deletes; North (X) inserts a space; Esc closes. In confirmation, Start confirms and Esc or Select cancels. The agent replies in the language of your last natural message.",
     "header_commands": "Commands",
     "header_keys": "Keys",
     "header_notes": "Notes",
@@ -134,7 +134,7 @@
       "cancel": "Cancel the current operation with East (A), Select, Esc or Ctrl+C.",
       "download": "Download only content you have the right to use.",
       "storage": "You have limited space on the console; check /space before downloading.",
-      "language": "Try /language to change the interface without changing the agent reply language.",
+      "language": "Try /lang to change the interface without changing the agent reply language.",
       "clear": "Clear the session with /clear; download history and the learned lexicon are kept.",
       "exit": "Use /exit or the Exit tab of the on-screen keyboard (Exit app) when you are done; it closes the app and restores the terminal.",
       "confirm": "Every download needs your explicit confirmation; the model cannot confirm for you.",

@@ -109,6 +109,23 @@ def test_preview_controller_reports_resolved_theme_and_requested_language() -> N
     assert labels["auto"] == translator.t("settings.language_auto")
 
 
+def test_preview_controller_formats_large_file_choices_with_locale() -> None:
+    from core.settings import LARGE_FILE_CHOICES
+    from i18n import SUPPORTED_LANGUAGES, Translator
+    from ui.preview import PreviewController
+    from utils.text import format_mb_for
+
+    for tag in SUPPORTED_LANGUAGES:
+        translator = Translator(tag)
+        controller = PreviewController(make_cfg(), translator, lang_value="auto")
+        assert controller.choices("large_file_mb") == [
+            (value, format_mb_for(translator, value))
+            for value in LARGE_FILE_CHOICES
+        ], tag
+    french = PreviewController(make_cfg(), Translator("fr"), lang_value="auto")
+    assert dict(french.choices("large_file_mb"))[1024] == "1\u00a0024 Mo"
+
+
 def test_render_preview_settings_image_uses_requested_language_value(
     tmp_path: Path,
 ) -> None:

@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Lingua",
-      "usage": "/lang en|es|fr|de|it|pt-BR|auto"
+      "usage": "/lang en|es|fr|de|it|pt-BR|auto (alias /idioma)"
     },
     "space": {
       "label": "Spazio",

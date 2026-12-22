@@ -222,6 +222,7 @@ def test_readme_is_english_with_expected_sections() -> None:
     for heading in (
         "## Installation",
         "## Configuration",
+        "## Languages",
         "## Troubleshooting",
         "## Uninstallation",
         "## Legal notice and attribution",
@@ -265,8 +266,69 @@ def test_readme_covers_install_config_and_security_contracts() -> None:
         "KNULLI_ROM_AGENT_SETTINGS",
         "cyberpunk",
         "game_boy",
+        "pt-BR",
+        "fr",
+        "de",
+        "it",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+        "POSIX",
+        "Espa&ntilde;ol",
+        "Français",
+        "Deutsch",
+        "Italiano",
+        "Português (Brasil)",
+        "python3 scripts/check_i18n.py --require-all",
     ):
         assert token in text, f"README.md: missing {token}"
+
+
+def test_readme_languages_section_documents_six_languages_and_contracts() -> None:
+    text = _read(README)
+    section = _section(text, "## Languages")
+    commands = json.loads(_read(REPO_ROOT / "data" / "commands.json"))["commands"]
+    spanish_language_command = next(
+        entry["name"] for entry in commands if entry["id"] == "language"
+    )
+    for tag in ("en", "es", "fr", "de", "it", "pt-BR"):
+        assert f"`{tag}`" in section, tag
+    for endonym in (
+        "English",
+        "Espa&ntilde;ol",
+        "Français",
+        "Deutsch",
+        "Italiano",
+        "Português (Brasil)",
+    ):
+        assert endonym in section, endonym
+    for token in (
+        "--lang",
+        "--settings",
+        "/lang",
+        spanish_language_command,
+        "auto",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+        "C",
+        "POSIX",
+        "Ko",
+        "Mo",
+        "Go",
+        "no-break space",
+        "24-hour",
+        "12-hour",
+        "numeric",
+        "NFC",
+        "U+202F",
+        "native review",
+        "python3 scripts/check_i18n.py --require-all",
+    ):
+        assert token in section, token
+    assert "/language" not in text
 
 
 def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -> None:
