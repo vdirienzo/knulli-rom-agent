@@ -144,7 +144,7 @@ class SettingsController:
         dat_store: Any = None,
         state_store: Any = None,
         diagnostics_runner: Any = None,
-        report_writer: Callable[[threading.Event], Path] | None = None,
+        report_writer: Callable[[threading.Event], Path | None] | None = None,
         temp_dir: Path | None = None,
         theme_override: str | None = None,
     ) -> None:
@@ -204,7 +204,7 @@ class SettingsController:
         return self._diagnostics_runner
 
     @property
-    def report_writer(self) -> Callable[[threading.Event], Path] | None:
+    def report_writer(self) -> Callable[[threading.Event], Path | None] | None:
         """Return the injected report writer, if any."""
         return self._report_writer
 
@@ -531,10 +531,11 @@ class SettingsController:
             )
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
             report = diagnostics_module.write_report(
-                self._settings_path.parent / f"diagnostics-{stamp}.txt",
+                self._cfg.paths.state_dir / f"diagnostics-{stamp}.txt",
                 self._cfg,
                 self._translator,
                 rows,
+                log_path=self._cfg.paths.log_file,
             )
             target = Path(report)
         except Exception as exc:  # the menu must stay usable

@@ -1355,8 +1355,10 @@ class SdlUI:
                     return
                 if cancel.is_set():
                     self._set_settings_status("settings.report_cancelled", "ok")
-                elif error is not None or result is None:
+                elif error is not None:
                     self._set_settings_status("settings.error_report", "error")
+                elif result is None:
+                    self._set_settings_status("settings.report_cancelled", "ok")
                 else:
                     name = getattr(result, "name", None)
                     if not isinstance(name, str) or not name:

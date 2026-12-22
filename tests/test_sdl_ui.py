@@ -3066,10 +3066,10 @@ def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:
 
     cancel_event: list[threading.Event] = []
 
-    def cancelling_writer(cancel: Any) -> Path:
+    def cancelling_writer(cancel: Any) -> Path | None:
         cancel_event.append(cancel)
         assert cancel.wait(2.0) is True
-        return tmp_path / "never.txt"
+        return None
 
     cancel_controller = _JobController(writer=cancelling_writer)
     ui2 = make_ui(
@@ -3083,6 +3083,17 @@ def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:
     assert ui2.settings_open is True
     assert ui2.settings_status == "settings.report_cancelled"
     assert ui2.settings_status_kind == "ok"
+
+    none_controller = _JobController(writer=lambda cancel: None)
+    ui_none = make_ui(
+        backend=_QuietBackend(), settings_controller=none_controller
+    )
+    assert ui_none.open_settings() is True
+    ui_none._settings_perform("export_report")
+    assert ui_none.busy is False
+    assert ui_none.settings_open is True
+    assert ui_none.settings_status == "settings.report_cancelled"
+    assert ui_none.settings_status_kind == "ok"
 
     def failing_writer(cancel: Any) -> Path:
         raise OSError("disk full")

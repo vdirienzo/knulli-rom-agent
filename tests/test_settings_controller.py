@@ -964,6 +964,9 @@ def test_export_report_without_writer_runs_diagnostics_and_writes_report(
 ) -> None:
     import core.diagnostics as diagnostics_module
 
+    state_dir = tmp_path / "state"
+    base = _base_config()
+    file_cfg = replace(base, paths=replace(base.paths, state_dir=state_dir))
     rows = [("ok", "Python version", "3.12.1")]
     captured: dict[str, Any] = {}
 
@@ -974,23 +977,28 @@ def test_export_report_without_writer_runs_diagnostics_and_writes_report(
         return rows
 
     def fake_write(
-        path: Any, cfg: Any, translator: Any, passed_rows: Any
+        path: Any, cfg: Any, translator: Any, passed_rows: Any, **kwargs: Any
     ) -> Path:
         target = Path(path)
-        target.write_text("report\n", encoding="utf-8")
-        captured["write"] = (target, passed_rows)
+        captured["write"] = (target, passed_rows, kwargs)
         return target
 
     monkeypatch.setattr(diagnostics_module, "run_diagnostics", fake_run)
     monkeypatch.setattr(diagnostics_module, "write_report", fake_write)
-    controller, _ui, _sink, settings_path = _make_controller(tmp_path)
+    controller, _ui, _sink, settings_path = _make_controller(
+        tmp_path, file_cfg=file_cfg
+    )
+    assert settings_path.parent != state_dir
     controller.perform("export_report")
-    target, passed_rows = captured["write"]
-    assert target.parent == settings_path.parent
+    target, passed_rows, write_kwargs = captured["write"]
+    assert target.parent == state_dir
     assert re.fullmatch(r"diagnostics-\d{8}T\d{6}Z\.txt", target.name)
     assert passed_rows == rows
+    assert write_kwargs.get("log_path") == state_dir / "agent.log"
+    assert controller.cfg.paths.state_dir == state_dir
     assert captured["run"][0] == controller.cfg
     assert isinstance(captured["run"][1].get("cancel"), threading.Event)
+    assert Path(captured["run"][1]["state_dir"]) == state_dir
     assert controller.last_action_key == "settings.done_report"
     assert controller.last_action_params == {"file": target.name}
 
@@ -1006,7 +1014,7 @@ def test_export_report_without_writer_reports_io_error(
         return []
 
     def fake_write(
-        path: Any, cfg: Any, translator: Any, passed_rows: Any
+        path: Any, cfg: Any, translator: Any, passed_rows: Any, **kwargs: Any
     ) -> Path:
         raise OSError(errno.ENOSPC, "No space left on device")
 

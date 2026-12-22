@@ -342,7 +342,7 @@ def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -
     section = _section(_read(README), "## Settings menu")
     for action in ("Search", "History", "Exit", "Settings"):
         assert action in section, action
-    for row in (
+    rows = (
         "Language",
         "Theme",
         "Results per search",
@@ -359,13 +359,17 @@ def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -
         "Clear learned words",
         "Discard partial downloads",
         "Restore defaults",
-    ):
-        assert row in section, row
+    )
+    cursor = 0
+    for row in rows:
+        position = section.find(row, cursor)
+        assert position >= 0, row
+        cursor = position + len(row)
     for token in (
         "ten value rows",
         "six actions",
         "Cancel",
-        "16",
+        "16 rows",
         "settings.report_cancelled",
     ):
         assert token in section, token
@@ -415,12 +419,12 @@ def test_readme_documents_m3_chips_idle_diagnostics_maintenance_and_input_log() 
         "/sys/class/power_supply",
         "Battery",
         "lime",
-        "red",
+        "red at 15",
         "amber",
         "30 s",
         "20 s",
         "Exiting in {seconds} s. Press any button to stay.",
-        "char",
+        "logged only as `char`",
     ):
         assert token in text, f"README.md: missing {token}"
     canvas = _subsection(text, "### Canvas UI controls (console default)")

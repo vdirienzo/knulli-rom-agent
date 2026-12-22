@@ -116,6 +116,7 @@ class ScriptedBackend:
 def _install_sdl(monkeypatch, *backends):
     instances: list[Any] = []
     battery_sets: list[Any] = []
+    battery_dirty: list[tuple[bool, bool]] = []
     clock_sets: list[str] = []
     shown: list[list[Any]] = []
     statuses: list[tuple[str, str, dict[str, Any]]] = []
@@ -128,8 +129,11 @@ def _install_sdl(monkeypatch, *backends):
             instances.append(self)
 
         def set_battery(self, status: Any) -> None:
+            before = bool(getattr(self, "_dirty", False))
             battery_sets.append(status)
-            return super().set_battery(status)
+            outcome = super().set_battery(status)
+            battery_dirty.append((before, bool(getattr(self, "_dirty", False))))
+            return outcome
 
         def set_clock_text(self, text: str) -> None:
             clock_sets.append(text)
@@ -147,6 +151,7 @@ def _install_sdl(monkeypatch, *backends):
     return SimpleNamespace(
         instances=instances,
         battery_sets=battery_sets,
+        battery_dirty=battery_dirty,
         clock_sets=clock_sets,
         shown=shown,
         statuses=statuses,
@@ -331,6 +336,9 @@ def test_export_report_writes_redacted_file_under_state_dir(
     tmp_path: Path, monkeypatch
 ) -> None:
     state = tmp_path / "state"
+    settings_dir = tmp_path / "custom-settings"
+    settings_dir.mkdir()
+    settings_file = settings_dir / "settings.json"
     secret = "sk-m3-app-secret-123456789"
     monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
     rows = [("warn", "Secret", f"token {secret}")]
@@ -369,12 +377,15 @@ def test_export_report_writes_redacted_file_under_state_dir(
         "net_probe": probe,
         "battery_reader": battery_reader,
     }
-    code = main_module.main(_sdl_args(tmp_path), deps=deps)
+    code = main_module.main(
+        _sdl_args(tmp_path, "--settings", str(settings_file)), deps=deps
+    )
     assert code == 0
     reports = list(state.glob("diagnostics-*.txt"))
     assert len(reports) == 1
     report = reports[0]
     assert report.parent == state
+    assert list(settings_dir.glob("diagnostics-*.txt")) == []
     content = report.read_text(encoding="utf-8")
     assert "token" in content
     assert secret not in content
@@ -384,7 +395,7 @@ def test_export_report_writes_redacted_file_under_state_dir(
     assert run_kwargs["env"] is os.environ
     assert run_kwargs["net_probe"] is probe
     assert run_kwargs["battery_reader"] is battery_reader
-    assert Path(run_kwargs["settings_path"]) == state / "settings.json"
+    assert Path(run_kwargs["settings_path"]) == settings_file
     assert run_kwargs["settings_source"] == "defaults"
     assert Path(run_kwargs["state_dir"]) == state
     assert Path(run_kwargs["temp_dir"]) == state / "tmp"
@@ -427,6 +438,170 @@ def test_export_report_in_dry_run_leaves_no_file(tmp_path: Path, monkeypatch) ->
         key == "settings.status_read_only_action" and kind == "error"
         for key, kind, _params in records.statuses
     )
+
+
+def test_export_report_cancel_returns_none_without_writing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    rows = [("ok", "Python version", "3.12")]
+    write_calls: list[Any] = []
+    cancel_events: list[threading.Event] = []
+
+    class CancelJobBackend(ScriptedBackend):
+        def __init__(self, steps):
+            super().__init__(steps)
+            self.cancel_sent = False
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            if not self.steps:
+                job_alive = any(
+                    thread.name == "knulli-settings-job" and thread.is_alive()
+                    for thread in threading.enumerate()
+                )
+                if job_alive:
+                    if not self.cancel_sent:
+                        self.cancel_sent = True
+                        return ["south"]
+                    time.sleep(0.001)
+                    return []
+                return ["quit"]
+            return super().poll_events(timeout_ms)
+
+    def fake_run(cfg, translator, **kwargs):
+        cancel = kwargs["cancel"]
+        assert isinstance(cancel, threading.Event)
+        cancel_events.append(cancel)
+        assert cancel.wait(2.0) is True
+        return list(rows)
+
+    monkeypatch.setattr(diagnostics_module, "run_diagnostics", fake_run)
+    monkeypatch.setattr(
+        diagnostics_module,
+        "write_report",
+        lambda *args, **kwargs: write_calls.append(True),
+    )
+    actions = _settings_row_actions(11, "east")
+    backend = CancelJobBackend(actions)
+    records = _install_sdl(monkeypatch, backend)
+    code = main_module.main(_sdl_args(tmp_path), deps=_deps())
+    assert code == 0
+    assert cancel_events and cancel_events[0].is_set()
+    assert list(state.glob("diagnostics-*.txt")) == []
+    assert write_calls == []
+    assert any(
+        key == "settings.report_cancelled" and kind == "ok"
+        for key, kind, _params in records.statuses
+    )
+
+
+def test_battery_reader_none_or_error_hides_chip_without_redraw(
+    tmp_path: Path, monkeypatch
+) -> None:
+    wall = datetime(2026, 12, 22, 9, 5)
+    for case in ("none", "error"):
+        root = tmp_path / case
+        state = root / "state"
+        state.mkdir(parents=True)
+        (state / "settings.json").write_text(
+            json.dumps({"version": 1, "show_battery": True}),
+            encoding="utf-8",
+        )
+        battery_calls: list[Any] = []
+
+        def battery_reader(case: str = case) -> Any:
+            battery_calls.append(True)
+            if case == "error":
+                raise RuntimeError("battery unavailable")
+            return None
+
+        now = [0.0]
+        steps = [
+            (None, 0.0, wall),
+            (None, 30.0, wall),
+            ("quit", 30.0, wall),
+        ]
+        backend = ScriptedBackend(steps, now=now)
+        with monkeypatch.context() as patch:
+            records = _install_sdl(patch, backend)
+            deps = _deps(
+                battery_reader=battery_reader,
+                wall_clock=lambda: wall,
+                clock=lambda: now[0],
+            )
+            code = main_module.main(_sdl_args(root), deps=deps)
+        assert code == 0
+        ui = records.instances[0]
+        assert ui.show_battery is True
+        assert ui.battery is None
+        assert battery_calls == [True, True]
+        assert records.battery_sets == [None, None]
+        assert all(not after for _before, after in records.battery_dirty)
+
+
+def test_run_app_settings_wiring_tolerates_ui_without_tick_callback_or_chip_setters(
+    tmp_path: Path,
+) -> None:
+    class NoTickUI:
+        settings_open = False
+
+        def __init__(self) -> None:
+            self.transcripts: list[str] = []
+
+        def print_transcript(self, text: Any) -> None:
+            self.transcripts.append(str(text))
+
+        def run_prompt(self) -> None:
+            return None
+
+    class TickWithoutChipSettersUI:
+        settings_open = False
+        show_battery = True
+        show_clock = True
+
+        def __init__(self) -> None:
+            self.transcripts: list[str] = []
+            self.tick_callback: Any = None
+            self.ticks: list[float] = []
+
+        def print_transcript(self, text: Any) -> None:
+            self.transcripts.append(str(text))
+
+        def set_tick_callback(self, callback: Any) -> None:
+            self.tick_callback = callback
+
+        def run_prompt(self) -> None:
+            assert callable(self.tick_callback)
+            for current in (0.0, 30.0):
+                self.ticks.append(current)
+                self.tick_callback(current)
+            return None
+
+    wall = datetime(2026, 12, 22, 9, 5)
+    battery_calls: list[Any] = []
+
+    def battery_reader() -> BatteryStatus:
+        battery_calls.append(True)
+        return BatteryStatus(66, True, "Charging")
+
+    fixtures = (
+        ("no_tick", NoTickUI()),
+        ("tick_no_chip_setters", TickWithoutChipSettersUI()),
+    )
+    for name, ui_obj in fixtures:
+        code = main_module.main(
+            _sdl_args(tmp_path / name, "--dry-run"),
+            deps=_deps(
+                ui=ui_obj,
+                battery_reader=battery_reader,
+                wall_clock=lambda: wall,
+            ),
+        )
+        assert code == 0
+        if isinstance(ui_obj, TickWithoutChipSettersUI):
+            assert ui_obj.ticks == [0.0, 30.0]
+    assert battery_calls == [True, True]
 
 
 def test_input_log_configures_state_file_when_enabled(tmp_path: Path, monkeypatch) -> None:

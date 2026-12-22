@@ -1828,13 +1828,15 @@ def run_app(
             ) -> list[tuple[str, str, str]]:
                 return _diagnostics_rows(cancel)
 
-            def _report_writer(cancel: Any) -> Path:
+            def _report_writer(cancel: Any) -> Path | None:
                 if dry_run or settings_bundle.read_only:
                     raise SettingsReadOnlyError(
                         "export_report is not available in read-only mode"
                     )
                 cfg_now = cfg_ref["cfg"]
                 rows = _diagnostics_rows(cancel)
+                if cancel.is_set():
+                    return None
                 stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
                 secret_values = (
                     [resolution.key.reveal()]
@@ -1842,7 +1844,7 @@ def run_app(
                     else []
                 )
                 return diagnostics_module.write_report(
-                    settings_bundle.path.parent / f"diagnostics-{stamp}.txt",
+                    cfg_now.paths.state_dir / f"diagnostics-{stamp}.txt",
                     cfg_now,
                     translator,
                     rows,
@@ -2062,7 +2064,7 @@ def run_app(
             if input_log_enabled:
                 input_log_target: Path | None = None
                 if not dry_run:
-                    state_dir_path = Path(cfg.paths.state_dir)
+                    state_dir_path = Path(cfg_ref["cfg"].paths.state_dir)
                     try:
                         if state_dir_path.is_dir():
                             input_log_target = state_dir_path / "input.log"
