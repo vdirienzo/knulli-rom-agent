@@ -478,6 +478,77 @@
     "confirm_restore": "Rétablir les réglages par défaut ?",
     "confirm_cancel": "Annuler",
     "confirm_ok": "Confirmer",
-    "done_restore": "Réglages par défaut rétablis."
+    "done_restore": "Réglages par défaut rétablis.",
+    "show_battery": "Afficher la batterie",
+    "show_clock": "Afficher l’horloge",
+    "idle_timeout": "Sortie en cas d’inactivité",
+    "idle_never": "Jamais",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Lancer les diagnostics",
+    "export_report": "Exporter le rapport",
+    "clear_history": "Effacer l’historique",
+    "clear_lexicon": "Effacer les mots appris",
+    "discard_partials": "Effacer les fichiers partiels",
+    "confirm_clear_history": "Effacer l’historique des téléchargements ?",
+    "confirm_clear_lexicon": "Effacer les mots appris ?",
+    "confirm_discard": "Supprimer tous les téléchargements partiels ?",
+    "done_clear_history": "Historique des téléchargements effacé.",
+    "done_clear_lexicon": "Mots appris effacés.",
+    "done_discard": "Téléchargements partiels supprimés.",
+    "done_report": "Rapport enregistré : {file}",
+    "error_report": "Impossible d’écrire le rapport.",
+    "diagnostics_running": "Diagnostics en cours…"
+  },
+  "idle": {
+    "warning": "Sortie dans {seconds} s. Appuyez sur n’importe quel bouton pour rester."
+  },
+  "diagnostics": {
+    "title": "Diagnostic",
+    "status": {
+      "ok": "OK",
+      "warn": "Avertissement",
+      "fail": "Échec"
+    },
+    "check": {
+      "python": "Version de Python",
+      "state_dir": "Répertoire d’état",
+      "roms_root": "Répertoire des ROM",
+      "temp_dir": "Répertoire temporaire",
+      "space": "Espace libre",
+      "network": "Internet Archive",
+      "llm_host": "Hôte de l’API du modèle",
+      "api_key": "Clé API",
+      "tools": "Outils externes",
+      "dicts": "Dictionnaires de fréquences",
+      "locale": "Langue",
+      "battery": "Batterie",
+      "partials": "Téléchargements partiels",
+      "settings": "Fichier de réglages",
+      "theme": "Contraste du thème"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "introuvable",
+      "will_create": "sera créé au démarrage",
+      "not_writable": "non accessible en écriture",
+      "reachable": "joignable",
+      "unreachable": "injoignable",
+      "present": "présent",
+      "absent": "non présent",
+      "from_env": "depuis {source}",
+      "from_file": "depuis {source}",
+      "missing_key": "non configurée",
+      "free": "{free} libres sur {total} ({percent})",
+      "below_reserve": "{free} libres ; la réserve est {reserve}",
+      "partials": "{count} fichiers partiels, {size}",
+      "none": "aucun",
+      "language": "{language} ({source})",
+      "battery": "{percent} % {status}",
+      "battery_unknown": "non disponible",
+      "settings_default": "valeurs par défaut",
+      "settings_file": "fichier de réglages",
+      "contrast": "{passed} paires conformes sur {total}"
+    },
+    "cancelled": "Diagnostics annulés."
   }
 }

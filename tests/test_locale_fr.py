@@ -55,6 +55,12 @@ def test_french_spot_values() -> None:
     assert fr["settings.language"] == "Langue"
     assert fr["settings.language_auto"] == "Auto"
     assert fr["settings.large_file_value"] == "{size} Mo"
+    assert fr["settings.show_battery"] == "Afficher la batterie"
+    assert fr["settings.idle_timeout"] == "Sortie en cas d\u2019inactivit\u00e9"
+    assert fr["idle.warning"] == (
+        "Sortie dans {seconds} s. Appuyez sur n\u2019importe quel bouton pour rester."
+    )
+    assert fr["diagnostics.title"] == "Diagnostic"
     assert fr["units.b"] == "o"
     assert fr["units.kib"] == "Kio"
     assert fr["units.mib"] == "Mio"
