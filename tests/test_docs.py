@@ -259,8 +259,41 @@ def test_readme_covers_install_config_and_security_contracts() -> None:
         "agent.log",
         "device_smoke.sh",
         "knulli-rom-agent.png",
+        "settings.json",
+        "--no-settings",
+        "--preview",
+        "KNULLI_ROM_AGENT_SETTINGS",
+        "cyberpunk",
+        "game_boy",
     ):
         assert token in text, f"README.md: missing {token}"
+
+
+def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -> None:
+    section = _section(_read(README), "## Settings menu")
+    for action in ("Search", "History", "Exit", "Settings"):
+        assert action in section, action
+    for row in (
+        "Language",
+        "Theme",
+        "Results per search",
+        "Preferred region",
+        "Autocomplete",
+        "DAT verification",
+        "Large file warning",
+        "Restore defaults",
+    ):
+        assert row in section, row
+    for control in ("D-pad", "Left/Right", "East (A)", "South (B)", "L1/R1"):
+        assert control in section, control
+    chain = re.search(
+        r"defaults\s*<\s*`?config\.yaml`?\s*<\s*`?settings\.json`?\s*<\s*CLI flags",
+        section,
+    )
+    assert chain is not None, "precedence chain missing"
+    assert "--dry-run" in section
+    assert "--no-settings" in section
+    assert "read-only" in section.lower()
 
 
 def test_icon_source_exists_and_installer_uses_it() -> None:
