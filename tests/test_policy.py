@@ -26,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EXCLUDED_DIRS = frozenset(
     {
         ".git",
+        ".superpowers",
         "vendor",
         "__pycache__",
         ".pytest_cache",
