@@ -68,6 +68,67 @@ console apps feel like one suite; and stop losing long downloads.
 | Resume | One stream, stable `.part` name, sidecar metadata, strong `ETag` with `If-Range`, keep on cancel, explicit discard | RFC 9110 |
 | Accents layer | 26 glyphs at 7 columns | Measured: 4 columns overflow above 16 glyphs |
 
+## 3.1 Answers to the builder check
+
+A fresh reviewer read this document against the code and asked twelve questions.
+None needs the product owner; the answers below are decisions.
+
+1. **Font rebuild.** The toolchain that produced `data/ui_font.bin` is unknown, so
+   a byte-identical full rebuild cannot be guaranteed. `tools/gen_font.py`
+   therefore **appends**: it parses the existing `KRF2` container, copies every
+   stored glyph record unchanged, rasterizes only the new codepoints and writes
+   the container again. It calibrates its rasterization by re-rasterizing a
+   sample of existing glyphs and reports how many match; a mismatch is a warning,
+   not a failure. The test asserts that every pre-existing glyph is byte-identical
+   after the append and that the new glyphs exist at the five sizes.
+2. **Flags and the menu in one session.** A flag is a one-run override: it sets
+   the effective value and is never written. A row shows the effective value.
+   Changing a row that a flag fixes applies the change for the session and
+   persists it; the next run with the same flag shows the flag value again. The
+   controller keeps `file_cfg` (config.yaml only) and `cli_overrides` separately:
+   the effective configuration is
+   `apply_overrides(apply_settings(file_cfg, settings), cli_overrides)`, and
+   restore defaults empties `settings` and re-applies that formula.
+3. **Accents layer.** One fixed pan-European layer of 26 glyphs, `á` included:
+   `á à â ä ã ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü ß œ`. It does not depend on the
+   interface language.
+4. **Read-only modes** (`--dry-run`, `--no-settings`). The store never writes. The
+   menu opens, values change in memory, and the status line shows
+   `settings.status_read_only`. The actions that write (export report, clear
+   history, clear learned words, discard partials, restore defaults) are refused
+   with `settings.status_read_only_action`. `--preview` reads the settings file
+   like a normal run and writes nothing.
+5. **Discard partial downloads.** A sixteenth settings row, the last action before
+   restore defaults; `ACTION_KEYS` has six entries.
+6. **Failures and partials.** A download that ends on a transient error (network,
+   timeout, 408/429/5xx after the last attempt) or on a full disk keeps its
+   `.part` and `.meta` for a later attempt. A download that ends on an integrity
+   or terminal error (checksum mismatch after the one restart, size mismatch,
+   401/403/404/410, incoherent 416, failed magic check, blocked host) deletes
+   them. The free-space check subtracts the bytes already on disk.
+7. **Download again.** It re-runs the normal pipeline from the stored
+   `source_url`: metadata fetch and validation, `prepare_download`, the usual
+   confirmation with its collision handling, then `execute_download`. The stored
+   `md5`, when present, is an expected hash. A URL that is no longer allowed or
+   valid shows `history.error_redownload`.
+8. **Idle exit and modals.** The timer runs in the prompt loop and in every modal
+   loop; it pauses while busy and during the startup splash. The warning banner
+   is drawn over any screen. The terminal UI has no idle exit.
+9. **`--check` and diagnostics.** `--check` is unchanged and stays config-only; it
+   does not read `settings.json`. The diagnostics panel rows are exactly the
+   `diagnostics.check.*` keys of Appendix A. `resolve_initial_language` keeps its
+   `(language, fixed)` tuple so the `--check` output does not change.
+10. **Lexicon and dictionaries.** M2 ships none for the new languages; the
+    predictor degrades to no suggestions with a warning. The policy allowance
+    covers `i18n/*.json` only.
+11. **Per-row reset.** The menu has no per-row reset; only restore defaults clears
+    overrides. A row whose effective value is outside its choices shows that value
+    and offers it as the first choice.
+12. **Input log.** `KNULLI_ROM_AGENT_INPUT_LOG=1` appends one line per raw SDL
+    event and per resolved action to `<state_dir>/input.log` (stderr when the state
+    directory is unavailable). Typed characters are logged as `char`, never as
+    text. It ships with M3.
+
 ## 4. Architecture
 
 New modules:
@@ -159,13 +220,23 @@ class SettingsController:
     ROW_KEYS = ("language", "theme", "max_results", "region", "predictor", "dats",
                 "large_file_mb", "show_battery", "show_clock", "idle_timeout")
     ACTION_KEYS = ("diagnostics", "export_report", "clear_history",
-                   "clear_lexicon", "restore_defaults")
+                   "clear_lexicon", "discard_partials", "restore_defaults")
 
+    def __init__(self, *, file_cfg, cli_overrides, settings, settings_path,
+                 read_only, translator, ui, cfg_sink, predictor_factory=None,
+                 dat_store=None, state_store=None, diagnostics_runner=None): ...
+
+    def rows(self) -> list[tuple[str, str]]        # (key, kind) of the rows this build offers
     def get(self, key: str) -> Any                 # effective value
     def choices(self, key: str) -> list[tuple[Any, str]]
     def set(self, key: str, value: Any) -> None    # apply live, then persist
     def perform(self, action: str) -> None         # runs or schedules the action
 ```
+
+`kind` is one of `choice`, `stepper`, `toggle`, `action`. A build offers only
+the rows whose effects exist: M1 offers the seven value rows from `language` to
+`large_file_mb` plus `restore_defaults`. `cfg_sink(new_cfg)` replaces the
+configuration in every holder.
 
 - `set` applies the live effect first, then saves. On `SettingsError` the value
   stays applied in memory and the error is re-raised so the screen shows it; the
@@ -174,7 +245,7 @@ class SettingsController:
 
 | Key | Effect |
 |---|---|
-| `language` | `auto` re-resolves from the environment; a tag calls `translator.set_language`, updates the predictor language and the keyboard accents |
+| `language` | `auto` re-resolves from the environment; a tag calls `translator.set_language` and updates the predictor language |
 | `theme` | `ui.set_theme(name)` |
 | `max_results`, `region`, `large_file_mb` | new `AppConfig` through `replace`, pushed to every holder of `cfg` |
 | `predictor` | on: build a `Predictor` through the app's factory and call `ui.set_predictor`; off: `ui.set_predictor(None)` |
@@ -199,9 +270,10 @@ With `settings_controller is None` the home screen keeps three actions.
 
 ## 5. Settings screen (canvas)
 
-- **Entry**: a fourth home action, `canvas.home.settings`, placed between
-  History and Exit. Labels stay at 12 characters or fewer so that four buttons
-  (147 px each, 123 px of text) never truncate.
+- **Entry**: a fourth home action, `canvas.home.settings`, placed after Exit so
+  that every existing input sequence keeps its meaning: reaching Exit takes the
+  same presses as before. Labels stay at 12 characters or fewer so that four
+  buttons (147 px each, 123 px of text) never truncate.
 - **Panel**: `x=14, y=78, w=612, h=344`, title `settings.title` in bold, a
   divider under it, a status line at the bottom.
 - **Rows**: 36 px high, eight visible, the window follows the focus, a scrollbar
@@ -213,7 +285,7 @@ With `settings_controller is None` the home screen keeps three actions.
 - **Rows** (in order): language, theme, results per search, preferred region,
   autocomplete, DAT verification, large file warning, show battery, show clock,
   idle exit, run diagnostics, export report, clear download history, clear
-  learned words, restore defaults.
+  learned words, discard partial downloads, restore defaults.
 - **Values**: language shows `settings.language_auto` or the endonym; theme shows
   the theme label; results show the number; region shows the canonical name;
   large file shows a localized size; idle shows `settings.idle_never` or
@@ -279,13 +351,13 @@ With `settings_controller is None` the home screen keeps three actions.
   `SUPPORTED_LANGUAGES`.
 - `agent.py`: the system prompt no longer names two languages.
 - `core/app.py`: the automatic-switch call is removed.
-- Font: `tools/gen_font.py` rebuilds `data/ui_font.bin` from JetBrains Mono,
-  keeping every existing glyph byte-identical and adding U+2018, U+2019, U+201A,
-  U+201C, U+201D, U+201E, U+2039, U+203A and U+1E9E. The generator fails if a
-  re-rasterized existing glyph differs from the stored one. `data/ui_font.OFL.txt`
-  carries the license. U+202F is not added.
-- Accents layer: `à â ä ã ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü ß œ` at seven
-  columns per row.
+- Font: `tools/gen_font.py` appends to `data/ui_font.bin` (section 3.1, item 1):
+  every stored glyph record is copied unchanged and U+2018, U+2019, U+201A,
+  U+201C, U+201D, U+201E, U+2039, U+203A and U+1E9E are rasterized from JetBrains
+  Mono and added at the five sizes. `data/ui_font.OFL.txt` carries the license.
+  U+202F is not added.
+- Accents layer: one fixed set of 26 glyphs at seven columns per row:
+  `á à â ä ã ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü ß œ`.
 
 ## 8. Header chips
 
@@ -360,8 +432,8 @@ With `settings_controller is None` the home screen keeps three actions.
   `test_download.py`, `test_policy.py`, `test_docs.py`, `test_install.py`.
 - Layout budgets: every settings label, value and hint is measured in the six
   languages; the home action label is asserted to fit 123 px.
-- `tests/test_policy.py`: `i18n/*.json` and `data/lexicon/*` are allowed to hold
-  non-English text; `tools/gen_font.py` may import `PIL`.
+- `tests/test_policy.py`: every `i18n/*.json` catalog is allowed to hold non-English
+  text; `tools/gen_font.py` may import `PIL`.
 - The full suite runs on Python 3.10, 3.12 and 3.14.
 
 ## 15. Documentation
@@ -409,6 +481,8 @@ settings.off                    OFF
 settings.status_saved           Saved
 settings.status_save_error      Could not save the settings.
 settings.status_error           The action could not be completed.
+settings.status_read_only      Read-only mode: changes are not saved.
+settings.status_read_only_action This action is not available in read-only mode.
 settings.confirm_title          Confirm
 settings.confirm_clear_history  Clear the download history?
 settings.confirm_clear_lexicon  Clear the learned words?
