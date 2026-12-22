@@ -1,0 +1,479 @@
+{
+  "app": {
+    "name": "KnulliROM-Agent",
+    "prompt": "> ",
+    "ready": "Bereit.",
+    "goodbye": "Auf Wiedersehen."
+  },
+  "errors": {
+    "rich_missing": "Das Paket „rich“ ist nicht verfügbar. scripts/bootstrap.sh ausführen oder die Abhängigkeiten installieren.",
+    "termios": "Das Terminal konnte nicht konfiguriert werden: {message}.",
+    "instance_lock_busy": "Eine andere Instanz läuft bereits. Das andere Fenster schließen und erneut versuchen.",
+    "instance_lock_failed": "Das Statusverzeichnis konnte nicht vorbereitet werden: {path}.",
+    "worker_stuck": "Der laufende Vorgang wurde nicht rechtzeitig beendet. Die App schließen und erneut versuchen.",
+    "internal": "Ein interner Fehler ist aufgetreten.",
+    "protocol": "Der Assistent hat eine ungültige Antwort geliefert. Antwort erfolgt lokal.",
+    "config": "Konfigurationsfehler: {message}.",
+    "config_at": "{source}:{line}:{column}: {key}: {message}.",
+    "config_missing": "Konfigurationsdatei nicht gefunden: {path}.",
+    "config_read": "Konfigurationsdatei kann nicht gelesen werden: {path}.",
+    "tool": {
+      "invalid_arguments": "Ungültige Argumente.",
+      "candidate_not_found": "Kandidat nicht gefunden.",
+      "url_not_from_user": "Die URL wurde nicht vom Benutzer angegeben.",
+      "url_not_allowed": "Der Host der URL ist nicht zulässig.",
+      "unknown_system": "Unbekanntes System.",
+      "confirmation_required": "Bestätigung erforderlich.",
+      "confirmation_cancelled": "Die Bestätigung wurde abgebrochen.",
+      "not_available": "Der angeforderte Eintrag ist nicht verfügbar.",
+      "invalid_file_token": "Das Datei-Token ist ungültig oder abgelaufen.",
+      "insufficient_space": "Nicht genügend freier Speicher.",
+      "unsupported_archive": "Nicht unterstütztes Archivformat.",
+      "download_failed": "Download fehlgeschlagen.",
+      "cancelled": "Vorgang abgebrochen.",
+      "internal_error": "Interner Fehler.",
+      "network_error": "Netzwerkfehler.",
+      "checksum_mismatch": "Prüfsumme stimmt nicht überein.",
+      "timeout": "Zeitüberschreitung beim Vorgang."
+    }
+  },
+  "local_mode": {
+    "no_key": "Kein API-Schlüssel gefunden. Fortfahren im lokalen Modus.",
+    "failure": "Der Assistent ist nicht verfügbar. Es wird lokal geantwortet.",
+    "notice": "Läuft im lokalen Modus ohne Assistenten.",
+    "fallback": "Weiter mit lokalen Befehlen."
+  },
+  "key_warnings": {
+    "env": "API-Schlüssel aus der Umgebungsvariable {env_var} geladen.",
+    "dotenv": "API-Schlüssel aus {source} geladen. Umgebungsvariable {env_var} bevorzugen.",
+    "config": "API-Schlüssel aus {source} geladen. Umgebungsvariable {env_var} bevorzugen.",
+    "permissions": "Die Datei {source} ist für Gruppe oder andere lesbar. exFAT und SMB-Freigaben setzen keine Unix-Berechtigungen durch; Umgebungsvariable {env_var} bevorzugen."
+  },
+  "commands": {
+    "unknown": "Unbekannter Befehl. /help ausprobieren.",
+    "nothing_to_cancel": "Nichts abzubrechen.",
+    "cancelling": "Abbruch...",
+    "session_cleared": "Sitzung geleert.",
+    "slash_hint": "/ eingeben, um Befehle aufzulisten. /help zeigt die Hilfe und /exit beendet die App.",
+    "prefix_hint": "/ für Befehle eingeben.",
+    "argument_usage": "Nutzung: {usage}.",
+    "help": {
+      "label": "Hilfe",
+      "usage": "/help (Hilfe)"
+    },
+    "systems": {
+      "label": "Systeme",
+      "usage": "/systems (Systeme)"
+    },
+    "history": {
+      "label": "Verlauf",
+      "usage": "/history (Verlauf)"
+    },
+    "cancel": {
+      "label": "Abbrechen",
+      "usage": "/cancel (Abbrechen)"
+    },
+    "clear": {
+      "label": "Leeren",
+      "usage": "/clear (Leeren)"
+    },
+    "language": {
+      "label": "Sprache",
+      "usage": "/language en|es|fr|de|it|pt-BR|auto (Sprache)"
+    },
+    "space": {
+      "label": "Speicherplatz",
+      "usage": "/space (Speicherplatz)"
+    },
+    "exit": {
+      "label": "Beenden",
+      "usage": "/exit, /quit (Beenden)"
+    }
+  },
+  "languages": {
+    "en": "Englisch",
+    "es": "Spanisch"
+  },
+  "language": {
+    "current": "Schnittstellensprache: {language}.",
+    "usage": "Nutzung: /language en|es|fr|de|it|pt-BR|auto.",
+    "changed": "Schnittstellensprache auf {language} geändert.",
+    "auto": "Schnittstellensprache auf {language} gesetzt.",
+    "auto_enabled": "Automatische Spracherkennung aktiviert.",
+    "fixed": "Die Schnittstellensprache ist für diese Sitzung festgelegt.",
+    "auto_unavailable": "Automatische Sprache ist in der Konfiguration nicht aktiviert.",
+    "unknown": "Unbekannte Sprache: {language}. en, es, fr, de, it, pt-BR oder auto verwenden."
+  },
+  "help": {
+    "title": "Hilfe",
+    "body": "Hilfe: / eingeben, um Befehle aufzulisten; Aliasse funktionieren in jeder Schnittstellensprache. /help zeigt diese Hilfe, /systems die Systeme, /history den Verlauf, /space den Speicherplatz, /language en|es|fr|de|it|pt-BR|auto wählt die Schnittstellensprache (English, Español, Français, Deutsch, Italiano oder Português (Brasil)), /clear leert die Sitzung, /cancel bricht ab und /exit beendet. Start mit leerer Zeile öffnet die Bildschirmtastatur; D-pad bewegt, Start wählt; Select wechselt die Ebene; Ost (A) löscht; Nord (X) fügt ein Leerzeichen ein; Esc schließt. In der Bestätigung bestätigt Start, Esc oder Select bricht ab. Der Agent antwortet in der Sprache der letzten natürlichen Nachricht.",
+    "header_commands": "Befehle",
+    "header_keys": "Tasten",
+    "header_notes": "Hinweise",
+    "aliases": "Aliasse",
+    "usage": "Nutzung",
+    "state_line": "{state}: {keys}",
+    "command_line": "{name} {aliases} - {label} ({usage})",
+    "states": {
+      "normal": "Eingabe",
+      "editing": "Bearbeitung",
+      "selection": "Auswahl",
+      "confirmation": "Bestätigung",
+      "keyboard": "Tastatur",
+      "busy": "Beschäftigt"
+    },
+    "open_keyboard": "Start mit leerer Zeile öffnet die Bildschirmtastatur; D-pad bewegt und Start wählt.",
+    "keys_note": "Tasten hängen vom aktuellen Zustand ab:",
+    "notes": {
+      "commands": "/ öffnet die Befehlsliste; Aliasse funktionieren in jeder Schnittstellensprache.",
+      "usage": "/help zeigt diese Hilfe, /clear leert die Sitzung und /exit beendet die App.",
+      "search": "Ein Spiel nach Titel, System oder Region suchen; direkten Link einfügen, falls vorhanden.",
+      "response": "Der Agent antwortet in der Sprache der letzten natürlichen Nachricht, unabhängig von der Schnittstellensprache.",
+      "keyboard": "Mit D-pad und Start wählen; Select wechselt die Ebene; Esc schließt die Tastatur.",
+      "selection": "Eine Option mit den Pfeilen, einer Nummer, einer Region oder einem Größenwort wählen.",
+      "cancel": "Den laufenden Vorgang mit Ost (A), Select, Esc oder Ctrl+C abbrechen.",
+      "download": "Nur Inhalte herunterladen, für die das Recht zur Nutzung besteht.",
+      "storage": "Der Speicherplatz auf der Konsole ist begrenzt; vor dem Herunterladen /space prüfen.",
+      "language": "/language ändert die Schnittstelle, ohne die Antwortsprache des Agenten zu ändern.",
+      "clear": "/clear leert die Sitzung; Downloadverlauf und gelerntes Lexikon bleiben erhalten.",
+      "exit": "Zum Beenden /exit oder die Registerkarte Beenden der Bildschirmtastatur (App beenden) verwenden; dadurch wird die App geschlossen und das Terminal wiederhergestellt.",
+      "confirm": "Jeder Download erfordert eine ausdrückliche Bestätigung; das Modell kann nicht für den Benutzer bestätigen.",
+      "maintenance": "Befehle laufen lokal ohne Modell oder Netzwerk."
+    }
+  },
+  "hints": {
+    "normal": "Start: Tastatur  Select: Vorschlag  D-pad: Optionen",
+    "editing": "Start: senden  Select: übernehmen  Esc: leeren",
+    "selection": "D-pad: wählen  Start: bestätigen  Esc: zurück",
+    "confirmation": "D-pad: wählen  Start: bestätigen  Esc/Select: abbrechen",
+    "busy": "Ost (A) oder Select: abbrechen",
+    "keyboard": "D-pad: bewegen  Start: wählen  Select: Ebene  Ost (A): löschen  Nord (X): Leerzeichen  Esc: schließen",
+    "compact": "Start: wählen  Select: abbrechen",
+    "compact_normal": "Start: Tastatur  Select: übernehmen",
+    "compact_editing": "Start: senden  Select: übernehmen",
+    "compact_confirmation": "Start: bestätigen  Select: abbrechen",
+    "compact_keyboard": "D-pad: bewegen Start: wählen Select: Ebene",
+    "use_exit": "/exit beendet die App.",
+    "settings_move": "Bewegen",
+    "settings_change": "Ändern",
+    "settings_select": "Wählen",
+    "settings_back": "Zurück",
+    "settings_page": "Seite"
+  },
+  "systems": {
+    "title": "Systeme",
+    "empty": "Keine Systeme verfügbar.",
+    "header_name": "Spielsystem",
+    "header_folder": "Ordner",
+    "header_bios": "BIOS",
+    "bios_yes": "Erforderlich",
+    "bios_no": "Nicht erforderlich",
+    "row": "{name} | {folder} | {bios}"
+  },
+  "history": {
+    "title": "Downloadverlauf",
+    "empty": "Keine Downloads im Verlauf.",
+    "header_date": "Datum",
+    "header_system": "Spielsystem",
+    "header_title": "Titel",
+    "header_size": "Größe",
+    "header_path": "Pfad",
+    "size_unknown": "Unbekannt",
+    "entry": "{title} | {system} | {size} | {date} | {path}"
+  },
+  "space": {
+    "title": "Speicherplatz",
+    "header_label": "Ort",
+    "header_path": "Pfad",
+    "header_free": "Frei",
+    "header_required": "Erforderlich",
+    "header_missing": "Fehlend",
+    "header_ok": "Status",
+    "resolved_ancestor": "Aufgelöster Pfad: {path}",
+    "configured_path": "Konfigurierter Pfad: {path}",
+    "ok": "Genügend Speicher für die Reserve.",
+    "insufficient": "Nicht genügend freier Speicher: {missing} fehlen.",
+    "summary": "Frei: {free}. Erforderlich: {required}. Reserve: {reserve}.",
+    "error": "Speicherplatz konnte nicht geprüft werden.",
+    "empty": "Keine Pfade zu prüfen.",
+    "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
+    "status_ok": "OK",
+    "status_insufficient": "Speicherplatz fehlt"
+  },
+  "selection": {
+    "title": "Kandidaten",
+    "group_header": "{system} ({count})",
+    "prompt": "Eine Option per Nummer, Name, Region oder mit den Pfeilen wählen.",
+    "candidate_selected": "Gewählte Option: {title}",
+    "invalid": "Ungültige Option. Gültige Nummer wählen oder direkten Link einfügen.",
+    "empty": "Keine Kandidaten zur Auswahl.",
+    "help": "D-pad: wählen  Start: bestätigen  Esc: zurück",
+    "number": "Option Nr. {index}",
+    "headers": {
+      "index": "#",
+      "title": "Titel",
+      "region": "Spielregion",
+      "size": "Größe",
+      "source": "Quelle"
+    },
+    "page_indicator": "{pos}/{total}"
+  },
+  "confirm": {
+    "title": "Aktion bestätigen",
+    "prompt": "Diese Aktion bestätigen?",
+    "confirm": "Bestätigen",
+    "cancel": "Abbrechen",
+    "help": "Pfeile: bewegen  Start: bestätigen  Select/Esc: abbrechen",
+    "invalid": "Ein Bestätigungswort oder ein Abbruchwort eingeben.",
+    "local_title": "Lokale Datei speichern",
+    "kind_download": "Herunterladen",
+    "kind_local_file": "Lokale Datei speichern",
+    "no_warnings": "Keine",
+    "labels": {
+      "title": "Titel",
+      "filename": "Datei",
+      "system": "Spielsystem",
+      "region": "Spielregion",
+      "size": "Größe",
+      "source": "Quelle",
+      "destination": "Ziel",
+      "free_space": "Freier Speicher",
+      "remaining": "Verbleibender Speicher",
+      "warnings": "Warnungen"
+    }
+  },
+  "warnings": {
+    "large_file": "Die Datei ist groß ({size}; Limit {limit}).",
+    "bios_missing": "Fehlende BIOS-Dateien für {system}: {files}.",
+    "bundle": "Dies sieht nach einem Paket oder einer Sammlung aus, nicht nach einem einzelnen Spiel.",
+    "unknown_extension": "Unbekannte Erweiterung für dieses System: {extension}.",
+    "collision": "Eine Datei namens {filename} existiert bereits in {path}; ein neuer Name wird verwendet oder das Ersetzen bestätigt.",
+    "m3u_collision": "Eine Wiedergabeliste existiert bereits: {path}.",
+    "disk_usage": "Die Speicherplatznutzung liegt über 90 % ({percent}).",
+    "unknown_extension_confirm": "Die Datei {filename} hat eine unbekannte Erweiterung; zum Fortfahren bestätigen.",
+    "replace_existing": "Eine vorhandene Datei {filename} wird ersetzt.",
+    "region_not_found": "Keine Kandidaten entsprechen der gewünschten Region {region}; alle Ergebnisse werden angezeigt.",
+    "size_unknown": "Die Dateigröße ist unbekannt.",
+    "installed": "Bereits in der Bibliothek: {filename}"
+  },
+  "keyboard": {
+    "title": "Tastatur",
+    "enter": "Enter",
+    "space": "Leerzeichen",
+    "layers": {
+      "letters": "Buchstaben",
+      "accents": "Akzente",
+      "symbols": "Symbole",
+      "commands": "Befehle",
+      "close": "Beenden"
+    },
+    "close": "Tastatur schließen",
+    "quit": "App beenden",
+    "cancel": "Abbrechen",
+    "recent_none": "Keine letzten Downloads",
+    "recent_header": "Letzte Downloads",
+    "commands_header": "Befehle",
+    "help": "D-pad: bewegen  Start: wählen  Select: Ebene  Ost (A): löschen  Nord (X): Leerzeichen  Esc: schließen",
+    "layer_indicator": "{current}/{total}",
+    "page_indicator": "{pos}/{total}",
+    "empty": "Keine Einträge"
+  },
+  "startup": {
+    "title": "KnulliROM-Agent wird gestartet",
+    "subtitle": "ROM-Finder und Gamepad-Steuerung werden vorbereitet",
+    "hint": "Die Konsole lädt; einen Moment bitte.",
+    "stage": {
+      "ui": "Oberfläche wird geöffnet...",
+      "data": "Systeme und Konfiguration werden geladen...",
+      "files": "Ordner werden geprüft und temporäre Dateien bereinigt...",
+      "tools": "Such- und Download-Werkzeuge werden vorbereitet...",
+      "network": "Internetverbindung wird geprüft...",
+      "ready": "Bereit"
+    },
+    "offline_title": "Keine Internetverbindung",
+    "offline_body": "Beim Start der App wurde keine Internetverbindung erkannt.",
+    "offline_detail": "Ohne Verbindung kann die App keine ROMs suchen oder herunterladen.",
+    "offline_hint": "Konsole mit WLAN verbinden und erneut versuchen; falls weiterhin kein Netz besteht, die App neu öffnen.",
+    "offline_short": "Keine Internetverbindung: Suchen und Downloads schlagen fehl, bis die Konsole online ist."
+  },
+  "busy": {
+    "thinking": "Modell wird aufgerufen...",
+    "searching": "Suche läuft...",
+    "downloading": "Download läuft...",
+    "extracting": "Entpacken...",
+    "cancelling": "Abbruch...",
+    "working": "In Arbeit...",
+    "cancel_help": "Ost (A) oder Select: abbrechen"
+  },
+  "progress": {
+    "percent": "{percent}",
+    "download": "{percent} · {downloaded}/{total} · {speed} · {eta}",
+    "indeterminate": "{activity}",
+    "speed": "{speed}",
+    "eta_unknown": "--",
+    "eta_seconds": "{eta}"
+  },
+  "units": {
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB",
+    "tib": "TiB",
+    "mb": "MB"
+  },
+  "download": {
+    "starting": "Download wird gestartet...",
+    "success": "Gespeichert unter {path}.",
+    "success_files": {
+      "one": "{count} Datei unter {path} gespeichert.",
+      "other": "{count} Dateien unter {path} gespeichert."
+    },
+    "success_playlist": "Wiedergabeliste: {path}.",
+    "dry_run": "Probelauf: würde unter {path} gespeichert.",
+    "cancelled": "Download abgebrochen.",
+    "failed": "Download fehlgeschlagen: {error}.",
+    "failed_generic": "Download fehlgeschlagen.",
+    "insufficient_space": "Nicht genügend freier Speicher: {missing} fehlen.",
+    "checksum_failed": "Prüfsummenüberprüfung für {filename} fehlgeschlagen.",
+    "gamelist_notice": "Die Gamelist aktualisieren oder EmulationStation neu starten, um die Änderung zu sehen.",
+    "m3u_notice": "Wiedergabeliste erzeugt: {path}.",
+    "local_success": "Lokale Datei unter {path} gespeichert."
+  },
+  "local": {
+    "understood": "Verstanden: {title} ({system}). Suche läuft...",
+    "searching_title": "{title} ({system}) wird gesucht...",
+    "searching_all": "{title} wird auf allen Konsolen gesucht...",
+    "searching": "Suche läuft...",
+    "no_results": "Keine guten Ergebnisse gefunden. Ein direkter Link kann eingefügt werden.",
+    "unknown": "Das wurde nicht verstanden. Bitte umformulieren oder einen direkten Link einfügen.",
+    "ask_system": "Für welches System? Eine Option aus der Liste wählen.",
+    "choose_option": "Eine Option per Nummer, Name oder mit den Pfeilen wählen; auch ein direkter Link kann eingefügt werden.",
+    "source_missing": "Direkten Link zum Herunterladen einfügen.",
+    "select_hint": "Eine Option wählen.",
+    "confirm_hint": "Die Aktion bestätigen oder abbrechen.",
+    "search_hint": "Ein Spiel nach Titel, System oder Region suchen.",
+    "fallback": "Antwort erfolgt lokal.",
+    "mode_notice": "Lokaler Modus aktiv."
+  },
+  "bios": {
+    "warning": "Fehlende BIOS-Dateien für {system}: {files}. Fortfahren ist möglich, aber das Spiel startet möglicherweise nicht.",
+    "ok": "BIOS-Dateien für {system} gefunden.",
+    "not_required": "Kein BIOS für {system} erforderlich."
+  },
+  "m3u": {
+    "created": "Wiedergabeliste erstellt: {path}.",
+    "exists": "Wiedergabeliste existiert bereits: {path}."
+  },
+  "gamelist": {
+    "refresh_notice": "Die Gamelist aktualisieren oder EmulationStation neu starten, um das neue Spiel zu sehen."
+  },
+  "canvas": {
+    "tagline": "ROM-Assistent für KNULLI",
+    "disk": "Speicher {percent}",
+    "you": "Du",
+    "ready_title": "Welches Spiel wird gesucht?",
+    "ready_body": "Spieltitel eingeben und Start drücken. Standardmäßig auf allen Konsolen suchen oder Auto bzw. ein System wählen. Ein direkter Link kann ebenfalls eingefügt werden.",
+    "placeholder": "Spieltitel eingeben...",
+    "input_label": "Spieltitel",
+    "home": {
+      "system_label": "Spielsystem",
+      "system_all_consoles": "Alle Konsolen",
+      "system_auto": "Auto",
+      "system_auto_hint": "Auto (aus Titel erkennen)",
+      "system_title": "System wählen",
+      "system_all": "Alle Systeme durchsuchen...",
+      "system_group_arcade": "Arcade",
+      "system_group_consoles": "Konsolen",
+      "search": "Suchen",
+      "history": "Verlauf",
+      "exit": "Beenden",
+      "settings": "Optionen"
+    },
+    "selection": {
+      "subtitle": "Die Version zum Herunterladen wählen.",
+      "group_position": "{system} · {position} von {total}",
+      "index": "{pos} von {total}",
+      "folder": "Ordner"
+    },
+    "dat": {
+      "badge": "DAT-geprüft"
+    },
+    "keyboard": {
+      "title": "Bildschirmtastatur"
+    },
+    "progress": {
+      "speed": "Geschwindigkeit",
+      "eta": "Restzeit",
+      "received": "Empfangen",
+      "total": "Gesamt"
+    },
+    "buttons": {
+      "dpad": "D-pad",
+      "east": "A",
+      "south": "B",
+      "north": "X",
+      "west": "Y",
+      "l1r1": "L1/R1",
+      "start": "Start",
+      "select": "Select"
+    },
+    "actions": {
+      "move": "Bewegen",
+      "choose": "Wählen",
+      "back": "Zurück",
+      "type": "Tippen",
+      "edit": "Bearbeiten",
+      "send": "Senden",
+      "delete": "Löschen",
+      "clear": "Leeren",
+      "space": "Leerzeichen",
+      "layer": "Ebene",
+      "commands": "Befehle",
+      "download": "Herunterladen",
+      "scroll": "Blättern",
+      "close": "Schließen",
+      "search": "Suchen",
+      "system": "Spielsystem",
+      "history": "Verlauf",
+      "exit": "Beenden",
+      "page": "Seite"
+    },
+    "help": {
+      "overview": "Spieltitel mit der Bildschirmtastatur eingeben und Start drücken: Die App durchsucht Internet Archive, zeigt Kandidaten und fragt vor dem Speichern einer ROM nach Bestätigung. Das System nur dann im Auswahlmenü wählen, wenn Auto es nicht erkennt.",
+      "controls_title": "Bildschirmsteuerung",
+      "line_prompt": "Start: D-pad bewegt zwischen Suchfeld, Systemauswahl und Aktionen; A bearbeitet, Start sucht, Select öffnet die Systemauswahl und Y wechselt die Tastaturebene.",
+      "line_keyboard": "Tastatur: D-pad bewegt, A tippt die markierte Taste, B löscht, X fügt ein Leerzeichen ein, Y wechselt die Ebene, Start sendet und Select springt zu den Befehlen.",
+      "line_selection": "Kandidaten: D-pad hoch/runter bewegt die Auswahl, A wählt sie und B geht zurück. Das rechte Feld zeigt das System der gewählten ROM.",
+      "line_confirm": "Bestätigung: A bestätigt den Download und B bricht ab. Jeder Download erfordert eine ausdrückliche Bestätigung.",
+      "line_busy": "Während ein Vorgang läuft, bricht B oder A ihn ab."
+    },
+    "errors": {
+      "no_display": "SDL2-Oberfläche konnte nicht geöffnet werden: {message}. Über SSH --ui tui verwenden."
+    }
+  },
+  "settings": {
+    "title": "Einstellungen",
+    "language": "Sprache",
+    "language_auto": "Auto",
+    "theme": "Design",
+    "max_results": "Ergebnisse pro Suche",
+    "region": "Bevorzugte Region",
+    "predictor": "Autovervollständigung",
+    "dats": "DAT-Prüfung",
+    "large_file_mb": "Warnung bei großen Dateien",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Standard wiederherstellen",
+    "on": "AN",
+    "off": "AUS",
+    "status_saved": "Gespeichert",
+    "status_save_error": "Die Einstellungen konnten nicht gespeichert werden.",
+    "status_error": "Die Aktion konnte nicht abgeschlossen werden.",
+    "status_read_only": "Schreibgeschützter Modus: Änderungen werden nicht gespeichert.",
+    "status_read_only_action": "Diese Aktion ist im schreibgeschützten Modus nicht verfügbar.",
+    "confirm_title": "Bestätigen",
+    "confirm_restore": "Standard wiederherstellen?",
+    "confirm_cancel": "Abbrechen",
+    "confirm_ok": "Bestätigen",
+    "done_restore": "Standard wiederhergestellt."
+  }
+}
