@@ -250,27 +250,71 @@ Expected: all pass.
 
 ## Wave 3 (parallel, after wave 2)
 
+Shared rules for Tasks 7, 8, 9 and 10: translate every leaf of the final `i18n/en.json` into the language; keep the same JSON shape (nested objects, UTF-8, two-space indent, LF, trailing newline) and the same placeholder names in every value; the validator `python3 scripts/check_i18n.py --lang <tag>` must pass with no failure (fix any width failure it reports); endonyms, theme names, keycap labels, `/language` tags and the words `ROM`, `DAT`, `API`, `URL`, `BIOS` are never translated; no emoji, no `U+202F`, no control characters; text is NFC; the register follows the spec Appendix C; a key that is identical to English is allowed only for `units.*` and `progress.percent`.
+
 ### Task 7: French catalog (`i18n/fr.json`)
+
+**Files:**
+- Create: `i18n/fr.json`, `tests/test_locale_fr.py`
+
+**Interfaces:**
+- Consumes: `i18n/en.json`, spec Appendix C, `scripts/check_i18n.py --lang fr`.
+- French rules: imperative or `vous`, never `tu`; apostrophe `’` (U+2019); quotes `« … »` with U+00A0 inside; U+00A0 before `; : ! ?` and `%`; units `Kio`, `Mio`, `Gio`, `Tio` (`units.kib` -> `Kio`, `units.mib` -> `Mio`, `units.gib` -> `Gio`, `units.tib` -> `Tio`); `settings.on/off` = `OUI`/`NON`; `settings.large_file_value` = `{size} Mo`; `canvas.home.settings` = `Réglages`; `settings.language_auto` = `Auto`; `register`: no `tu` forms.
+
+- [ ] **Step 1: Write the catalog** from `i18n/en.json`.
+- [ ] **Step 2: Write `tests/test_locale_fr.py`**: key set equals English, no empty values, at least six spot values (settings title, on/off, language row, help body with six tags, units), French typography spot checks (a value containing `«` and `’`), `canvas.home.settings == "Réglages"`.
+- [ ] **Step 3: Verify**
+
+Run: `python3 scripts/check_i18n.py --lang fr && python3 -m pytest -q tests/test_locale_fr.py tests/test_policy.py`
+Expected: all pass.
+
 ### Task 8: German catalog (`i18n/de.json`)
+
+**Files:**
+- Create: `i18n/de.json`, `tests/test_locale_de.py`
+
+**Interfaces:**
+- Consumes: `i18n/en.json`, spec Appendix C, `scripts/check_i18n.py --lang de`.
+- German rules: avoid the second person (impersonal or infinitive); where a direct address is unavoidable use `du`; quotes `„…“`; `settings.on/off` = `AN`/`AUS`; units `KB`, `MB`, `GB`; `settings.large_file_value` = `{size} MB`; `canvas.home.settings` = `Optionen` (Einstellungen does not fit 123 px); `settings.language_auto` = `Auto`; `settings.confirm_cancel` = `Abbrechen`.
+
+- [ ] **Step 1: Write the catalog** from `i18n/en.json`.
+- [ ] **Step 2: Write `tests/test_locale_de.py`**: key set equals English, no empty values, at least six spot values, `AN`/`AUS`, no `Sie`/`du` address in settings labels, one value containing `„` and `“`, `canvas.home.settings == "Optionen"`.
+- [ ] **Step 3: Verify**
+
+Run: `python3 scripts/check_i18n.py --lang de && python3 -m pytest -q tests/test_locale_de.py tests/test_policy.py`
+Expected: all pass.
+
 ### Task 9: Italian catalog (`i18n/it.json`)
+
+**Files:**
+- Create: `i18n/it.json`, `tests/test_locale_it.py`
+
+**Interfaces:**
+- Consumes: `i18n/en.json`, spec Appendix C, `scripts/check_i18n.py --lang it`.
+- Italian rules: `tu` or infinitive; `settings.on/off` = `SÌ`/`NO`; units `KB`, `MB`, `GB`; `settings.large_file_value` = `{size} MB`; `canvas.home.settings` = `Impostazioni`; `settings.language_auto` = `Auto`.
+
+- [ ] **Step 1: Write the catalog** from `i18n/en.json`.
+- [ ] **Step 2: Write `tests/test_locale_it.py`**: key set equals English, no empty values, at least six spot values, `SÌ`/`NO`, `canvas.home.settings == "Impostazioni"`.
+- [ ] **Step 3: Verify**
+
+Run: `python3 scripts/check_i18n.py --lang it && python3 -m pytest -q tests/test_locale_it.py tests/test_policy.py`
+Expected: all pass.
+
 ### Task 10: Brazilian Portuguese catalog (`i18n/pt-BR.json`)
 
 **Files:**
-- Create: `i18n/fr.json` | `i18n/de.json` | `i18n/it.json` | `i18n/pt-BR.json`
-- Test: create `tests/test_locale_fr.py` | `test_locale_de.py` | `tests/test_locale_it.py` | `tests/test_locale_pt_br.py` (key-set equality with `en`, no blanks, spot values, register)
+- Create: `i18n/pt-BR.json`, `tests/test_locale_pt_br.py`
 
 **Interfaces:**
-- Consumes: the final `i18n/en.json` of wave 2, the rules of Appendix C and the validator `python3 scripts/check_i18n.py --lang <tag>`.
-- Each catalog carries the same 374-odd leaf keys as `en.json` (including `settings.*`, `units.*` and the plural keys), in the same JSON shape (nested objects, UTF-8, two-space indent, LF, trailing newline).
+- Consumes: `i18n/en.json`, spec Appendix C, `scripts/check_i18n.py --lang pt-BR`.
+- Brazilian Portuguese rules: `você`; quotes `“…”`; `settings.on/off` = `SIM`/`NÃO`; units `KB`, `MB`, `GB`; `settings.large_file_value` = `{size} MB`; `canvas.home.settings` = `Ajustes` or `Configurações` if it fits 123 px (it does not in `normal` at 14 px monospace: 13 characters; use `Ajustes`); `settings.language_auto` = `Automático` or `Auto`; endonyms stay in their own language.
 
-Translation rules (all four): endonyms are never translated; French uses `« … »` with U+00A0 inside and U+00A0 before `; : ! ?`, `’` (U+2019) as apostrophe, units `Kio`, `Mio`, `Gio`, `Tio`, imperative or `vous`, never `tu`; German avoids second person (impersonal/imperative), else `du`, quotes `„…“`, units `KB/MB/...`, `settings.on/off` = `AN/AUS`; Italian uses `tu` or infinitive, `settings.on/off` = `SÌ/NO`; Brazilian Portuguese uses `você`, `settings.on/off` = `SIM/NÃO`, quotes `“…”`; no `U+202F`; no emoji; `ROM`, `DAT`, `API`, `URL`, `BIOS`, theme names, language names, keycap labels and `/language` tags are not translated; `settings.large_file_value` keeps `{size} MB` (or `{size} Mo` in French); `canvas.home.settings` at most 12 characters (e.g. FR `Réglages`, DE `Einstellungen` is 13 — use `Optionen`, IT `Impostazioni` is 11, PT-BR `Ajustes` or `Config.` — pick a word that fits 123 px in the `normal` font; `check_i18n.py` tells you).
-
-- [ ] **Step 1: Write the catalog** translating every value from `i18n/en.json` (use the English text, the spec Appendix C and the register above).
-- [ ] **Step 2: Write the locale test** (key set equals English, no empty values, at least six spot values, register check: no `tu`/`du` imperative forms in French/German according to the rule, `SÌ`/`SIM`/`AN` values).
+- [ ] **Step 1: Write the catalog** from `i18n/en.json`.
+- [ ] **Step 2: Write `tests/test_locale_pt_br.py`**: key set equals English, no empty values, at least six spot values, `SIM`/`NÃO`, one value containing `“` and `”`, `canvas.home.settings == "Ajustes"`.
 - [ ] **Step 3: Verify**
 
-Run: `python3 scripts/check_i18n.py --lang <tag> && python3 -m pytest -q tests/test_locale_<tag>.py tests/test_policy.py`
-Expected: validator clean (or only width failures reported to fix), tests pass.
+Run: `python3 scripts/check_i18n.py --lang pt-BR && python3 -m pytest -q tests/test_locale_pt_br.py tests/test_policy.py`
+Expected: all pass.
 
 ---
 
