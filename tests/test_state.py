@@ -1156,6 +1156,47 @@ def test_delete_history_entry_rejects_out_of_range_index_without_writing(tmp_pat
     assert not list(state_dir.glob(".state.*.tmp"))
 
 
+def test_delete_history_entry_leaves_lexicon_file_untouched(tmp_path):
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(_record(title="One", timestamp="t1"))
+    store.append_download(_record(title="Two", timestamp="t2"))
+    store.add_user_words(["Mario"])
+    lexicon_bytes = store.lexicon_path.read_bytes()
+
+    assert store.delete_history_entry(0) is True
+    assert [item.title for item in store.load_history()] == ["One"]
+    assert store.lexicon_path.read_bytes() == lexicon_bytes
+    assert [entry["word"] for entry in store.load_user_lexicon()] == ["Mario"]
+    assert not list(state_dir.glob(".state.*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "raw, max_file_bytes",
+    [
+        (b"{not valid json", 1024),
+        (b'{"schema_version": 1, "records": "bad"}', 1024),
+        (b"\xff\xfe", 1024),
+        (b'{"schema_version": 1, "records": [], "padding": "' + b"x" * 64 + b'"}', 32),
+    ],
+)
+def test_delete_history_entry_leaves_corrupt_history_untouched(
+    tmp_path, raw, max_file_bytes
+):
+    clock = FakeClock(1000)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    history = state_dir / "history.json"
+    history.write_bytes(raw)
+    store = StateStore(state_dir, clock=clock, max_file_bytes=max_file_bytes)
+
+    assert store.delete_history_entry(0) is False
+    assert history.read_bytes() == raw
+    assert not list(state_dir.glob("history.json.corrupt-*"))
+    assert not list(state_dir.glob(".state.*.tmp"))
+    assert store.warnings == []
+
+
 def test_clear_methods_on_missing_files_are_noops_without_creating_directories(tmp_path):
     missing_dir = tmp_path / "missing" / "nested" / "state"
     store = StateStore(missing_dir)
