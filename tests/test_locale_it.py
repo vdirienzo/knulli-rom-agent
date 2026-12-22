@@ -59,6 +59,10 @@ def test_italian_catalog_spot_values() -> None:
     assert it["units.mib"] == "MiB"
     assert "en|es|fr|de|it|pt-BR|auto" in it["help.body"]
     assert it["language.usage"] == "Uso: /lang en|es|fr|de|it|pt-BR|auto."
+    assert it["settings.show_battery"] == "Mostra batteria"
+    assert it["settings.idle_timeout"] == "Uscita per inattivit\u00e0"
+    assert it["idle.warning"] == "Uscita tra {seconds} s. Premi un tasto per restare."
+    assert it["diagnostics.title"] == "Diagnostica"
 
 
 def test_italian_and_english_placeholders_match() -> None:

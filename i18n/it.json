@@ -478,6 +478,77 @@
     "confirm_restore": "Ripristinare le impostazioni predefinite?",
     "confirm_cancel": "Annulla",
     "confirm_ok": "Conferma",
-    "done_restore": "Impostazioni predefinite ripristinate."
+    "done_restore": "Impostazioni predefinite ripristinate.",
+    "show_battery": "Mostra batteria",
+    "show_clock": "Mostra orologio",
+    "idle_timeout": "Uscita per inattivit\u00e0",
+    "idle_never": "Mai",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Esegui diagnostica",
+    "export_report": "Esporta report",
+    "clear_history": "Svuota cronologia download",
+    "clear_lexicon": "Svuota parole apprese",
+    "discard_partials": "Scarta download parziali",
+    "confirm_clear_history": "Svuotare la cronologia dei download?",
+    "confirm_clear_lexicon": "Svuotare le parole apprese?",
+    "confirm_discard": "Scartare tutti i download parziali?",
+    "done_clear_history": "Cronologia download svuotata.",
+    "done_clear_lexicon": "Parole apprese svuotate.",
+    "done_discard": "Download parziali scartati.",
+    "done_report": "Report salvato: {file}",
+    "error_report": "Impossibile scrivere il report.",
+    "diagnostics_running": "Diagnostica in corso..."
+  },
+  "idle": {
+    "warning": "Uscita tra {seconds} s. Premi un tasto per restare."
+  },
+  "diagnostics": {
+    "title": "Diagnostica",
+    "status": {
+      "ok": "OK",
+      "warn": "Avviso",
+      "fail": "Non riuscito"
+    },
+    "check": {
+      "python": "Versione di Python",
+      "state_dir": "Directory di stato",
+      "roms_root": "Directory delle ROM",
+      "temp_dir": "Directory temporanea",
+      "space": "Spazio libero",
+      "network": "Internet Archive",
+      "llm_host": "Host dell\u2019API del modello",
+      "api_key": "Chiave API",
+      "tools": "Strumenti esterni",
+      "dicts": "Dizionari di frequenza",
+      "locale": "Lingua",
+      "battery": "Batteria",
+      "partials": "Download parziali",
+      "settings": "File delle impostazioni",
+      "theme": "Contrasto del tema"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "non trovato",
+      "will_create": "verr\u00e0 creato all\u2019avvio",
+      "not_writable": "non scrivibile",
+      "reachable": "raggiungibile",
+      "unreachable": "non raggiungibile",
+      "present": "presente",
+      "absent": "assente",
+      "from_env": "da {source}",
+      "from_file": "da {source}",
+      "missing_key": "non configurata",
+      "free": "{free} liberi su {total} ({percent})",
+      "below_reserve": "{free} liberi; riserva {reserve}",
+      "partials": "{count} file parziali, {size}",
+      "none": "nessuno",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "non disponibile",
+      "settings_default": "predefiniti",
+      "settings_file": "file delle impostazioni",
+      "contrast": "{passed} coppie su {total} conformi"
+    },
+    "cancelled": "Diagnostica annullata."
   }
 }
