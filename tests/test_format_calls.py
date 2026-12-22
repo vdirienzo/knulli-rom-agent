@@ -168,8 +168,10 @@ def test_history_entry_uses_localized_date_and_size(utc_timezone) -> None:
 
         sdl, _translator = _make_sdl(lang)
         sdl.show_history(records)
-        assert sdl.info_panel is not None
-        rows = _norm("\n".join(text for _style, text in sdl.info_panel["rows"]))
+        assert sdl.history_active is True
+        sdl.canvas.texts.clear()
+        render_ui(sdl.canvas, sdl, now=10.0)
+        rows = _norm("\n".join(sdl.canvas.texts))
         assert _norm(expected_date) in rows
         assert expected_size in rows
         assert timestamp not in rows

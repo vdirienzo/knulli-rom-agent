@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterable
 
 import i18n
 from core.settings import SettingsError, SettingsReadOnlyError
-from i18n.format import format_date, format_duration, format_percent, format_speed
+from i18n.format import format_duration, format_percent, format_speed
 from ui import input_log
 from ui.canvas import Canvas
 from ui.sdl import SdlBackend
@@ -26,6 +26,7 @@ from ui.settings_view import SETTINGS_VISIBLE_ROWS
 from ui.theme import DEFAULT_THEME, get_theme
 from ui.sdl_views import (
     HEIGHT,
+    HISTORY_VISIBLE_ROWS,
     WIDTH,
     _battery_values,
     _progress_values,
@@ -315,6 +316,17 @@ class SdlUI:
         self.settings_status_kind = ""
         self.settings_status_params: dict[str, Any] = {}
 
+        self.history_active = False
+        self.history_records: list[Any] = []
+        self.history_index = 0
+        self.history_scroll = 0
+        self.history_menu: dict[str, Any] | None = None
+        self.history_confirm = False
+        self.history_confirm_index = 0
+        self.history_status = ""
+        self.history_delete_fn: Callable[[int], Any] | None = None
+        self._pending_history_redownload: Any = None
+
     # ------------------------------------------------------------------
     # Properties and small helpers
     # ------------------------------------------------------------------
@@ -328,6 +340,7 @@ class SdlUI:
             or self.system_dropdown_open
             or self.info_panel
             or self.settings_open
+            or self.history_active
         )
 
     @property
@@ -1163,6 +1176,7 @@ class SdlUI:
             or self.selection_active
             or self.confirm_active
             or self.system_dropdown_open
+            or self.history_active
         ):
             return False
         self._refresh_settings_rows()
@@ -1586,6 +1600,171 @@ class SdlUI:
             self.close_settings()
 
     # ------------------------------------------------------------------
+    # Selectable history panel
+    # ------------------------------------------------------------------
+
+    def close_history(self) -> None:
+        self.history_active = False
+        self.history_records = []
+        self.history_index = 0
+        self.history_scroll = 0
+        self.history_menu = None
+        self.history_confirm = False
+        self.history_confirm_index = 0
+        self.history_status = ""
+        self._pending_history_redownload = None
+        self._dirty = True
+
+    def take_history_redownload(self) -> Any | None:
+        record = self._pending_history_redownload
+        self._pending_history_redownload = None
+        return record
+
+    def _history_move(self, index: int, page: str = "") -> None:
+        count = len(self.history_records)
+        if count == 0:
+            return
+        index = max(0, min(count - 1, index))
+        scroll = self.history_scroll
+        if page == "next":
+            scroll = min(index, max(0, count - HISTORY_VISIBLE_ROWS))
+        elif page == "prev":
+            scroll = max(0, index - HISTORY_VISIBLE_ROWS + 1)
+        elif index < scroll:
+            scroll = index
+        elif index >= scroll + HISTORY_VISIBLE_ROWS:
+            scroll = index - HISTORY_VISIBLE_ROWS + 1
+        scroll = max(0, min(scroll, max(0, count - HISTORY_VISIBLE_ROWS)))
+        if index == self.history_index and scroll == self.history_scroll:
+            return
+        self.history_index = index
+        self.history_scroll = scroll
+        self._dirty = True
+
+    def _history_delete_selected(self) -> None:
+        index = self.history_index
+        callback = self.history_delete_fn
+        ok = True
+        if callable(callback):
+            try:
+                ok = callback(index) is not False
+            except Exception:
+                ok = False
+        if not ok:
+            self.history_status = "settings.status_error"
+            self.history_confirm = False
+            self.history_confirm_index = 0
+            self._dirty = True
+            return
+        if 0 <= index < len(self.history_records):
+            del self.history_records[index]
+        count = len(self.history_records)
+        if count:
+            self.history_index = max(0, min(index, count - 1))
+            max_scroll = max(0, count - HISTORY_VISIBLE_ROWS)
+            if self.history_index < self.history_scroll:
+                self.history_scroll = self.history_index
+            elif self.history_index >= self.history_scroll + HISTORY_VISIBLE_ROWS:
+                self.history_scroll = self.history_index - HISTORY_VISIBLE_ROWS + 1
+            self.history_scroll = max(0, min(self.history_scroll, max_scroll))
+        else:
+            self.history_index = 0
+            self.history_scroll = 0
+        self.history_status = "history.done_delete"
+        self.history_confirm = False
+        self.history_confirm_index = 0
+        self.history_menu = None
+        self._dirty = True
+
+    def _handle_history_confirm_action(self, action: str) -> None:
+        if action in ("left", "up"):
+            self.history_confirm_index = 0
+            self._dirty = True
+        elif action in ("right", "down"):
+            self.history_confirm_index = 1
+            self._dirty = True
+        elif action in ("east", "enter", "start"):
+            confirm_index = _to_int(self.history_confirm_index)
+            if confirm_index == 1:
+                self._history_delete_selected()
+            else:
+                self.history_confirm = False
+                self.history_confirm_index = 0
+                self._dirty = True
+        elif action in ("south", "ctrl_c", "escape"):
+            self.history_confirm = False
+            self.history_confirm_index = 0
+            self._dirty = True
+
+    def _handle_history_menu_action(self, action: str) -> None:
+        menu = self.history_menu
+        if not isinstance(menu, dict):
+            self.history_menu = None
+            return
+        index = _to_int(menu.get("index", 0))
+        index = 0 if index is None else max(0, min(2, index))
+        if action == "up":
+            menu["index"] = max(0, index - 1)
+            self._dirty = True
+            return
+        if action == "down":
+            menu["index"] = min(2, index + 1)
+            self._dirty = True
+            return
+        if action in ("south", "ctrl_c", "escape"):
+            self.history_menu = None
+            self._dirty = True
+            return
+        if action not in ("east", "enter", "start"):
+            return
+        if index == 0:
+            if not (0 <= self.history_index < len(self.history_records)):
+                self.history_menu = None
+                self._dirty = True
+                return
+            record = self.history_records[self.history_index]
+            self.close_history()
+            self._pending_history_redownload = record
+            self._submitted_text = ""
+            self._dirty = True
+            return
+        if index == 1:
+            self.history_menu = None
+            self.history_confirm = True
+            self.history_confirm_index = 0
+            self._dirty = True
+            return
+        self.history_menu = None
+        self._dirty = True
+
+    def _handle_history_action(self, action: str) -> None:
+        if self.history_confirm:
+            self._handle_history_confirm_action(action)
+            return
+        if self.history_menu is not None:
+            self._handle_history_menu_action(action)
+            return
+        if action in ("south", "ctrl_c", "escape"):
+            self.close_history()
+            return
+        records = self.history_records
+        if not records:
+            return
+        index = _to_int(self.history_index)
+        index = 0 if index is None else max(0, min(len(records) - 1, index))
+        if action == "up":
+            self._history_move(index - 1)
+        elif action == "down":
+            self._history_move(index + 1)
+        elif action == "prev_view":
+            self._history_move(index - HISTORY_VISIBLE_ROWS, page="prev")
+        elif action == "next_view":
+            self._history_move(index + HISTORY_VISIBLE_ROWS, page="next")
+        elif action in ("east", "enter", "start"):
+            self.history_menu = {"index": 0}
+            self._dirty = True
+
+    # ------------------------------------------------------------------
     # Keyboard modal
     # ------------------------------------------------------------------
 
@@ -1597,6 +1776,7 @@ class SdlUI:
             or self.confirm_active
             or self.system_dropdown_open
             or self.settings_open
+            or self.history_active
         ):
             return False
         if not self.keyboard_open:
@@ -1628,6 +1808,8 @@ class SdlUI:
             self._finish_confirm(False)
         if self.settings_open:
             self.close_settings()
+        if self.history_active:
+            self.close_history()
         self.info_panel = None
         self._dirty = True
 
@@ -1737,6 +1919,8 @@ class SdlUI:
             self.close_system_dropdown(cancel=True)
         if self.settings_open:
             self.close_settings()
+        if self.history_active:
+            self.close_history()
         self.info_panel = None
         self.selection_options = self._normalize_options(options)
         self.selection_title = str(title or self._t("selection.title"))
@@ -2132,6 +2316,8 @@ class SdlUI:
             self.close_system_dropdown(cancel=True)
         if self.settings_open:
             self.close_settings()
+        if self.history_active:
+            self.close_history()
         self.info_panel = None
         self._dirty = True
         return normalized
@@ -2185,6 +2371,8 @@ class SdlUI:
             self.close_system_dropdown(cancel=True)
         if self.settings_open:
             self.close_settings()
+        if self.history_active:
+            self.close_history()
         self.info_panel = None
         self._dirty = True
         if not self._closed:
@@ -2418,6 +2606,9 @@ class SdlUI:
             if action in ("south", "east", "select", "start", "enter", "ctrl_c"):
                 self._request_cancel()
             return
+        if self.history_active:
+            self._handle_history_action(action)
+            return
         if self.info_panel:
             self._handle_info_action(action)
             return
@@ -2493,6 +2684,8 @@ class SdlUI:
         self.print_transcript(self._resolve_message(text_or_key, **kwargs))
 
     def _open_info(self, title: str, rows: list[tuple[str, str]]) -> None:
+        if self.history_active:
+            self.close_history()
         self.info_panel = {
             "title": sanitize_untrusted(str(title), max_len=120),
             "rows": list(rows),
@@ -2649,38 +2842,26 @@ class SdlUI:
                 items = list(items)
             except TypeError:
                 items = []
-        rows: list[tuple[str, str]] = []
-        if not items:
-            rows.append(("muted", self._t("history.empty")))
-        else:
-            for record in list(reversed(items))[:20]:
-                title = _get_field(record, "title", "name", default="")
-                system = _get_field(record, "system", default="")
-                size_bytes = _to_int(_get_field(record, "size_bytes", "size", default=None))
-                size_text = (
-                    format_size_for(self.translator, size_bytes)
-                    if size_bytes is not None
-                    else self._t("history.size_unknown")
-                )
-                date = _get_field(record, "timestamp", "date", "created_at", default="")
-                date_text = (
-                    format_date(date, self.translator.language) if date else ""
-                )
-                path = _get_field(record, "path", "dest_dir", default="")
-                rows.append(
-                    (
-                        "body",
-                        self._t(
-                            "history.entry",
-                            title=sanitize_untrusted(str(title or ""), max_len=160),
-                            system=sanitize_untrusted(str(system or ""), max_len=60),
-                            size=size_text,
-                            date=sanitize_untrusted(str(date_text or ""), max_len=60),
-                            path=sanitize_untrusted(str(path or ""), max_len=240),
-                        ),
-                    )
-                )
-        self._open_info(self._t("history.title"), rows)
+        self.history_records = list(reversed(items))[:20]
+        self.history_index = 0
+        self.history_scroll = 0
+        self.history_menu = None
+        self.history_confirm = False
+        self.history_confirm_index = 0
+        self.history_status = ""
+        self.info_panel = None
+        if self.keyboard_open:
+            self.close_keyboard()
+        if self.system_dropdown_open:
+            self.close_system_dropdown(cancel=True)
+        if self.settings_open:
+            self.close_settings()
+        if self.selection_active:
+            self._cancel_selection()
+        if self.confirm_active:
+            self._finish_confirm(False)
+        self.history_active = True
+        self._dirty = True
 
     def _paths_info_rows(self, paths_info: Any) -> list[tuple[str, str]]:
         rows: list[tuple[str, str]] = []
@@ -2829,6 +3010,8 @@ class SdlUI:
         self.transcript = []
         self.transcript_scroll = 0
         self.info_panel = None
+        if self.history_active:
+            self.close_history()
         self._dirty = True
 
     def reset_session(self) -> None:
@@ -2850,6 +3033,9 @@ class SdlUI:
         self._rendered_warnings = []
         self._submitted_text = None
         self.transcript_scroll = 0
+        if self.history_active:
+            self.close_history()
+        self._pending_history_redownload = None
         self._dirty = True
 
 

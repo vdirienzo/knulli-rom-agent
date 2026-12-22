@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from i18n.format import format_duration, format_percent, format_speed
+from i18n.format import format_date, format_duration, format_percent, format_speed
 from ui.canvas import Canvas, Color
 from ui.font import get_font
 from ui.theme import DEFAULT_THEME, Theme, get_theme, mix
@@ -42,6 +42,7 @@ TRANSCRIPT_BOTTOM = 356
 CARD_HEIGHT = 54
 CARD_GAP = 6
 VISIBLE_CARDS = 5
+HISTORY_VISIBLE_ROWS = 8
 
 SELECTION_PANEL_X = 418
 SELECTION_PANEL_W = 208
@@ -641,6 +642,24 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
         return [
             ("east", str(translator.t("confirm.confirm"))),
             ("south", str(translator.t("confirm.cancel"))),
+        ]
+    if getattr(ui, "history_active", False):
+        if getattr(ui, "history_confirm", False):
+            return [
+                ("dpad", str(translator.t("hints.settings_move"))),
+                ("east", str(translator.t("hints.settings_select"))),
+                ("south", str(translator.t("hints.settings_back"))),
+            ]
+        if getattr(ui, "history_menu", None):
+            return [
+                ("dpad", str(translator.t("hints.settings_move"))),
+                ("east", str(translator.t("hints.settings_select"))),
+                ("south", str(translator.t("hints.settings_back"))),
+            ]
+        return [
+            ("dpad", str(translator.t("hints.settings_move"))),
+            ("east", str(translator.t("hints.settings_select"))),
+            ("south", str(translator.t("hints.settings_back"))),
         ]
     if getattr(ui, "info_panel", None):
         return [("dpad", action("scroll")), ("south", action("back"))]
@@ -2847,6 +2866,394 @@ def draw_info(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Selectable history panel
+# ---------------------------------------------------------------------------
+
+_HISTORY_ROW_H = 24
+_HISTORY_ROW_GAP = 1
+_HISTORY_STATUS_KEYS = frozenset(
+    {"settings.status_error", "history.error_redownload"}
+)
+
+
+def _history_field(record: Any, *names: str, default: Any = None) -> Any:
+    if isinstance(record, Mapping):
+        for name in names:
+            if name in record and record[name] is not None:
+                return record[name]
+        return default
+    for name in names:
+        value = getattr(record, name, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _history_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _draw_history_menu(
+    canvas: Canvas, theme: Theme, translator: Any, ui: Any
+) -> None:
+    menu = getattr(ui, "history_menu", None)
+    if not isinstance(menu, Mapping):
+        return
+    labels = [
+        sanitize_untrusted(
+            str(translator.t(key)),
+            max_len=80,
+        )
+        for key in (
+            "history.action_redownload",
+            "history.action_delete",
+            "history.action_cancel",
+        )
+    ]
+    count = len(labels)
+    index = _history_int(menu.get("index", 0))
+    index = 0 if index is None else max(0, min(count - 1, index))
+    widest = max(canvas.text_width(label, "normal") for label in labels)
+    width = max(240, min(420, widest + 64))
+    row_h = 32
+    height = count * row_h + 20
+    x = (WIDTH - width) // 2
+    y = (HEIGHT - height) // 2
+    panel(canvas, theme, x, y, width, height, accent=theme.cyan, cut=9)
+    for slot, label in enumerate(labels):
+        ry = y + 10 + slot * row_h
+        selected = slot == index
+        if selected:
+            canvas.fill_rect(x + 10, ry, width - 20, row_h, theme.panel_alt)
+            canvas.fill_rect(x + 10, ry, 3, row_h, theme.cyan)
+        font = "bold" if selected else "normal"
+        line_h = BOLD_LH if selected else NORMAL_LH
+        canvas.draw_text(
+            x + 24,
+            ry + (row_h - line_h) // 2,
+            fit_text(canvas, label, font, width - 44),
+            theme.text if selected else theme.row_text,
+            font,
+        )
+
+
+def _draw_history_confirm(
+    canvas: Canvas, theme: Theme, translator: Any, ui: Any
+) -> None:
+    from ui.settings_view import (
+        _CONFIRM_BUTTON_H,
+        _CONFIRM_BUTTON_W,
+        _CONFIRM_H,
+        _CONFIRM_W,
+        _draw_confirm_button,
+    )
+
+    index = _history_int(getattr(ui, "history_confirm_index", 0))
+    index = 1 if index == 1 else 0
+    width = _CONFIRM_W
+    height = _CONFIRM_H
+    x = (WIDTH - width) // 2
+    y = (HEIGHT - height) // 2
+    panel(canvas, theme, x, y, width, height, accent=theme.amber, cut=9)
+    title = sanitize_untrusted(
+        str(translator.t("settings.confirm_title")), max_len=60
+    )
+    canvas.draw_text(
+        x + 18, y + 10, fit_text(canvas, title, "bold", width - 36), theme.text, "bold"
+    )
+    canvas.hline(x + 16, y + 32, width - 32, theme.border)
+
+    question = sanitize_untrusted(
+        str(translator.t("history.confirm_delete")), max_len=200
+    )
+    line_y = y + 42
+    for line in wrap_text(canvas, question, "normal", width - 36, max_lines=2):
+        canvas.draw_text(x + 18, line_y, line, theme.row_text, "normal")
+        line_y += NORMAL_LH
+
+    gap = 16
+    buttons_x = x + (width - 2 * _CONFIRM_BUTTON_W - gap) // 2
+    button_y = y + height - _CONFIRM_BUTTON_H - 14
+    cancel = sanitize_untrusted(
+        str(translator.t("settings.confirm_cancel")), max_len=40
+    )
+    accept = sanitize_untrusted(
+        str(translator.t("settings.confirm_ok")), max_len=40
+    )
+    _draw_confirm_button(
+        canvas, theme, buttons_x, button_y, cancel, focused=index == 0
+    )
+    _draw_confirm_button(
+        canvas,
+        theme,
+        buttons_x + _CONFIRM_BUTTON_W + gap,
+        button_y,
+        accept,
+        focused=index == 1,
+    )
+
+
+def _history_date_text(record: Any, translator: Any) -> str:
+    raw = _history_field(record, "timestamp", "date", "created_at", default="")
+    if not raw:
+        return "—"
+    try:
+        text = format_date(raw, getattr(translator, "language", "en"))
+    except Exception:
+        text = str(raw)
+    return sanitize_untrusted(str(text or "—"), max_len=80)
+
+
+def draw_history(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
+    """Draw the selectable download history panel and its overlays."""
+    panel_x = MARGIN
+    panel_y = MAIN_Y
+    panel_w = WIDTH - 2 * MARGIN
+    panel_h = MAIN_BOTTOM - MAIN_Y
+    panel(canvas, theme, panel_x, panel_y, panel_w, panel_h, accent=theme.cyan, cut=11)
+    inner_x = panel_x + 16
+    inner_w = panel_w - 32
+    title = sanitize_untrusted(
+        str(translator.t("history.title")), max_len=80
+    )
+    canvas.draw_text(
+        inner_x,
+        panel_y + 8,
+        fit_text(canvas, title, "bold", panel_w - 40),
+        theme.cyan,
+        "bold",
+    )
+    canvas.hline(inner_x, panel_y + 30, inner_w, theme.border)
+
+    records = list(getattr(ui, "history_records", None) or [])
+    count = len(records)
+    index = _history_int(getattr(ui, "history_index", 0))
+    index = 0 if index is None else max(0, min(index, max(0, count - 1)))
+    scroll = _history_int(getattr(ui, "history_scroll", 0))
+    scroll = 0 if scroll is None else max(0, scroll)
+    if index < scroll:
+        scroll = index
+    elif index >= scroll + HISTORY_VISIBLE_ROWS:
+        scroll = index - HISTORY_VISIBLE_ROWS + 1
+    scroll = max(0, min(scroll, max(0, count - HISTORY_VISIBLE_ROWS)))
+    if hasattr(ui, "history_scroll"):
+        try:
+            ui.history_scroll = scroll
+        except Exception:
+            pass
+
+    rows_top = panel_y + 36
+    list_w = inner_w
+    row_w = list_w - 12
+    if not records:
+        empty_text = sanitize_untrusted(
+            str(translator.t("history.empty")), max_len=120
+        )
+        canvas.draw_text(
+            inner_x,
+            rows_top + 12,
+            fit_text(canvas, empty_text, "normal", row_w),
+            theme.muted,
+            "normal",
+        )
+    else:
+        for slot in range(HISTORY_VISIBLE_ROWS):
+            position = scroll + slot
+            if position >= count:
+                break
+            record = records[position]
+            ry = rows_top + slot * (_HISTORY_ROW_H + _HISTORY_ROW_GAP)
+            selected = position == index
+            if selected:
+                canvas.fill_rect(inner_x, ry, row_w, _HISTORY_ROW_H, theme.panel_alt)
+                canvas.fill_rect(inner_x, ry, 3, _HISTORY_ROW_H, theme.cyan)
+            row_title = sanitize_untrusted(
+                str(_history_field(record, "title", "name", default="") or ""),
+                max_len=160,
+            )
+            row_system = sanitize_untrusted(
+                str(_history_field(record, "system", default="") or ""),
+                max_len=60,
+            )
+            system_text = fit_text(canvas, row_system, "small", 80) if row_system else ""
+            system_w = (
+                canvas.text_width(system_text, "small") + 10 if system_text else 0
+            )
+            font = "bold" if selected else "normal"
+            line_h = BOLD_LH if selected else NORMAL_LH
+            canvas.draw_text(
+                inner_x + 12,
+                ry + (_HISTORY_ROW_H - line_h) // 2,
+                fit_text(canvas, row_title, font, row_w - 24 - system_w),
+                theme.text if selected else theme.row_text,
+                font,
+            )
+            if system_text:
+                canvas.draw_text(
+                    inner_x + row_w - 10 - canvas.text_width(system_text, "small"),
+                    ry + (_HISTORY_ROW_H - SMALL_LH) // 2,
+                    system_text,
+                    theme.muted,
+                    "small",
+                )
+        if count > HISTORY_VISIBLE_ROWS:
+            track_x = panel_x + panel_w - 20
+            track_y = rows_top
+            track_h = (
+                HISTORY_VISIBLE_ROWS * _HISTORY_ROW_H
+                + (HISTORY_VISIBLE_ROWS - 1) * _HISTORY_ROW_GAP
+            )
+            canvas.fill_rect(track_x, track_y, 2, track_h, theme.panel_deep)
+            thumb_h = max(22, int(track_h * HISTORY_VISIBLE_ROWS / count))
+            travel = max(1, track_h - thumb_h)
+            thumb_y = track_y + int(
+                travel * scroll / max(1, count - HISTORY_VISIBLE_ROWS)
+            )
+            canvas.fill_rect(track_x, thumb_y, 2, thumb_h, theme.cyan_dim)
+            if scroll > 0:
+                canvas.draw_triangle(track_x + 1, track_y - 6, 5, "up", theme.cyan)
+            if scroll + HISTORY_VISIBLE_ROWS < count:
+                canvas.draw_triangle(
+                    track_x + 1, track_y + track_h + 6, 5, "down", theme.cyan
+                )
+
+        record = records[index]
+        detail_y = rows_top + HISTORY_VISIBLE_ROWS * (
+            _HISTORY_ROW_H + _HISTORY_ROW_GAP
+        ) + 4
+        canvas.hline(inner_x, detail_y - 4, inner_w, theme.border)
+        size_bytes = _history_int(
+            _history_field(record, "size_bytes", "size", default=None)
+        )
+        size_text = (
+            format_size_for(translator, size_bytes)
+            if size_bytes is not None
+            else str(translator.t("history.size_unknown"))
+        )
+        detail_fields = [
+            (
+                "history.header_title",
+                sanitize_untrusted(
+                    str(_history_field(record, "title", "name", default="") or "—"),
+                    max_len=160,
+                ),
+                "bold",
+            ),
+            (
+                "history.header_system",
+                sanitize_untrusted(
+                    str(_history_field(record, "system", default="") or "—"),
+                    max_len=60,
+                ),
+                "normal",
+            ),
+            (
+                "history.header_size",
+                size_text,
+                "normal",
+            ),
+            (
+                "history.header_date",
+                _history_date_text(record, translator),
+                "normal",
+            ),
+            (
+                "history.header_path",
+                sanitize_untrusted(
+                    str(_history_field(record, "path", "dest_dir", default="") or "—"),
+                    max_len=240,
+                ),
+                "normal",
+            ),
+        ]
+        labels = [
+            sanitize_untrusted(str(translator.t(key)), max_len=40)
+            for key, _value, _font in detail_fields
+        ]
+        label_w = max(canvas.text_width(label, "small") for label in labels) + 10
+        value_w = max(80, inner_w - label_w)
+        detail_y += 2
+        _title_key, title_value, title_font = detail_fields[0]
+        canvas.draw_text(inner_x, detail_y + 2, labels[0], theme.muted, "small")
+        canvas.draw_text(
+            inner_x + label_w,
+            detail_y,
+            fit_text(canvas, title_value, title_font, value_w),
+            theme.text,
+            title_font,
+        )
+        detail_y += 24
+        x_cursor = inner_x
+        for field_index in (1, 2, 3):
+            label = labels[field_index]
+            _key, value, font = detail_fields[field_index]
+            label_w_here = canvas.text_width(label, "small")
+            remaining = inner_x + inner_w - x_cursor
+            max_value_w = remaining - label_w_here - 8
+            if field_index < 3:
+                later_w = sum(
+                    canvas.text_width(labels[later], "small") + 8 + 20
+                    for later in range(field_index + 1, 4)
+                )
+                max_value_w = min(
+                    max_value_w,
+                    remaining - label_w_here - 8 - 20 - later_w,
+                )
+            if max_value_w < 20:
+                break
+            value_text = fit_text(canvas, value, font, min(220, max_value_w))
+            value_w_here = canvas.text_width(value_text, font)
+            canvas.draw_text(x_cursor, detail_y + 2, label, theme.muted, "small")
+            canvas.draw_text(
+                x_cursor + label_w_here + 8,
+                detail_y,
+                value_text,
+                theme.text,
+                font,
+            )
+            x_cursor += label_w_here + 8 + value_w_here + 20
+        detail_y += 24
+        _path_key, path_value, path_font = detail_fields[4]
+        canvas.draw_text(inner_x, detail_y + 2, labels[4], theme.muted, "small")
+        canvas.draw_text(
+            inner_x + label_w,
+            detail_y,
+            fit_text(canvas, path_value, path_font, value_w),
+            theme.text,
+            path_font,
+        )
+
+    status_key = str(getattr(ui, "history_status", "") or "")
+    if status_key:
+        status_text = sanitize_untrusted(
+            str(translator.t(status_key)), max_len=160
+        )
+        if status_key in _HISTORY_STATUS_KEYS:
+            status_color = theme.red
+        elif status_key == "history.done_delete":
+            status_color = theme.green
+        else:
+            status_color = theme.muted
+        canvas.draw_text(
+            inner_x,
+            panel_y + panel_h - 24,
+            fit_text(canvas, status_text, "small", inner_w),
+            status_color,
+            "small",
+        )
+
+    if getattr(ui, "history_confirm", False):
+        _draw_history_confirm(canvas, theme, translator, ui)
+    elif isinstance(getattr(ui, "history_menu", None), Mapping):
+        _draw_history_menu(canvas, theme, translator, ui)
+
+
+# ---------------------------------------------------------------------------
 # Frame entry point
 # ---------------------------------------------------------------------------
 
@@ -2889,8 +3296,6 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
         draw_system_dropdown(canvas, theme, translator, ui)
     elif getattr(ui, "keyboard_open", False):
         draw_keyboard(canvas, theme, translator, ui)
-    elif getattr(ui, "info_panel", None):
-        draw_info(canvas, theme, translator, ui)
     elif getattr(ui, "settings_open", False):
         from ui.settings_view import (
             draw_settings,
@@ -2898,11 +3303,18 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
             draw_settings_dropdown,
         )
 
-        draw_settings(canvas, theme, translator, ui)
-        if getattr(ui, "settings_dropdown", None):
-            draw_settings_dropdown(canvas, theme, translator, ui)
-        if getattr(ui, "settings_confirm", None):
-            draw_settings_confirm(canvas, theme, translator, ui)
+        if getattr(ui, "info_panel", None):
+            draw_info(canvas, theme, translator, ui)
+        else:
+            draw_settings(canvas, theme, translator, ui)
+            if getattr(ui, "settings_dropdown", None):
+                draw_settings_dropdown(canvas, theme, translator, ui)
+            if getattr(ui, "settings_confirm", None):
+                draw_settings_confirm(canvas, theme, translator, ui)
+    elif getattr(ui, "history_active", False):
+        draw_history(canvas, theme, translator, ui)
+    elif getattr(ui, "info_panel", None):
+        draw_info(canvas, theme, translator, ui)
     else:
         draw_home(canvas, theme, translator, ui)
     draw_idle_banner(canvas, theme, translator, ui)
@@ -2912,7 +3324,9 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
 
 __all__ = [
     "HEIGHT",
+    "HISTORY_VISIBLE_ROWS",
     "WIDTH",
+    "draw_history",
     "draw_system_dropdown",
     "fit_text",
     "home_actions",

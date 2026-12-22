@@ -21,13 +21,14 @@ import ui.sdl as sdl_module
 from core.models import DownloadProgress, RomCandidate
 from core.worker import OperationResult
 from i18n import LANGUAGE_NAMES, Translator
-from i18n.format import format_mb, format_percent
+from i18n.format import format_date, format_mb, format_percent
 from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.sdl_ui import SdlKeyReader, SdlUI
-from ui.sdl_views import home_actions, render_ui
+from ui.sdl_views import hint_pairs, home_actions, render_ui
 from ui.terminal_ui import Option, make_option
 from ui.theme import DEFAULT_THEME, THEME_NAMES, get_theme
+from utils.text import format_size_for
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYWORDS = json.loads((ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
@@ -704,11 +705,15 @@ def test_home_history_and_exit_actions() -> None:
     ui = make_ui(lang="es", history_records_fn=lambda: records)
     ui.home_focus = "history"
     ui.handle_action("east")
-    assert ui.info_panel is not None
-    assert ui.info_panel["title"] == ui.translator.t("history.title")
-    rows = "\n".join(text for _style, text in ui.info_panel["rows"])
-    assert "1943" in rows and "fbneo" in rows
+    assert ui.history_active is True
+    assert ui.info_panel is None
+    assert ui.history_index == 0
+    assert len(ui.history_records) == 1
+    rendered = "\n".join(render(ui))
+    assert ui.translator.t("history.title") in rendered
+    assert "1943" in rendered and "fbneo" in rendered
     ui.handle_action("south")
+    assert ui.history_active is False
     assert ui.info_panel is None
 
     ui.home_focus = "exit"
@@ -1443,9 +1448,12 @@ def test_read_only_panels_scroll_and_close() -> None:
             }
         ]
     )
+    assert ui.history_active is True
+    assert ui.info_panel is None
     joined = "\n".join(render(ui))
     assert "Game" in joined and "snes" in joined
     ui.handle_action("south")
+    assert ui.history_active is False
 
     ui.show_space(
         {
@@ -3261,3 +3269,372 @@ def test_settings_jobs_respect_read_only() -> None:
     assert controller.perform_calls == ["clear_history"]
     assert ui.settings_status == "settings.status_read_only_action"
     assert ui.settings_status_kind == "error"
+
+
+# ----------------------------------------------------------------------
+# Selectable history panel
+# ----------------------------------------------------------------------
+
+
+def _history_records(count: int) -> list[dict[str, Any]]:
+    """Return oldest-first records, matching StateStore.load_history()."""
+    return [
+        {
+            "title": f"Game {index:02d}",
+            "system": "snes" if index % 2 else "nes",
+            "size_bytes": index * 1024,
+            "timestamp": f"2026-12-{index:02d}T10:00:00Z",
+            "path": f"/userdata/roms/snes/game-{index:02d}.sfc",
+        }
+        for index in range(1, count + 1)
+    ]
+
+
+def test_history_panel_lists_newest_first_and_renders_detail() -> None:
+    records = _history_records(25)
+    ui = make_ui(lang="es")
+    ui.show_history(records)
+    assert ui.history_active is True
+    assert ui.modal_active is True
+    assert ui.info_panel is None
+    assert len(ui.history_records) == 20
+    assert ui.history_records[0]["title"] == "Game 25"
+    assert ui.history_records[-1]["title"] == "Game 06"
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    assert ui.history_menu is None
+    assert ui.history_confirm is False
+    assert ui.history_status == ""
+
+    texts = render(ui)
+    joined = "\n".join(texts)
+    assert ui.translator.t("history.title") in joined
+    for title in ("Game 25", "Game 24", "Game 18"):
+        assert title in joined, title
+    assert "Game 17" not in joined
+    selected = ui.history_records[0]
+    assert selected["title"] in texts
+    assert selected["system"] in texts
+    assert format_size_for(ui.translator, selected["size_bytes"]) in texts
+    assert format_date(selected["timestamp"], "es") in texts
+    assert selected["path"] in texts
+    for key in (
+        "history.header_title",
+        "history.header_system",
+        "history.header_size",
+        "history.header_date",
+        "history.header_path",
+    ):
+        assert ui.translator.t(key) in texts
+
+    ui2 = make_ui(lang="en")
+    ui2.show_history({"records": _history_records(2)})
+    assert [record["title"] for record in ui2.history_records] == [
+        "Game 02",
+        "Game 01",
+    ]
+
+
+def test_history_panel_cursor_paging_and_scroll() -> None:
+    ui = make_ui(lang="en")
+    ui.show_history(_history_records(20))
+    ui.handle_action("up")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    for _ in range(8):
+        ui.handle_action("down")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 1
+    ui.handle_action("up")
+    assert ui.history_index == 7
+    assert ui.history_scroll <= ui.history_index < ui.history_scroll + 8
+    for _ in range(30):
+        ui.handle_action("down")
+    assert ui.history_index == 19
+    assert ui.history_scroll == 12
+    ui.handle_action("down")
+    assert ui.history_index == 19
+    for _ in range(30):
+        ui.handle_action("up")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+
+    ui.show_history(_history_records(20))
+    ui.handle_action("next_view")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 8
+    ui.handle_action("next_view")
+    assert ui.history_index == 16
+    assert ui.history_scroll == 12
+    ui.handle_action("prev_view")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 1
+    ui.handle_action("prev_view")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+
+
+def test_history_menu_redownload_cancel_and_run_prompt() -> None:
+    records = _history_records(3)
+    ui = make_ui(lang="en")
+    ui.show_history(records)
+    ui.handle_action("down")
+    assert ui.history_index == 1
+    ui.handle_action("east")
+    assert ui.history_menu == {"index": 0}
+    joined = "\n".join(render(ui))
+    for key in (
+        "history.action_redownload",
+        "history.action_delete",
+        "history.action_cancel",
+    ):
+        assert ui.translator.t(key) in joined, key
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 2}
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 2}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 0}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 0}
+    ui.handle_action("down")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.history_menu is None
+    assert ui.history_active is True
+    assert len(ui.history_records) == 3
+
+    backend = FakeBackend(["east", "east", "east"])
+    prompt_ui = make_ui(
+        lang="en", backend=backend, history_records_fn=lambda: records
+    )
+    prompt_ui.home_focus = "history"
+    assert prompt_ui.run_prompt() == ""
+    pending = prompt_ui.take_history_redownload()
+    assert pending is not None
+    assert pending["title"] == "Game 03"
+    assert prompt_ui.take_history_redownload() is None
+    assert prompt_ui.history_active is False
+    assert prompt_ui.history_records == []
+    assert prompt_ui.history_index == 0
+    assert prompt_ui.history_menu is None
+    assert prompt_ui.history_confirm is False
+    assert prompt_ui.history_status == ""
+
+
+def test_history_delete_confirmation_cancel_confirm_and_failure() -> None:
+    calls: list[int] = []
+
+    def delete(index: int) -> bool:
+        calls.append(index)
+        return True
+
+    ui = make_ui(lang="es")
+    ui.history_delete_fn = delete
+    ui.show_history(_history_records(3))
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("east")
+    assert ui.history_confirm is True
+    assert ui.history_menu is None
+    assert ui.history_confirm_index == 0
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.confirm_delete") in joined
+    assert ui.translator.t("settings.confirm_cancel") in joined
+    assert ui.translator.t("settings.confirm_ok") in joined
+    assert ui.translator.t("settings.confirm_title") in joined
+
+    # Cancel is focused by default: East right away cancels without deleting.
+    ui.handle_action("east")
+    assert ui.history_confirm is False
+    assert calls == []
+    assert [r["title"] for r in ui.history_records] == [
+        "Game 03",
+        "Game 02",
+        "Game 01",
+    ]
+    assert ui.history_index == 1
+
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("east")
+    assert calls == [1]
+    assert ui.history_confirm is False
+    assert [r["title"] for r in ui.history_records] == ["Game 03", "Game 01"]
+    assert ui.history_index == 1
+    assert ui.history_status == "history.done_delete"
+    ui.canvas.texts.clear()
+    assert ui.translator.t("history.done_delete") in "\n".join(render(ui))
+
+    def failing(index: int) -> bool:
+        calls.append(index)
+        return False
+
+    ui.history_delete_fn = failing
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert ui.history_confirm is False
+    assert len(ui.history_records) == 2
+    assert ui.history_status == "settings.status_error"
+    ui.canvas.texts.clear()
+    assert ui.translator.t("settings.status_error") in "\n".join(render(ui))
+
+    def broken(index: int) -> bool:
+        calls.append(index)
+        raise RuntimeError("boom")
+
+    ui.history_delete_fn = broken
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert len(ui.history_records) == 2
+    assert ui.history_status == "settings.status_error"
+
+    # Without a callback the local entry is removed.
+    ui.history_delete_fn = None
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert [r["title"] for r in ui.history_records] == ["Game 03"]
+    assert ui.history_status == "history.done_delete"
+
+
+def test_history_confirm_navigation_and_deleting_last_entry() -> None:
+    ui = make_ui(lang="en")
+    calls: list[int] = []
+    ui.history_delete_fn = lambda index: calls.append(index) or True
+    ui.show_history(_history_records(1))
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.history_confirm is True
+    ui.handle_action("right")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("left")
+    assert ui.history_confirm_index == 0
+    ui.handle_action("down")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("up")
+    assert ui.history_confirm_index == 0
+    ui.handle_action("south")
+    assert ui.history_confirm is False
+    assert calls == []
+    assert len(ui.history_records) == 1
+
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("enter")
+    assert calls == [0]
+    assert ui.history_records == []
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    assert ui.history_active is True
+    assert ui.history_status == "history.done_delete"
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.empty") in joined
+    assert ui.translator.t("history.done_delete") in joined
+    ui.handle_action("south")
+    assert ui.history_active is False
+
+
+def test_history_empty_panel_and_modal_lifecycle() -> None:
+    ui = make_ui(lang="en")
+    ui.show_help()
+    assert ui.info_panel is not None
+    ui.show_history([])
+    assert ui.history_active is True
+    assert ui.info_panel is None
+    assert ui.history_records == []
+    assert ui.modal_active is True
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.title") in joined
+    assert ui.translator.t("history.empty") in joined
+    for action in ("up", "down", "prev_view", "next_view", "east", "enter", "start"):
+        ui.handle_action(action)
+    assert ui.history_active is True
+    assert ui.history_menu is None
+    assert ui.history_confirm is False
+    assert ui.history_index == 0
+    ui.handle_action("south")
+    assert ui.history_active is False
+    assert ui.modal_active is False
+
+    ui.show_history(_history_records(2))
+    assert ui.modal_active is True
+    ui.set_busy("busy.working")
+    assert ui.busy is True
+    assert ui.history_active is False
+    assert ui.history_records == []
+    ui.clear_busy()
+
+    ui.show_history(_history_records(2))
+    ui.close_history()
+    assert ui.history_active is False
+    assert ui.modal_active is False
+
+    ui.show_history(_history_records(2))
+    ui._request_quit()
+    assert ui.history_active is False
+    assert ui._quit_requested is True
+
+    ui2 = make_ui(lang="en")
+    ui2.show_history(_history_records(2))
+    ui2.show_help()
+    assert ui2.history_active is False
+    assert ui2.info_panel is not None
+    ui2.show_history(_history_records(2))
+    assert ui2.info_panel is None
+    assert ui2.history_active is True
+
+
+def test_history_hints_fit_612_px_in_all_six_languages() -> None:
+    canvas = Canvas(640, 480)
+    max_width = 640 - 2 * 14
+    for lang in ("en", "es", "fr", "de", "it", "pt-BR"):
+        ui = make_ui(lang=lang)
+        ui.show_history(_history_records(2))
+        states = [
+            ("list", False, None),
+            ("menu", False, {"index": 0}),
+            ("confirm", True, None),
+        ]
+        for name, confirm, menu in states:
+            ui.history_confirm = confirm
+            ui.history_menu = menu
+            pairs = hint_pairs(ui, ui.translator)
+            assert pairs, (lang, name)
+            total = 0
+            for position, (button, action) in enumerate(pairs):
+                button_text = str(ui.translator.t(f"canvas.buttons.{button}"))
+                badge_w = canvas.text_width(button_text, "small") + 10
+                action_w = canvas.text_width(action, "small")
+                item_w = badge_w + 5 + action_w
+                if position:
+                    total += 12
+                total += item_w
+            assert total <= max_width, (lang, name, total)
+            joined = " ".join(action for _button, action in pairs)
+            for key in (
+                "hints.settings_move",
+                "hints.settings_select",
+                "hints.settings_back",
+            ):
+                assert ui.translator.t(key) in joined, (lang, name, key)
