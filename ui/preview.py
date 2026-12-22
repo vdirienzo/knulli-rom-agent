@@ -15,6 +15,8 @@ from typing import Any
 
 import i18n
 from core.settings import (
+    DEFAULT_IDLE_TIMEOUT,
+    IDLE_TIMEOUTS,
     LANGUAGE_NAMES,
     LARGE_FILE_CHOICES,
     apply_settings,
@@ -91,6 +93,14 @@ class PreviewController:
             ("predictor", "toggle"),
             ("dats", "toggle"),
             ("large_file_mb", "choice"),
+            ("show_battery", "toggle"),
+            ("show_clock", "toggle"),
+            ("idle_timeout", "choice"),
+            ("diagnostics", "action"),
+            ("export_report", "action"),
+            ("clear_history", "action"),
+            ("clear_lexicon", "action"),
+            ("discard_partials", "action"),
             ("restore_defaults", "action"),
         ]
 
@@ -109,6 +119,10 @@ class PreviewController:
             return bool(getattr(getattr(self._cfg, "search", None), "dats_enabled", True))
         if key == "large_file_mb":
             return self._large_file_mb
+        if key in ("show_battery", "show_clock"):
+            return False
+        if key == "idle_timeout":
+            return DEFAULT_IDLE_TIMEOUT
         return None
 
     def choices(self, key: str) -> list[tuple[Any, str]]:
@@ -128,6 +142,18 @@ class PreviewController:
             return [
                 (value, format_mb_for(self._translator, value))
                 for value in LARGE_FILE_CHOICES
+            ]
+        if key == "idle_timeout":
+            return [
+                (
+                    value,
+                    self._translator.t("settings.idle_never")
+                    if value == 0
+                    else self._translator.t(
+                        "settings.idle_minutes", minutes=value // 60
+                    ),
+                )
+                for value in IDLE_TIMEOUTS
             ]
         return []
 

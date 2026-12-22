@@ -126,6 +126,57 @@ def test_preview_controller_formats_large_file_choices_with_locale() -> None:
     assert dict(french.choices("large_file_mb"))[1024] == "1\u00a0024 Mo"
 
 
+def test_preview_controller_rows_match_real_controller(tmp_path: Path) -> None:
+    from core.settings import DEFAULT_IDLE_TIMEOUT, IDLE_TIMEOUTS
+    from core.settings_controller import SettingsController
+    from i18n import Translator
+    from ui.preview import PreviewController
+
+    translator = Translator("en")
+    real = SettingsController(
+        file_cfg=make_cfg(),
+        settings_path=tmp_path / "settings.json",
+        translator=translator,
+        ui=SimpleNamespace(),
+        cfg_sink=lambda _cfg: None,
+    )
+    preview = PreviewController(make_cfg(), translator)
+    expected_rows = [
+        ("language", "choice"),
+        ("theme", "choice"),
+        ("max_results", "stepper"),
+        ("region", "choice"),
+        ("predictor", "toggle"),
+        ("dats", "toggle"),
+        ("large_file_mb", "choice"),
+        ("show_battery", "toggle"),
+        ("show_clock", "toggle"),
+        ("idle_timeout", "choice"),
+        ("diagnostics", "action"),
+        ("export_report", "action"),
+        ("clear_history", "action"),
+        ("clear_lexicon", "action"),
+        ("discard_partials", "action"),
+        ("restore_defaults", "action"),
+    ]
+    assert preview.rows() == expected_rows
+    assert preview.rows() == real.rows()
+    expected_idle = [
+        (
+            value,
+            translator.t("settings.idle_never")
+            if value == 0
+            else translator.t("settings.idle_minutes", minutes=value // 60),
+        )
+        for value in IDLE_TIMEOUTS
+    ]
+    assert preview.choices("idle_timeout") == expected_idle
+    assert preview.choices("idle_timeout") == real.choices("idle_timeout")
+    assert preview.get("idle_timeout") == DEFAULT_IDLE_TIMEOUT
+    assert preview.get("show_battery") is False
+    assert preview.get("show_clock") is False
+
+
 def test_render_preview_settings_image_uses_requested_language_value(
     tmp_path: Path,
 ) -> None:
