@@ -497,6 +497,7 @@
     "done_discard": "Se descartaron las descargas parciales.",
     "done_report": "Informe guardado: {file}",
     "error_report": "No se pudo escribir el informe.",
+    "report_cancelled": "Exportación del informe cancelada.",
     "diagnostics_running": "Ejecutando diagnóstico..."
   },
   "idle": {

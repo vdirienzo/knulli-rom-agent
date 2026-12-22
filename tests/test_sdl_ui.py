@@ -2879,6 +2879,10 @@ def test_idle_paused_while_busy_and_during_startup() -> None:
     now2 = [1000.0]
     startup = make_ui(clock=lambda: now2[0], startup=True)
     startup.set_idle_timeout(30.0)
+    startup.set_idle_timeout(-5)
+    startup.set_idle_timeout("not-a-number")
+    startup.set_idle_timeout(None)
+    assert startup.idle_timeout == 30.0
     startup._tick_idle(now2[0])
     assert startup.last_input_at is None
     assert startup.idle_remaining is None
@@ -3077,8 +3081,8 @@ def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:
     assert cancel_event and cancel_event[0].is_set()
     assert ui2.busy is False
     assert ui2.settings_open is True
-    assert ui2.settings_status == ""
-    assert ui2.settings_status_kind == ""
+    assert ui2.settings_status == "settings.report_cancelled"
+    assert ui2.settings_status_kind == "ok"
 
     def failing_writer(cancel: Any) -> Path:
         raise OSError("disk full")

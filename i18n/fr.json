@@ -497,6 +497,7 @@
     "done_discard": "Téléchargements partiels supprimés.",
     "done_report": "Rapport enregistré : {file}",
     "error_report": "Impossible d’écrire le rapport.",
+    "report_cancelled": "Exportation du rapport annulée.",
     "diagnostics_running": "Diagnostics en cours…"
   },
   "idle": {

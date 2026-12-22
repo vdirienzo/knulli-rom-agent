@@ -34,6 +34,7 @@ M3_KEY_PLACEHOLDERS = {
     "settings.done_discard": (),
     "settings.done_report": ("file",),
     "settings.error_report": (),
+    "settings.report_cancelled": (),
     "settings.diagnostics_running": (),
     "idle.warning": ("seconds",),
     "diagnostics.title": (),

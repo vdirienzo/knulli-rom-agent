@@ -497,6 +497,7 @@
     "done_discard": "Downloads parciais descartados.",
     "done_report": "Relatório salvo: {file}",
     "error_report": "Não foi possível gravar o relatório.",
+    "report_cancelled": "Exportação do relatório cancelada.",
     "diagnostics_running": "Executando diagnóstico..."
   },
   "idle": {

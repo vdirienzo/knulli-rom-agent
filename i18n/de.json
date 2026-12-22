@@ -497,6 +497,7 @@
     "done_discard": "Teil-Downloads verworfen.",
     "done_report": "Bericht gespeichert: {file}",
     "error_report": "Der Bericht konnte nicht geschrieben werden.",
+    "report_cancelled": "Berichtsexport abgebrochen.",
     "diagnostics_running": "Diagnose läuft..."
   },
   "idle": {

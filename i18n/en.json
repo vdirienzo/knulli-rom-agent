@@ -497,6 +497,7 @@
     "done_discard": "Partial downloads discarded.",
     "done_report": "Report saved: {file}",
     "error_report": "Could not write the report.",
+    "report_cancelled": "Report export cancelled.",
     "diagnostics_running": "Running diagnostics..."
   },
   "idle": {

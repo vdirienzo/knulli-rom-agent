@@ -1000,7 +1000,7 @@ class SdlUI:
     def set_idle_timeout(self, seconds: Any) -> None:
         value = _to_float(seconds)
         if value is None or value < 0:
-            value = 0.0
+            return
         if value == self.idle_timeout:
             return
         self.idle_timeout = value
@@ -1353,7 +1353,7 @@ class SdlUI:
                 if self._quit_requested:
                     return
                 if cancel.is_set():
-                    self._set_settings_status("", "")
+                    self._set_settings_status("settings.report_cancelled", "ok")
                 elif error is not None or result is None:
                     self._set_settings_status("settings.error_report", "error")
                 else:

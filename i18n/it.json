@@ -497,6 +497,7 @@
     "done_discard": "Download parziali scartati.",
     "done_report": "Report salvato: {file}",
     "error_report": "Impossibile scrivere il report.",
+    "report_cancelled": "Esportazione del rapporto annullata.",
     "diagnostics_running": "Diagnostica in corso..."
   },
   "idle": {
