@@ -235,7 +235,6 @@ IMPORT_WHITELIST: dict[str, frozenset[str]] = {
     "tools/gen_font.py": (
         STDLIB_MODULES | {"rich", "PIL"} | LOCAL_APP_MODULES
     ),
-    "scripts/check_i18n.py": STDLIB_MODULES | {"i18n", "ui"},
 }
 
 ALLOWED_SPANISH_FILES = frozenset(
@@ -838,9 +837,7 @@ def check_imports(
     allowed = IMPORT_WHITELIST[category]
     normalized = filename.replace("\\", "/")
     for pattern, modules in IMPORT_WHITELIST.items():
-        if "/" in pattern and (
-            normalized == pattern or normalized.endswith("/" + pattern)
-        ):
+        if "/" in pattern and normalized == pattern:
             allowed = modules
             break
     try:
@@ -1316,7 +1313,12 @@ def test_import_scanner_negative_fixtures() -> None:
         category="app",
         filename="tools/archive.py",
     )
-    assert not check_imports(
+    assert check_imports(
+        "from PIL import Image\n",
+        category="app",
+        filename="foo/tools/gen_font.py",
+    )
+    assert check_imports(
         "from i18n import SUPPORTED_LANGUAGES\nfrom ui.canvas import Canvas\n",
         category="script",
         filename="scripts/check_i18n.py",

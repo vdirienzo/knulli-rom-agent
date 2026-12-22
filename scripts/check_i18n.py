@@ -6,20 +6,19 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
+import struct
 import unicodedata
+import zlib
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from i18n import SUPPORTED_LANGUAGES
-from ui.canvas import Canvas
-from ui.font import get_font
 
 FONT_SIZES = ("small", "normal", "bold", "title", "huge")
+SUPPORTED_LANGUAGES = ("en", "es", "fr", "de", "it", "pt-BR")
+_FONT_MAGIC = b"KRF2"
+_FONT_HEADER = struct.Struct("<HHHHI")
+_GLYPH_HEADER = struct.Struct("<IHhhHHH")
 WIDTH_BUDGETS = {"canvas.home.settings": (123, "normal")}
 FORBIDDEN_CODEPOINTS = frozenset(
     {0x202F, 0x2007, 0x2009, 0x2011, 0x2060, 0x00AD, 0x2028, 0x2029}
@@ -86,6 +85,18 @@ def _failure(path: str, key: str, problem: str) -> str:
     return f"{path}: {key}: {problem}"
 
 
+class _CatalogObject(dict):
+    """JSON object that remembers duplicate keys encountered while parsing."""
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        super().__init__()
+        self.duplicate_keys: list[str] = []
+        for key, value in pairs:
+            if key in self:
+                self.duplicate_keys.append(key)
+            self[key] = value
+
+
 def _read_catalog(
     path: Path, display: str, failures: list[str]
 ) -> Optional[dict[str, str]]:
@@ -103,18 +114,8 @@ def _read_catalog(
         failures.append(_failure(display, "-", f"invalid UTF-8: {exc}"))
         return None
 
-    duplicates: list[str] = []
-
-    def pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                duplicates.append(key)
-            result[key] = value
-        return result
-
     try:
-        data = json.loads(text, object_pairs_hook=pairs_hook)
+        data = json.loads(text, object_pairs_hook=_CatalogObject)
     except json.JSONDecodeError as exc:
         failures.append(
             _failure(
@@ -135,6 +136,12 @@ def _read_catalog(
     def walk(node: dict[str, Any], prefix: str) -> None:
         if not node and prefix:
             failures.append(_failure(display, prefix, "empty object"))
+        duplicates = getattr(node, "duplicate_keys", ())
+        for duplicate in duplicates:
+            key_path = f"{prefix}.{duplicate}" if prefix else str(duplicate)
+            failures.append(
+                _failure(display, key_path, "duplicate JSON key")
+            )
         for key, value in node.items():
             key_path = f"{prefix}.{key}" if prefix else str(key)
             if isinstance(value, dict):
@@ -151,8 +158,6 @@ def _read_catalog(
                 )
 
     walk(data, "")
-    for key in duplicates:
-        failures.append(_failure(display, key, "duplicate JSON key"))
     return flat
 
 
@@ -193,30 +198,147 @@ def _is_emoji(char: str) -> bool:
     return any(start <= codepoint <= end for start, end in EMOJI_RANGES)
 
 
-def _default_glyph_checker() -> GlyphChecker:
-    charsets: dict[str, set[str]] = {}
+class FontFormatError(ValueError):
+    """Raised when the KRF2 font container is missing or malformed."""
 
+
+def _load_font_faces(path: Path) -> dict[str, dict[str, int]]:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise FontFormatError(f"cannot read font: {exc}") from exc
+    if raw[:4] != _FONT_MAGIC:
+        raise FontFormatError("expected a KRF2 container")
+    try:
+        payload = zlib.decompress(raw[4:])
+    except zlib.error as exc:
+        raise FontFormatError(f"cannot decompress font: {exc}") from exc
+    if not payload:
+        raise FontFormatError("empty font payload")
+    font_count = payload[0]
+    position = 1
+    headers: list[tuple[str, int, int]] = []
+    for _ in range(font_count):
+        if position >= len(payload):
+            raise FontFormatError("truncated face header")
+        name_len = payload[position]
+        position += 1
+        if position + name_len > len(payload):
+            raise FontFormatError("truncated face name")
+        try:
+            name = payload[position : position + name_len].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise FontFormatError("invalid face name encoding") from exc
+        position += name_len
+        if position + _FONT_HEADER.size > len(payload):
+            raise FontFormatError("truncated face metadata")
+        _px, _ascent, _line_height, glyph_count, glyph_offset = (
+            _FONT_HEADER.unpack_from(payload, position)
+        )
+        position += _FONT_HEADER.size
+        headers.append((name, glyph_count, glyph_offset))
+    faces: dict[str, dict[str, int]] = {}
+    for name, glyph_count, glyph_offset in headers:
+        position = glyph_offset
+        advances: dict[str, int] = {}
+        for _ in range(glyph_count):
+            if position + _GLYPH_HEADER.size > len(payload):
+                raise FontFormatError(
+                    f"truncated glyph record in face {name!r}"
+                )
+            (
+                codepoint,
+                advance,
+                _xoff,
+                _yoff,
+                _width,
+                _height,
+                pixel_count,
+            ) = _GLYPH_HEADER.unpack_from(payload, position)
+            position += _GLYPH_HEADER.size
+            data_end = position + pixel_count * 3
+            if data_end > len(payload):
+                raise FontFormatError(
+                    f"truncated glyph pixels in face {name!r}"
+                )
+            position = data_end
+            try:
+                char = chr(codepoint)
+            except ValueError as exc:
+                raise FontFormatError(
+                    f"invalid codepoint U+{codepoint:X} in face {name!r}"
+                ) from exc
+            advances[char] = advance
+        faces[name] = advances
+    missing = [name for name in FONT_SIZES if name not in faces]
+    if missing:
+        raise FontFormatError("missing font face(s): " + ", ".join(missing))
+    return faces
+
+
+def _glyph_checker_for_faces(
+    faces: dict[str, dict[str, int]],
+) -> GlyphChecker:
     def checker(char: str, size: str) -> bool:
-        chars = charsets.get(size)
-        if chars is None:
-            font = get_font(size)
-            if getattr(font, "_payload", None) is not None:
-                chars = set(font._build_index())
-            else:
-                chars = set(font.glyphs)
-            charsets[size] = chars
-        return char in chars
+        return char in faces[size]
 
     return checker
 
 
-def _default_width_measurer() -> WidthMeasurer:
-    canvas = Canvas(640, 480)
-
+def _width_measurer_for_faces(
+    faces: dict[str, dict[str, int]],
+) -> WidthMeasurer:
     def measure(text: str, font: str = "normal") -> int:
-        return canvas.text_width(text, font)
+        advances = faces.get(font, faces["normal"])
+        fallback = advances.get("?", faces["normal"].get("?", 0))
+        return sum(advances.get(char, fallback) for char in text)
 
     return measure
+
+
+def _supported_languages(root_path: Path, failures: list[str]) -> list[str]:
+    path = root_path / "i18n" / "languages.json"
+    display = "i18n/languages.json"
+    if not path.is_file():
+        return list(SUPPORTED_LANGUAGES)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        failures.append(_failure(display, "-", f"cannot read file: {exc}"))
+        return list(SUPPORTED_LANGUAGES)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        failures.append(_failure(display, "-", "UTF-8 BOM is not allowed"))
+        raw = raw[3:]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        failures.append(_failure(display, "-", f"invalid UTF-8: {exc}"))
+        return list(SUPPORTED_LANGUAGES)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        failures.append(
+            _failure(
+                display,
+                "-",
+                f"invalid JSON: {exc.msg} at {exc.lineno}:{exc.colno}",
+            )
+        )
+        return list(SUPPORTED_LANGUAGES)
+    if not isinstance(data, dict) or not data:
+        failures.append(
+            _failure(display, "-", "expected a non-empty JSON object")
+        )
+        return list(SUPPORTED_LANGUAGES)
+    tags: list[str] = []
+    for tag in data:
+        if not isinstance(tag, str) or not tag:
+            failures.append(
+                _failure(display, "-", "language tag must be a non-empty string")
+            )
+            continue
+        tags.append(tag)
+    return tags or list(SUPPORTED_LANGUAGES)
 
 
 def _check_plurals(display: str, flat: dict[str, str], failures: list[str]) -> None:
@@ -255,9 +377,10 @@ def validate(
     root_path = Path(root)
     i18n_dir = root_path / "i18n"
     failures: list[str] = []
+    supported = _supported_languages(root_path, failures)
 
     if langs is None:
-        requested = list(SUPPORTED_LANGUAGES)
+        requested = list(supported)
         explicit = False
     else:
         requested = []
@@ -276,7 +399,7 @@ def validate(
             failures.append(_failure(display, "-", "missing file"))
 
     if require_all:
-        for tag in SUPPORTED_LANGUAGES:
+        for tag in supported:
             if tag in requested:
                 continue
             if not (i18n_dir / f"{tag}.json").is_file():
@@ -300,14 +423,23 @@ def validate(
                 _failure(en_display, "-", "missing English reference catalog")
             )
 
-    if glyph_checker is None:
-        glyph_checker = _default_glyph_checker()
-    if width_measurer is None:
-        width_measurer = _default_width_measurer()
+    font_data: Optional[dict[str, dict[str, int]]] = None
+    if glyph_checker is None or width_measurer is None:
+        try:
+            font_data = _load_font_faces(
+                root_path / "data" / "ui_font.bin"
+            )
+        except FontFormatError as exc:
+            failures.append(_failure("data/ui_font.bin", "-", str(exc)))
+    if glyph_checker is None and font_data is not None:
+        glyph_checker = _glyph_checker_for_faces(font_data)
+    if width_measurer is None and font_data is not None:
+        width_measurer = _width_measurer_for_faces(font_data)
 
     glyph_cache: dict[tuple[str, str], bool] = {}
 
     def glyph_available(char: str, size: str) -> bool:
+        assert glyph_checker is not None
         pair = (char, size)
         if pair not in glyph_cache:
             glyph_cache[pair] = bool(glyph_checker(char, size))
@@ -362,24 +494,25 @@ def validate(
                     _failure(display, key, "stray brace in value")
                 )
 
-            missing_by_char: list[tuple[str, list[str]]] = []
-            for char in dict.fromkeys(value):
-                missing_sizes = [
-                    size
-                    for size in FONT_SIZES
-                    if not glyph_available(char, size)
-                ]
-                if missing_sizes:
-                    missing_by_char.append((char, missing_sizes))
-            for char, missing_sizes in missing_by_char:
-                failures.append(
-                    _failure(
-                        display,
-                        key,
-                        f"missing glyph U+{ord(char):04X} at font size(s): "
-                        + ", ".join(missing_sizes),
+            if glyph_checker is not None:
+                missing_by_char: list[tuple[str, list[str]]] = []
+                for char in dict.fromkeys(value):
+                    missing_sizes = [
+                        size
+                        for size in FONT_SIZES
+                        if not glyph_available(char, size)
+                    ]
+                    if missing_sizes:
+                        missing_by_char.append((char, missing_sizes))
+                for char, missing_sizes in missing_by_char:
+                    failures.append(
+                        _failure(
+                            display,
+                            key,
+                            f"missing glyph U+{ord(char):04X} at font size(s): "
+                            + ", ".join(missing_sizes),
+                        )
                     )
-                )
 
         _check_plurals(display, flat, failures)
 
@@ -432,18 +565,19 @@ def validate(
                         )
                     )
 
-        for key, (limit, font) in WIDTH_BUDGETS.items():
-            if key not in flat:
-                continue
-            width = width_measurer(flat[key], font)
-            if width > limit:
-                failures.append(
-                    _failure(
-                        display,
-                        key,
-                        f"width {width} px exceeds budget {limit} px",
+        if width_measurer is not None:
+            for key, (limit, font) in WIDTH_BUDGETS.items():
+                if key not in flat:
+                    continue
+                width = width_measurer(flat[key], font)
+                if width > limit:
+                    failures.append(
+                        _failure(
+                            display,
+                            key,
+                            f"width {width} px exceeds budget {limit} px",
+                        )
                     )
-                )
 
     return failures
 
