@@ -454,6 +454,120 @@ def test_readme_documents_m3_chips_idle_diagnostics_maintenance_and_input_log() 
         assert token in status, f"README.md Status: missing {token}"
 
 
+def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
+    text = _read(README)
+    status = _section(text, "## Status of this version")
+    for token in (
+        "Resumable downloads",
+        "deterministic",
+        ".part",
+        ".meta",
+        "Download again",
+        "Delete from history",
+        "read-only",
+    ):
+        assert token in status, f"README.md Status: missing {token}"
+    canvas = _subsection(text, "### Canvas UI controls (console default)")
+    for token in (
+        "history action menu",
+        "Download again",
+        "Delete from history",
+        "Cancel",
+        "history.action_redownload",
+        "history.action_delete",
+        "history.action_cancel",
+        "history.confirm_delete",
+        "history.done_delete",
+        "history.error_redownload",
+        "Delete this entry from the history?",
+        "Entry deleted.",
+        "This entry cannot be downloaded again.",
+        "resume.available",
+        "A partial download exists ({percent}). It will be resumed.",
+        "subtracts",
+        "read-only",
+    ):
+        assert token in canvas, f"README.md Canvas UI controls: missing {token}"
+    tools = _section(text, "## Tools, downloads, systems and BIOS")
+    for token in (
+        "Resumable downloads",
+        "partial_base_path",
+        "sha256(url + NUL + destination)[:16]",
+        "Range",
+        "If-Range",
+        "206",
+        "200",
+        "416",
+        "408/429/5xx",
+        "cleanup_stale_partials",
+        "cleanup_max_age_h",
+        "resume:NN",
+        "Discard partial downloads",
+        "settings.confirm_discard",
+        "settings.done_discard",
+        "Cancellations",
+        "transient",
+        "incomplete",
+        "stall",
+        "integrity",
+        "checksum mismatch",
+        "size mismatch",
+        "empty file",
+        "too large",
+        "never deletes ROM files",
+        "--dry-run",
+        "History actions",
+        "history.json",
+        "history.error_redownload",
+        "normal confirmation",
+        "provenance",
+        "approval gate",
+        "terminal UI",
+        "read-only",
+    ):
+        assert token in tools, f"README.md Tools/downloads: missing {token}"
+    configuration = _section(text, "## Configuration")
+    for token in (
+        "cleanup_max_age_h",
+        "sha256(url + NUL + destination)[:16]",
+        "partial",
+        ".part",
+        ".meta",
+        "Discard partial downloads",
+    ):
+        assert token in configuration, f"README.md Configuration: missing {token}"
+    settings = _section(text, "## Settings menu")
+    for token in (
+        "settings.confirm_discard",
+        "settings.done_discard",
+        "Discard all partial downloads?",
+        "Partial downloads discarded.",
+        "never deletes ROM files",
+    ):
+        assert token in settings, f"README.md Settings menu: missing {token}"
+    device = _section(text, "## Verify on device")
+    rows: dict[int, str] = {}
+    for line in device.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells and cells[0].isdigit():
+            rows[int(cells[0])] = " | ".join(cells[1:])
+    assert 4 in rows and "keep" in rows[4] and ".meta" in rows[4]
+    assert 33 in rows and "Resum" in rows[33] and "resume.available" in rows[33]
+    assert (
+        34 in rows
+        and "History actions" in rows[34]
+        and "history.error_redownload" in rows[34]
+    )
+    for stale in (
+        "deletes `.part` files and staging",
+        "Read-only from the in-memory history",
+        "removes `.part` and staging files",
+    ):
+        assert stale not in text, f"README.md: stale behavior documented: {stale}"
+
+
 def test_icon_source_exists_and_installer_uses_it() -> None:
     icon = REPO_ROOT / "data" / "knulli-rom-agent.png"
     assert icon.is_file()
