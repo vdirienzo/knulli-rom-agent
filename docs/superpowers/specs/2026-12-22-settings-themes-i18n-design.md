@@ -94,10 +94,10 @@ None needs the product owner; the answers below are decisions.
    interface language.
 4. **Read-only modes** (`--dry-run`, `--no-settings`). The store never writes. The
    menu opens, values change in memory, and the status line shows
-   `settings.status_read_only`. The actions that write (export report, clear
-   history, clear learned words, discard partials, restore defaults) are refused
-   with `settings.status_read_only_action`. `--preview` reads the settings file
-   like a normal run and writes nothing.
+   `settings.status_read_only`. All six settings actions (diagnostics, export
+   report, clear history, clear learned words, discard partials, restore
+   defaults) are refused with `settings.status_read_only_action`. `--preview`
+   reads the settings file like a normal run and writes nothing.
 5. **Discard partial downloads.** A sixteenth settings row, the last action before
    restore defaults; `ACTION_KEYS` has six entries.
 6. **Failures and partials.** A download that ends on a transient error (network,
@@ -386,10 +386,13 @@ With `settings_controller is None` the home screen keeps three actions.
   `AppConfig`; `--check` keeps its current output and exit codes.
 - `core/diagnostics.py` runs the same checks plus battery, partial downloads,
   settings file and theme contrast on the worker, with a cancel callback.
-- The report contains versions, platform, the effective configuration with the
-  source of every value and secrets replaced by `***REDACTED***`, the check
-  results, the power snapshot and the last 200 log lines. It is written
-  atomically to `<state_dir>/diagnostics-<UTC>.txt`, capped at 256 KiB.
+- The report contains versions, platform, the effective configuration from a
+  fixed allowlist with secrets redacted (`llm.api_key` is `***REDACTED***`), the
+  API key presence and source (never the value), the settings file source
+  (`defaults` or the settings file), the check results, the power snapshot and
+  the last 200 log lines. It does not include per-value provenance for every
+  key. It is written atomically to `<state_dir>/diagnostics-<UTC>.txt`, capped
+  at 256 KiB.
 
 ## 11. Resumable downloads
 

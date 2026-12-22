@@ -199,9 +199,16 @@ def test_render_preview_applies_stored_settings_to_cfg(
     seen = []
     original = preview_module._render_screen
 
-    def capture(screen, *, cfg, theme, lang, lang_value):
-        seen.append((screen, cfg, theme, lang, lang_value))
-        return original(screen, cfg=cfg, theme=theme, lang=lang, lang_value=lang_value)
+    def capture(screen, *, cfg, theme, lang, lang_value, settings=None):
+        seen.append((screen, cfg, theme, lang, lang_value, settings))
+        return original(
+            screen,
+            cfg=cfg,
+            theme=theme,
+            lang=lang,
+            lang_value=lang_value,
+            settings=settings,
+        )
 
     monkeypatch.setattr(preview_module, "_render_screen", capture)
     settings_path = tmp_path / "settings.json"
@@ -213,13 +220,78 @@ def test_render_preview_applies_stored_settings_to_cfg(
     out = tmp_path / "out"
     render_preview(out, cfg=make_cfg(), settings_path=settings_path)
     assert len(seen) == len(PREVIEW_SCREENS)
-    screen, cfg, theme, _lang, lang_value = seen[0]
+    screen, cfg, theme, _lang, lang_value, loaded_settings = seen[0]
     assert screen == "home"
     assert theme == "matrix"
     assert lang_value == "auto"
     assert cfg.ui.max_results == 3
     assert cfg.input.predictor is False
+    assert loaded_settings is not None
+    assert loaded_settings.theme == "matrix"
+    assert loaded_settings.max_results == 3
+    assert loaded_settings.predictor is False
     assert settings_path.read_bytes() == raw
+
+
+def test_render_preview_uses_saved_show_clock_and_chips_without_writing_state(
+    tmp_path: Path,
+) -> None:
+    from core.settings import Settings
+    from i18n import Translator
+    from i18n.format import format_time
+    from ui.preview import PREVIEW_TIME, PreviewController, _build_ui
+    from ui.settings_view import row_value_text
+
+    state = tmp_path / "state"
+    state.mkdir()
+    settings_path = state / "settings.json"
+    raw = (
+        b'{"version": 1, "show_battery": true, "show_clock": true, '
+        b'"idle_timeout": 60}\n'
+    )
+    settings_path.write_bytes(raw)
+    out_default = tmp_path / "default"
+    out_saved = tmp_path / "saved"
+    render_preview(out_default, cfg=make_cfg(), theme="matrix", lang="en")
+    render_preview(
+        out_saved,
+        cfg=make_cfg(),
+        theme="matrix",
+        lang="en",
+        settings_path=settings_path,
+    )
+    assert (out_saved / "01-home.ppm").read_bytes() != (
+        out_default / "01-home.ppm"
+    ).read_bytes()
+    assert (out_saved / "07-settings.ppm").read_bytes() != (
+        out_default / "07-settings.ppm"
+    ).read_bytes()
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in state.iterdir()) == ["settings.json"]
+
+    translator = Translator("en")
+    saved = Settings(show_battery=True, show_clock=True, idle_timeout=60)
+    controller = PreviewController(make_cfg(), translator, settings=saved)
+    assert controller.get("show_battery") is True
+    assert controller.get("show_clock") is True
+    assert controller.get("idle_timeout") == 60
+    settings_ui = SimpleNamespace(settings_controller=controller)
+    assert row_value_text(
+        settings_ui, translator, "show_clock", "toggle"
+    ) == translator.t("settings.on")
+
+    ui = _build_ui(
+        make_cfg(),
+        theme="matrix",
+        lang="en",
+        lang_value="en",
+        startup=False,
+        settings=saved,
+    )
+    assert ui.show_battery is True
+    assert ui.show_clock is True
+    assert ui.idle_timeout == 60.0
+    assert ui.clock_text == format_time(PREVIEW_TIME, "en")
 
 
 def test_render_preview_writes_no_state(tmp_path: Path) -> None:

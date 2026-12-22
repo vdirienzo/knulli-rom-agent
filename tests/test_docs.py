@@ -425,6 +425,9 @@ def test_readme_documents_m3_chips_idle_diagnostics_maintenance_and_input_log() 
         "20 s",
         "Exiting in {seconds} s. Press any button to stay.",
         "logged only as `char`",
+        "all six settings actions",
+        "settings.status_read_only_action",
+        "no per-value provenance",
     ):
         assert token in text, f"README.md: missing {token}"
     canvas = _subsection(text, "### Canvas UI controls (console default)")

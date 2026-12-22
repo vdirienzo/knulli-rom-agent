@@ -2666,6 +2666,26 @@ def test_header_draws_clock_and_battery_chips_only_when_enabled() -> None:
         assert "%" not in "\n".join(texts)
 
 
+def test_header_english_clock_chip_preserves_no_break_space() -> None:
+    from datetime import datetime
+    from i18n.format import format_time
+
+    clock_text = format_time(datetime(2024, 3, 5, 15, 7), "en")
+    assert clock_text == "3:07\u00a0PM"
+    ui = make_ui(lang="en")
+    ui.set_clock_text(clock_text)
+    ui.set_show_clock(True)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert clock_text in texts
+    assert "3:07 PM" not in texts
+
+    ui.set_clock_text("3:07\u00a0PM\x00")
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "3:07\u00a0PM" in texts
+
+
 def test_header_battery_colors_by_capacity_and_charging() -> None:
     theme = get_theme(DEFAULT_THEME)
     cases = (
@@ -3034,6 +3054,61 @@ def test_settings_diagnostics_success_and_error() -> None:
     assert ui2.settings_open is True
     assert ui2.settings_status == "settings.status_error"
     assert ui2.settings_status_kind == "error"
+
+
+def test_diagnostics_panel_opened_from_settings_is_interactive() -> None:
+    runner_calls: list[Any] = []
+    writer_calls: list[Any] = []
+
+    def runner(cancel: Any) -> list[tuple[str, str, str]]:
+        runner_calls.append(cancel)
+        return [("ok", "Python", "3.12")]
+
+    def writer(cancel: Any) -> Path:
+        writer_calls.append(cancel)
+        return Path("diagnostics-20261222.txt")
+
+    controller = _JobController(
+        rows=[("export_report", "action"), ("diagnostics", "action")],
+        runner=runner,
+        writer=writer,
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert ui.info_panel is not None
+    assert ui.settings_open is True
+    assert len(runner_calls) == 1
+
+    scroll = ui.info_panel["scroll"]
+    ui.handle_action("down")
+    assert ui.info_panel is not None
+    assert ui.info_panel["scroll"] == scroll + 24
+    assert ui.settings_index == 0
+    assert len(runner_calls) == 1
+
+    ui.handle_action("south")
+    assert ui.info_panel is None
+    assert ui.settings_open is True
+    assert len(runner_calls) == 1
+    assert writer_calls == []
+
+    # Reopening the panel keeps East on the panel, never on a hidden row.
+    ui.show_diagnostics([("ok", "Python", "3.12")])
+    assert ui.info_panel is not None
+    ui.handle_action("east")
+    assert ui.info_panel is None
+    assert ui.settings_open is True
+    assert writer_calls == []
+
+
+def test_select_and_confirm_return_immediately_after_quit_requested() -> None:
+    ui = make_ui(backend=_QuietBackend())
+    ui._request_quit()
+    assert ui.select(sample_options(3), "Candidates") is None
+    assert ui.selection_active is False
+    assert ui.confirm({"title": "Super Mario World"}) is False
+    assert ui.confirm_active is False
 
 
 def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:

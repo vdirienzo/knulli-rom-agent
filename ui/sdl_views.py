@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -270,6 +271,21 @@ def panel(
     if accent is not None:
         bar_w = min(54, max(16, w // 5))
         canvas.fill_rect(x + 10, y, bar_w, max(2, thickness), accent)
+
+
+def _clean_clock_text(value: Any, max_len: int = 16) -> str:
+    """Strip control characters from the internal clock text without collapsing spaces."""
+    if not isinstance(value, str):
+        return ""
+    kept: list[str] = []
+    for char in value:
+        code = ord(char)
+        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            continue
+        if unicodedata.category(char) in ("Cc", "Cf", "Cs"):
+            continue
+        kept.append(char)
+    return "".join(kept)[:max_len]
 
 
 def chip_width(canvas: Canvas, text: str, font: str = "small", pad: int = 6) -> int:
@@ -553,7 +569,7 @@ def draw_header(
                 height=22,
             )
 
-    clock_label = sanitize_untrusted(str(clock_text or ""), max_len=16)
+    clock_label = _clean_clock_text(clock_text, max_len=16)
     if clock_label:
         width = chip_width(canvas, clock_label, "small", 7)
         left = reserve(width)

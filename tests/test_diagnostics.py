@@ -358,6 +358,50 @@ def test_write_report_redacts_config_key_without_explicit_secrets(
     assert "***REDACTED***" in text
 
 
+def test_run_diagnostics_custom_config_path_uses_adjacent_dotenv_key_source(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_cfg(tmp_path)
+    translator = FakeTranslator()
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    config_path = custom / "config.yaml"
+    config_path.write_text("ui:\n  language: en\n", encoding="utf-8")
+    dotenv_path = custom / ".env"
+    secret = "sk-adjacent-dotenv-secret"
+    dotenv_path.write_text(f"ANTHROPIC_API_KEY={secret}\n", encoding="utf-8")
+    os.chmod(dotenv_path, 0o600)
+
+    rows = _run(cfg, translator, env={}, config_path=config_path)
+    by_title = {title: (status, detail) for status, title, detail in rows}
+    status, detail = by_title[DIAGNOSTICS_TEXTS["diagnostics.check.api_key"]]
+    assert status == "warn"
+    assert f"dotenv:{dotenv_path}" in detail
+    assert secret not in detail
+
+
+def test_write_report_redacts_env_only_key_without_config_key_or_secrets(
+    tmp_path: Path,
+) -> None:
+    from core.diagnostics import write_report
+
+    fake_key = "sk-env-only-secret-value"
+    cfg = _make_cfg(tmp_path)
+    translator = FakeTranslator()
+    rows = [("ok", "Title", f"detail {fake_key}")]
+    report_path = tmp_path / "report.txt"
+    write_report(
+        report_path,
+        cfg,
+        translator,
+        rows,
+        env={"ANTHROPIC_API_KEY": fake_key},
+    )
+    text = report_path.read_text(encoding="utf-8")
+    assert fake_key not in text
+    assert "***REDACTED***" in text
+
+
 def test_write_report_tolerates_missing_log_file(tmp_path: Path) -> None:
     from core.diagnostics import write_report
 

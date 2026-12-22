@@ -814,12 +814,16 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
     title = _translator_message(translator, "selection.title", "Candidates")
     position = 0
     while True:
+        if getattr(ui, "_quit_requested", False):
+            return True
         selected = ui.select(
             options,
             title,
             resolve_text=resolve_text,
             initial_index=position,
         )
+        if getattr(ui, "_quit_requested", False):
+            return True
         if selected is None:
             return _reader_eof(getattr(ui, "key_reader", None))
         try:
@@ -843,6 +847,8 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
             index,
             quiet_confirmation_cancel=True,
         )
+        if getattr(ui, "_quit_requested", False):
+            return True
         if isinstance(result, Mapping) and result.get("error") == "confirmation_cancelled":
             clear = getattr(ctx.provenance, "clear_rejections", None)
             if callable(clear):
@@ -1821,6 +1827,7 @@ def run_app(
                     state_dir=cfg_now.paths.state_dir,
                     temp_dir=cfg_now.paths.effective_temp_dir,
                     cancel=cancel,
+                    config_path=config_path_local,
                 )
 
             def _diagnostics_runner(
@@ -1851,6 +1858,7 @@ def run_app(
                     env=os.environ,
                     log_path=cfg_now.paths.log_file,
                     secrets=secret_values,
+                    config_path=config_path_local,
                 )
 
             controller = SettingsController(

@@ -290,13 +290,14 @@ def _check_api_key(
     cfg: AppConfig,
     env_map: Mapping[str, str],
     translator: Any,
+    config_path: str | os.PathLike[str] | None = None,
 ) -> tuple[str, str]:
     try:
         resolution = resolve_api_key(
             cfg,
             env=env_map,
             project_root=PROJECT_ROOT,
-            config_path=PROJECT_ROOT / "config.yaml",
+            config_path=config_path,
         )
     except Exception:
         return "fail", _t(translator, "diagnostics.detail.missing_key")
@@ -503,6 +504,7 @@ def run_diagnostics(
     temp_dir: str | os.PathLike[str] | None = None,
     cancel: Any = None,
     now: Any = None,
+    config_path: str | os.PathLike[str] | None = None,
 ) -> list[tuple[str, str, str]]:
     """Run every diagnostic check and return localized (status, title, detail).
 
@@ -535,7 +537,10 @@ def run_diagnostics(
             "llm_host",
             lambda: _check_probe(probe, cfg.llm.base_url, translator),
         ),
-        ("api_key", lambda: _check_api_key(cfg, env_map, translator)),
+        (
+            "api_key",
+            lambda: _check_api_key(cfg, env_map, translator, config_path),
+        ),
         ("tools", lambda: _check_tools(translator)),
         ("dicts", lambda: _check_dicts(translator)),
         ("locale", lambda: _check_locale(cfg, env_map, translator)),
@@ -599,6 +604,7 @@ def _collect_secrets(
     cfg: AppConfig,
     env: Mapping[str, str] | None,
     secrets: Sequence[str] | None,
+    config_path: str | os.PathLike[str] | None = None,
 ) -> list[str]:
     values: list[str] = []
     if secrets:
@@ -614,7 +620,7 @@ def _collect_secrets(
             cfg,
             env=os.environ if env is None else env,
             project_root=PROJECT_ROOT,
-            config_path=PROJECT_ROOT / "config.yaml",
+            config_path=config_path,
         )
     except Exception:
         resolution = None
@@ -714,10 +720,11 @@ def write_report(
     log_path: str | os.PathLike[str] | None = None,
     secrets: Sequence[str] | None = None,
     now: Any = None,
+    config_path: str | os.PathLike[str] | None = None,
 ) -> Path:
     """Write the redacted diagnostics report atomically and return its path."""
     target = Path(path)
-    secret_values = _collect_secrets(cfg, env, secrets)
+    secret_values = _collect_secrets(cfg, env, secrets, config_path)
     try:
         title = translator.t("diagnostics.title")
     except Exception:

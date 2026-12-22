@@ -255,6 +255,7 @@ def main(argv: list[str] | None = None, *, deps: Any = None) -> int:
                     or cfg.ui.language
                     or "auto"
                 ),
+                settings=settings,
             )
         except Exception as exc:
             _print_error(f"could not render preview: {type(exc).__name__}")

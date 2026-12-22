@@ -15,6 +15,7 @@ from typing import Any
 import core.diagnostics as diagnostics_module
 import main as main_module
 import ui.sdl_ui as sdl_ui_module
+from core.models import RomCandidate
 from core.power import BatteryStatus
 from core.worker import OperationResult
 from i18n.format import format_time
@@ -296,6 +297,62 @@ def test_tick_callback_samples_battery_every_thirty_seconds_and_clock_on_minute(
     assert ui.clock_text == format_time(later, "en")
 
 
+def test_idle_timeout_during_confirmation_in_selection_flow_exits(
+    tmp_path: Path, monkeypatch
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "settings.json").write_text(
+        json.dumps({"version": 1, "idle_timeout": 60}), encoding="utf-8"
+    )
+    candidate = RomCandidate(
+        identifier="item-1943",
+        system="fbneo",
+        title="1943 (World)",
+        filename="1943.zip",
+        url="https://archive.org/download/item-1943/1943.zip",
+        size_bytes=1024,
+        region="World",
+        regions=["World"],
+        revision=None,
+        disc=None,
+        provider="archive_org",
+        ia_source="original",
+        md5=None,
+        sha1=None,
+        downloads=10,
+        is_archive=False,
+        is_bundle=False,
+        format="zip",
+        score=1.0,
+    )
+    provider = FakeProvider([candidate])
+    now = [0.0]
+    steps: list[Any] = (
+        [f"char:{char}" for char in "1943"]
+        + ["start", "east", (None, 100.0, None)]
+    )
+    backend = ScriptedBackend(steps, now=now)
+    records = _install_sdl(monkeypatch, backend)
+    deps = _deps(
+        search_provider=provider,
+        clock=lambda: now[0],
+    )
+    code = main_module.main(_sdl_args(tmp_path, "--dry-run"), deps=deps)
+    assert code == 0
+    ui = records.instances[0]
+    assert ui._quit_requested is True
+    assert ui.confirm_active is False
+    assert ui.selection_active is False
+    assert provider.calls and provider.calls[0][0] == "1943"
+    assert not backend.steps
+    assert not [
+        text
+        for kind, text in ui.transcript
+        if kind == "agent" and "Dry run:" in text
+    ]
+
+
 def test_diagnostics_row_shows_rows_from_runner(tmp_path: Path, monkeypatch) -> None:
     state = tmp_path / "state"
     state.mkdir()
@@ -329,6 +386,7 @@ def test_diagnostics_row_shows_rows_from_runner(tmp_path: Path, monkeypatch) -> 
     assert kwargs["settings_source"] == "file"
     assert Path(kwargs["state_dir"]) == state
     assert Path(kwargs["temp_dir"]) == state / "tmp"
+    assert Path(kwargs["config_path"]) == ROOT / "config.yaml"
     assert isinstance(kwargs["cancel"], threading.Event)
 
 
@@ -339,6 +397,10 @@ def test_export_report_writes_redacted_file_under_state_dir(
     settings_dir = tmp_path / "custom-settings"
     settings_dir.mkdir()
     settings_file = settings_dir / "settings.json"
+    config_dir = tmp_path / "custom-config"
+    config_dir.mkdir()
+    config_file = config_dir / "config.yaml"
+    config_file.write_text('ui:\n  language: "en"\n', encoding="utf-8")
     secret = "sk-m3-app-secret-123456789"
     monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
     rows = [("warn", "Secret", f"token {secret}")]
@@ -378,7 +440,14 @@ def test_export_report_writes_redacted_file_under_state_dir(
         "battery_reader": battery_reader,
     }
     code = main_module.main(
-        _sdl_args(tmp_path, "--settings", str(settings_file)), deps=deps
+        _sdl_args(
+            tmp_path,
+            "--settings",
+            str(settings_file),
+            "--config",
+            str(config_file),
+        ),
+        deps=deps,
     )
     assert code == 0
     reports = list(state.glob("diagnostics-*.txt"))
@@ -399,6 +468,7 @@ def test_export_report_writes_redacted_file_under_state_dir(
     assert run_kwargs["settings_source"] == "defaults"
     assert Path(run_kwargs["state_dir"]) == state
     assert Path(run_kwargs["temp_dir"]) == state / "tmp"
+    assert Path(run_kwargs["config_path"]) == config_file.resolve()
     assert len(write_calls) == 1
     write_call = write_calls[0]
     assert write_call["path"] == report
@@ -406,6 +476,7 @@ def test_export_report_writes_redacted_file_under_state_dir(
     assert write_call["env"] is os.environ
     assert Path(write_call["log_path"]) == state / "agent.log"
     assert write_call["secrets"] == [secret]
+    assert Path(write_call["config_path"]) == config_file.resolve()
     assert any(
         key == "settings.done_report" and params.get("file") == report.name
         for key, _kind, params in records.statuses

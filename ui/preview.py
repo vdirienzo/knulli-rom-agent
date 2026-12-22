@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import struct
 import zlib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +20,12 @@ from core.settings import (
     IDLE_TIMEOUTS,
     LANGUAGE_NAMES,
     LARGE_FILE_CHOICES,
+    Settings,
     apply_settings,
     load_settings,
 )
 from i18n import Translator
+from i18n.format import format_time
 from ui.canvas import Canvas
 from ui.options import Option
 from ui.sdl_ui import SdlUI
@@ -44,6 +47,7 @@ PREVIEW_SCREENS: tuple[str, ...] = (
 )
 
 PREVIEW_NOW = 10.0
+PREVIEW_TIME = datetime(2026, 1, 1, 10, 0)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -73,9 +77,11 @@ class PreviewController:
         *,
         theme: str = DEFAULT_THEME,
         lang_value: str = "auto",
+        settings: Any = None,
     ) -> None:
         self._cfg = cfg
         self._translator = translator
+        self._settings = settings if settings is not None else Settings()
         ui_cfg = getattr(cfg, "ui", None)
         self._max_results = int(getattr(ui_cfg, "max_results", 6) or 6)
         self._large_file_mb = int(getattr(ui_cfg, "large_file_mb", 512) or 512)
@@ -120,9 +126,16 @@ class PreviewController:
         if key == "large_file_mb":
             return self._large_file_mb
         if key in ("show_battery", "show_clock"):
-            return False
+            value = getattr(self._settings, key, None)
+            return False if value is None else bool(value)
         if key == "idle_timeout":
-            return DEFAULT_IDLE_TIMEOUT
+            value = getattr(self._settings, "idle_timeout", None)
+            if value is None:
+                return DEFAULT_IDLE_TIMEOUT
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return DEFAULT_IDLE_TIMEOUT
         return None
 
     def choices(self, key: str) -> list[tuple[Any, str]]:
@@ -230,8 +243,16 @@ def _build_ui(
     lang: str | None,
     lang_value: str,
     startup: bool,
+    settings: Any = None,
 ) -> SdlUI:
     translator = _translator(lang)
+    controller = PreviewController(
+        cfg,
+        translator,
+        theme=theme,
+        lang_value=lang_value,
+        settings=settings,
+    )
     ui = SdlUI(
         translator,
         cfg,
@@ -239,11 +260,16 @@ def _build_ui(
         backend=NullBackend(),
         clock=lambda: PREVIEW_NOW,
         startup=startup,
-        settings_controller=PreviewController(
-            cfg, translator, theme=theme, lang_value=lang_value
-        ),
+        settings_controller=controller,
     )
     ui.set_theme(theme)
+    ui.set_show_battery(bool(controller.get("show_battery")))
+    ui.set_show_clock(bool(controller.get("show_clock")))
+    ui.set_idle_timeout(controller.get("idle_timeout"))
+    if ui.show_clock:
+        ui.set_clock_text(format_time(PREVIEW_TIME, translator.language))
+    if ui.show_battery:
+        ui.set_battery({"capacity": 80, "charging": False, "status": "Discharging"})
     return ui
 
 
@@ -285,6 +311,7 @@ def _render_screen(
     theme: str,
     lang: str | None,
     lang_value: str,
+    settings: Any = None,
 ) -> Canvas:
     ui = _build_ui(
         cfg,
@@ -292,6 +319,7 @@ def _render_screen(
         lang=lang,
         lang_value=lang_value,
         startup=screen == "startup",
+        settings=settings,
     )
     _prepare(ui, screen)
     render_ui(ui.canvas, ui, now=PREVIEW_NOW)
@@ -329,16 +357,19 @@ def _resolve(
     lang: str | None,
     lang_value: str | None,
     settings_path: Any,
-) -> tuple[Any, str, str | None, str]:
+    settings: Any = None,
+) -> tuple[Any, str, str | None, str, Settings]:
     effective_cfg = cfg
-    stored_theme: str | None = None
-    stored_lang: str | None = None
-    if settings_path is not None:
+    if settings is not None:
+        active_settings = settings
+    elif settings_path is not None:
         # read_only keeps a damaged file in place: the preview writes nothing.
-        settings, _warnings = load_settings(settings_path, read_only=True)
-        effective_cfg = apply_settings(cfg, settings)
-        stored_theme = settings.theme
-        stored_lang = settings.language
+        active_settings, _warnings = load_settings(settings_path, read_only=True)
+        effective_cfg = apply_settings(cfg, active_settings)
+    else:
+        active_settings = Settings()
+    stored_theme = active_settings.theme
+    stored_lang = active_settings.language
     name = theme or stored_theme or DEFAULT_THEME
     resolved_theme = get_theme(name).name
     ui_language = getattr(getattr(effective_cfg, "ui", None), "language", None)
@@ -351,7 +382,13 @@ def _resolve(
         requested_lang = stored_lang
     else:
         requested_lang = ui_language or "auto"
-    return effective_cfg, resolved_theme, resolved_lang, str(requested_lang)
+    return (
+        effective_cfg,
+        resolved_theme,
+        resolved_lang,
+        str(requested_lang),
+        active_settings,
+    )
 
 
 def render_preview(
@@ -362,6 +399,7 @@ def render_preview(
     lang: str | None = None,
     lang_value: str | None = None,
     settings_path: Any = None,
+    settings: Any = None,
 ) -> list[str]:
     """Render every screen into ``directory`` and return the written paths."""
     target = Path(directory)
@@ -371,7 +409,8 @@ def render_preview(
         resolved_theme,
         resolved_lang,
         requested_lang,
-    ) = _resolve(cfg, theme, lang, lang_value, settings_path)
+        active_settings,
+    ) = _resolve(cfg, theme, lang, lang_value, settings_path, settings)
     written: list[str] = []
     for index, screen in enumerate(PREVIEW_SCREENS, start=1):
         canvas = _render_screen(
@@ -380,6 +419,7 @@ def render_preview(
             theme=resolved_theme,
             lang=resolved_lang,
             lang_value=requested_lang,
+            settings=active_settings,
         )
         stem = f"{index:02d}-{screen}"
         ppm = target / f"{stem}.ppm"
@@ -394,6 +434,7 @@ def render_preview(
 __all__ = [
     "HEIGHT",
     "PREVIEW_NOW",
+    "PREVIEW_TIME",
     "PREVIEW_SCREENS",
     "WIDTH",
     "NullBackend",

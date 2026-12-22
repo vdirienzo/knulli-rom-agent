@@ -1724,6 +1724,13 @@ class SdlUI:
         resolve_text: Callable[[str], int | None] | None = None,
         initial_index: int = 0,
     ) -> list[Option]:
+        if self._quit_requested:
+            self.selection_active = False
+            self.selection_options = []
+            self._selection_result = None
+            self._selection_done = True
+            self._dirty = True
+            return []
         self.buffer = ""
         self.close_keyboard()
         if self.system_dropdown_open:
@@ -1804,15 +1811,19 @@ class SdlUI:
         resolve_text: Callable[[str], int | None] | None = None,
         initial_index: int = 0,
     ) -> int | None:
+        if self._quit_requested:
+            return None
         self.open_selection(
             options,
             title,
             resolve_text=resolve_text,
             initial_index=initial_index,
         )
-        if not self.selection_active:
+        if self._quit_requested or not self.selection_active:
             return None
         self._run_modal_loop(lambda: self._selection_done)
+        if self._quit_requested:
+            return None
         return self._selection_result
 
     def show_candidates(self, result: Any) -> list[Option]:
@@ -2087,6 +2098,13 @@ class SdlUI:
     def _open_confirmation(self, details: Any) -> Any:
         normalized = normalize_confirmation(details)
         self.confirmation = normalized
+        if self._quit_requested:
+            self.confirm_active = False
+            self._confirm_result = False
+            self._confirm_done = True
+            self.info_panel = None
+            self._dirty = True
+            return normalized
         self.confirm_active = True
         self._confirm_result = None
         self._confirm_done = False
@@ -2123,8 +2141,14 @@ class SdlUI:
             self._finish_confirm(False)
 
     def confirm(self, details: Any) -> bool:
+        if self._quit_requested:
+            return False
         self._open_confirmation(details)
+        if self._quit_requested or not self.confirm_active:
+            return False
         self._run_modal_loop(lambda: self._confirm_done)
+        if self._quit_requested:
+            return False
         return bool(self._confirm_result)
 
     # ------------------------------------------------------------------
@@ -2249,18 +2273,20 @@ class SdlUI:
     # ------------------------------------------------------------------
 
     def _run_modal_loop(self, is_done: Callable[[], bool]) -> None:
+        if self._quit_requested:
+            return
         self._render_if_needed(force=True)
-        while not is_done():
+        while not is_done() and not self._quit_requested:
             actions = self._poll_backend(POLL_TIMEOUT_MS)
             for action in actions:
                 self.handle_action(action)
-                if is_done():
+                if is_done() or self._quit_requested:
                     break
-            if not is_done():
+            if not is_done() and not self._quit_requested:
                 now = self._clock()
                 self._tick_idle(now)
                 self._call_tick_callback(now)
-                if is_done():
+                if is_done() or self._quit_requested:
                     break
                 if actions or self._dirty:
                     self._render_if_needed(force=True)
@@ -2381,6 +2407,9 @@ class SdlUI:
             if action in ("south", "east", "select", "start", "enter", "ctrl_c"):
                 self._request_cancel()
             return
+        if self.info_panel:
+            self._handle_info_action(action)
+            return
         if self.settings_open:
             self._handle_settings_action(action)
             return
@@ -2392,9 +2421,6 @@ class SdlUI:
             return
         if self.confirm_active:
             self._handle_confirm_action(action)
-            return
-        if self.info_panel:
-            self._handle_info_action(action)
             return
         if self.keyboard_open:
             self._handle_keyboard_action(action)
