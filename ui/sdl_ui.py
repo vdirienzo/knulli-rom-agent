@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable
 import i18n
 from core.settings import SettingsError, SettingsReadOnlyError
 from i18n.format import format_date, format_duration, format_percent, format_speed
+from ui import input_log
 from ui.canvas import Canvas
 from ui.sdl import SdlBackend
 from ui.settings_view import SETTINGS_VISIBLE_ROWS
@@ -2368,6 +2369,8 @@ class SdlUI:
     def handle_action(self, action: str) -> None:
         if not isinstance(action, str) or not action:
             return
+        logged_action = "char" if action.startswith("char:") else action
+        input_log.log(f"action={logged_action}")
         self.reset_idle()
         if action == "quit":
             self._request_quit()
