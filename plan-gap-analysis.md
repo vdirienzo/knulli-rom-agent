@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-21
 - **Alcance:** contraste entre el plan v2 (respaldo en `/tmp/opencode/plan-v2-backup.md`, fuera del workspace), la validación del dispositivo y del entorno, y los cinco borradores corregidos que alimentan el plan v3 (`/tmp/opencode/plan-drafts/01-device.md`, `02-llm-agent.md`, `03-search-download.md`, `04-config-ui-tests.md`, `05-tasks-acceptance.md`). Workspace de trabajo: `/home/user/Projects/rom-agent` (minúsculas, sin git).
-- **Método:** cinco subagentes en paralelo (dispositivo/VaixTerm, LLM/agente, búsqueda/descarga, configuración/UI/tests, tareas/aceptación); SSH de solo lectura a la consola `192.168.100.212`; lectura de documentación local en `/home/user/Projects/anbernic`; consulta de fuentes primarias web y de la API JSON de PyPI. Fecha de la evidencia: 2026-12-21.
+- **Método:** cinco subagentes en paralelo (dispositivo/VaixTerm, LLM/agente, búsqueda/descarga, configuración/UI/tests, tareas/aceptación); SSH de solo lectura a la consola `<console-ip>`; lectura de documentación local en `/home/user/Projects/anbernic`; consulta de fuentes primarias web y de la API JSON de PyPI. Fecha de la evidencia: 2026-12-21.
 - **Relación con la Tarea 0:** este informe es un anexo de análisis separado de la ejecución de la Tarea 0. La Tarea 0 solo copia `PROMPT.md` y `docs/plan.md` según los marcadores del plan; este documento no forma parte de esa copia ni modifica `plan.md`, `PROMPT.md` u otro archivo del workspace.
 - **Veredicto:** el plan v2 era direccionalmente correcto y sus 46 brechas históricas (11 altas, 24 medias, 11 bajas) estaban resueltas, pero no era implementable tal cual: premisas falsas sobre VaixTerm, el mando y el dispositivo, contradicciones de protocolo/seguridad y huecos de contratos, pruebas y proceso. El plan v3 aplica las correcciones y las decisiones del usuario y del orquestador. No se afirma que el plan quede libre de brechas: lo que resta depende del dispositivo real y se lista como "verificar en dispositivo" y riesgo residual.
 - **Nota de sincronización:** este informe se sincronizó con la integración final de `plan.md` v3; las decisiones de reconciliación de la sección 6 quedaron cerradas sin contradicciones abiertas.
@@ -209,7 +209,7 @@ Ninguno de estos puntos se da por verificado en host. Se ejecutan después de in
 ## 8. Fuentes primarias consultadas
 
 **Dispositivo y documentación local (solo lectura):**
-- Consola KNULLI en `192.168.100.212` (SSH de solo lectura, 2026-12-21): comandos, captura de teclas, medición de geometría, `df`/`/proc/mounts`, `es_systems.cfg`, `/userdata/bios/readme.txt`.
+- Consola KNULLI en `<console-ip>` (SSH de solo lectura, 2026-12-21): comandos, captura de teclas, medición de geometría, `df`/`/proc/mounts`, `es_systems.cfg`, `/userdata/bios/readme.txt`.
 - `/home/user/Projects/anbernic/README.md`, `USERDATA-EXT4.md`, `BIOS-V43.md`, `install-roms-dashboard.sh`, `refresh-gamelists.sh`.
 - Respaldo del plan v2: `/tmp/opencode/plan-v2-backup.md`; borradores: `/tmp/opencode/plan-drafts/01-device.md` a `05-tasks-acceptance.md` (insumos internos, no públicos).
 

@@ -5,7 +5,8 @@ vendor.old.*
 
 # Secrets and local environment files
 .env
-.env.local
+.env.*
+!.env.example
 
 # Generated frequency dictionaries (scripts/fetch_dicts.py)
 data/dict/
