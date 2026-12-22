@@ -75,6 +75,14 @@ def test_french_spot_values() -> None:
     assert fr["canvas.buttons.l1r1"] == "L1/R1"
     assert fr["canvas.buttons.start"] == "Start"
     assert fr["canvas.buttons.select"] == "Select"
+    assert fr["resume.available"] == (
+        "Un t\u00e9l\u00e9chargement partiel existe ({percent}). Il sera repris."
+    )
+    assert fr["history.action_redownload"] == "T\u00e9l\u00e9charger \u00e0 nouveau"
+    assert fr["history.action_delete"] == "Supprimer de l\u2019historique"
+    assert fr["history.confirm_delete"] == (
+        "Supprimer cette entr\u00e9e de l\u2019historique\u00a0?"
+    )
     body = fr["help.body"]
     assert LANGUAGE_TAG_LIST in body
     for tag in LANGUAGE_TAGS:

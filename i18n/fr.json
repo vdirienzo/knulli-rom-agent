@@ -183,7 +183,13 @@
     "header_size": "Taille",
     "header_path": "Chemin",
     "size_unknown": "Inconnue",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Télécharger à nouveau",
+    "action_delete": "Supprimer de l’historique",
+    "action_cancel": "Annuler",
+    "confirm_delete": "Supprimer cette entrée de l’historique ?",
+    "done_delete": "Entrée supprimée.",
+    "error_redownload": "Cette entrée ne peut pas être téléchargée à nouveau."
   },
   "space": {
     "title": "Espace disque",
@@ -342,6 +348,9 @@
     "gamelist_notice": "Actualisez la gamelist ou redémarrez EmulationStation pour voir le changement.",
     "m3u_notice": "Liste de lecture générée : {path}.",
     "local_success": "Fichier local enregistré dans {path}."
+  },
+  "resume": {
+    "available": "Un téléchargement partiel existe ({percent}). Il sera repris."
   },
   "local": {
     "understood": "Compris : {title} ({system}). Recherche…",
