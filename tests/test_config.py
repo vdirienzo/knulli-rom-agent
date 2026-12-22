@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from core import config as config_module
 from core.config import (
     ApiKey,
     AppConfig,
@@ -153,6 +154,57 @@ def test_overrides_recalculate_paths(tmp_path: Path) -> None:
     assert cfg.ui.language == "en"
     assert cfg.ui.color == "never"
     assert cfg.input.predictor is False
+
+
+def test_apply_overrides_matches_load_config_with_overrides(tmp_path: Path) -> None:
+    path = _write_config(
+        tmp_path,
+        "ui:\n"
+        '  language: "en"\n'
+        "  max_results: 5\n"
+        "  preferred_regions:\n"
+        '    - "Japan"\n'
+        '    - "USA"\n'
+        "  large_file_mb: 1024\n"
+        '  color: "always"\n'
+        "input:\n"
+        "  predictor: true\n"
+        "  max_suggestions: 3\n"
+        "search:\n"
+        "  dats_enabled: false\n"
+        "paths:\n"
+        '  roms_root: "/roms"\n'
+        '  state_dir: "/state"\n',
+    )
+    overrides = ConfigOverrides(
+        roms_root=str(tmp_path / "roms"),
+        state_dir=str(tmp_path / "state"),
+        lang="es",
+        color="never",
+        no_predictor=True,
+    )
+    base = load_config(path)
+    combined = config_module.apply_overrides(base, overrides)
+    assert combined == load_config(path, overrides=overrides)
+    assert combined.ui.language == "es"
+    assert combined.ui.color == "never"
+    assert combined.input.predictor is False
+    assert combined.paths.roms_root == tmp_path / "roms"
+    assert combined.paths.state_dir == tmp_path / "state"
+    # What the overrides do not name keeps the value of the file.
+    assert combined.ui.max_results == 5
+    assert combined.ui.preferred_regions == ("Japan", "USA")
+    assert combined.ui.large_file_mb == 1024
+    assert combined.input.max_suggestions == 3
+    assert combined.search.dats_enabled is False
+    # The configuration the overrides are applied to is untouched.
+    assert base.ui.language == "en"
+    assert base.ui.color == "always"
+    assert base.input.predictor is True
+    assert base.paths.roms_root == Path("/roms")
+    assert base.paths.state_dir == Path("/state")
+    # Overrides that name nothing change nothing.
+    assert config_module.apply_overrides(base, ConfigOverrides()) == base
 
 
 def test_explicit_temp_dir_outside_state_fails(tmp_path: Path) -> None:

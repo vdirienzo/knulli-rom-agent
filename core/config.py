@@ -7,7 +7,7 @@ import math
 import os
 import re
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -753,8 +753,8 @@ def _build_config(
     data: dict[str, Any],
     positions: Mapping[tuple[Any, ...], tuple[int, int]],
     source: str,
-    overrides: ConfigOverrides | None,
 ) -> AppConfig:
+    """Build the configuration of the file; the caller validates the paths."""
     top_allowed = ("llm", "ui", "paths", "search", "download", "input", "state")
     if not isinstance(data, dict):
         raise ConfigError(source, 1, 1, "config_error: root must be a mapping", key_path="")
@@ -1027,48 +1027,51 @@ def _build_config(
         log_backups=_int(state_raw.get("log_backups", StateConfig.log_backups), source, positions, ("state", "log_backups"), 0, 10),
     )
 
-    if overrides is not None:
-        if overrides.roms_root is not None:
-            value = overrides.roms_root
-            if not isinstance(value, str) or not value or _CONTROL_RE.search(value):
-                raise _schema_error(source, positions, ("paths", "roms_root"), "override must be a non-empty path without controls")
-            roms_root = Path(os.path.abspath(value))
-        if overrides.state_dir is not None:
-            value = overrides.state_dir
-            if not isinstance(value, str) or not value or _CONTROL_RE.search(value):
-                raise _schema_error(source, positions, ("paths", "state_dir"), "override must be a non-empty path without controls")
-            state_dir = Path(os.path.abspath(value))
-            if temp_dir is None:
-                pass
-        if overrides.lang is not None:
-            language = _enum(overrides.lang, ("en", "es"), source, positions, ("ui", "language"))
-            ui = UIConfig(
-                language=language,
-                max_results=ui.max_results,
-                preferred_regions=ui.preferred_regions,
-                large_file_mb=ui.large_file_mb,
-                color=ui.color,
-            )
-        if overrides.color is not None:
-            color = _enum(overrides.color, ("auto", "always", "never"), source, positions, ("ui", "color"))
-            ui = UIConfig(
-                language=ui.language,
-                max_results=ui.max_results,
-                preferred_regions=ui.preferred_regions,
-                large_file_mb=ui.large_file_mb,
-                color=color,
-            )
-        if overrides.no_predictor:
-            input_cfg = InputConfig(predictor=False, max_suggestions=input_cfg.max_suggestions)
-        paths = PathsConfig(
-            roms_root=roms_root,  # type: ignore[arg-type]
-            state_dir=state_dir,  # type: ignore[arg-type]
-            temp_dir=temp_dir,
-            bios_root=bios_root,  # type: ignore[arg-type]
-        )
-
-    _validate_paths(paths, source, positions)
     return AppConfig(llm=llm, ui=ui, paths=paths, search=search, download=download, input=input_cfg, state=state)
+
+
+def _apply_overrides(
+    cfg: AppConfig,
+    overrides: ConfigOverrides,
+    source: str,
+    positions: Mapping[tuple[Any, ...], tuple[int, int]],
+) -> AppConfig:
+    paths = cfg.paths
+    roms_root = paths.roms_root
+    state_dir = paths.state_dir
+    ui = cfg.ui
+    input_cfg = cfg.input
+    if overrides.roms_root is not None:
+        value = overrides.roms_root
+        if not isinstance(value, str) or not value or _CONTROL_RE.search(value):
+            raise _schema_error(source, positions, ("paths", "roms_root"), "override must be a non-empty path without controls")
+        roms_root = Path(os.path.abspath(value))
+    if overrides.state_dir is not None:
+        value = overrides.state_dir
+        if not isinstance(value, str) or not value or _CONTROL_RE.search(value):
+            raise _schema_error(source, positions, ("paths", "state_dir"), "override must be a non-empty path without controls")
+        state_dir = Path(os.path.abspath(value))
+    if overrides.lang is not None:
+        language = _enum(overrides.lang, ("en", "es"), source, positions, ("ui", "language"))
+        ui = replace(ui, language=language)
+    if overrides.color is not None:
+        color = _enum(overrides.color, ("auto", "always", "never"), source, positions, ("ui", "color"))
+        ui = replace(ui, color=color)
+    if overrides.no_predictor:
+        input_cfg = replace(input_cfg, predictor=False)
+    paths = replace(paths, roms_root=roms_root, state_dir=state_dir)
+    _validate_paths(paths, source, positions)
+    return replace(cfg, ui=ui, paths=paths, input=input_cfg)
+
+
+def apply_overrides(cfg: AppConfig, overrides: ConfigOverrides) -> AppConfig:
+    """Return a copy of ``cfg`` with the command-line overrides applied.
+
+    An override names the ROMs root, the state directory, the language, the
+    color mode or the predictor; every other value stays as it is.  The paths
+    are validated again after the override.
+    """
+    return _apply_overrides(cfg, overrides, "<overrides>", {})
 
 
 def load_config(
@@ -1098,7 +1101,11 @@ def load_config(
     except UnicodeDecodeError as exc:
         raise ConfigError(source, 1, 1, "file is not valid UTF-8", key_path="config") from exc
     data, positions = parse_yaml_with_positions(text, source=source)
-    return _build_config(data, positions, source, overrides)
+    cfg = _build_config(data, positions, source)
+    if overrides is None:
+        _validate_paths(cfg.paths, source, positions)
+        return cfg
+    return _apply_overrides(cfg, overrides, source, positions)
 
 
 def resolve_api_key(
