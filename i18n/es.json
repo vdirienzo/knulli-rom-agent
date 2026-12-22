@@ -96,9 +96,9 @@
   },
   "language": {
     "current": "Idioma de la interfaz: {language}.",
-    "usage": "Uso: /idioma en|es|auto.",
+    "usage": "Uso: /idioma en|es|fr|de|it|pt-BR|auto.",
     "changed": "Idioma de la interfaz cambiado a {language}.",
-    "auto": "Detección automática de idioma activada.",
+    "auto": "Idioma de la interfaz: {language}.",
     "auto_enabled": "Detección automática de idioma activada.",
     "fixed": "El idioma de la interfaz está fijado para esta sesión.",
     "auto_unavailable": "El idioma automático no está habilitado en la configuración.",
@@ -106,7 +106,7 @@
   },
   "help": {
     "title": "Ayuda",
-    "body": "Ayuda: escribí / para ver los comandos; los alias funcionan en cualquier idioma de la interfaz. Usá /ayuda para esta ayuda, /sistemas para los sistemas, /historial para el historial, /espacio para el espacio en disco, /idioma en|es|auto para el idioma de la interfaz, /limpiar para limpiar la sesión, /cancelar para cancelar y /salir para salir. Presioná Start con la línea vacía para abrir el teclado en pantalla; usá el D-pad para moverte y Start para elegir; Select cambia de capa; Este (A) borra; Norte (X) inserta un espacio; Esc cierra. En la confirmación, Start confirma y Esc o Select cancela. El agente responde en el idioma de tu último mensaje natural.",
+    "body": "Ayuda: escribí / para ver los comandos; los alias funcionan en cualquier idioma de la interfaz. Usá /ayuda para esta ayuda, /sistemas para los sistemas, /historial para el historial, /espacio para el espacio en disco, /idioma en|es|fr|de|it|pt-BR|auto para el idioma de la interfaz (inglés, español, francés, alemán, italiano o portugués de Brasil), /limpiar para limpiar la sesión, /cancelar para cancelar y /salir para salir. Presioná Start con la línea vacía para abrir el teclado en pantalla; usá el D-pad para moverte y Start para elegir; Select cambia de capa; Este (A) borra; Norte (X) inserta un espacio; Esc cierra. En la confirmación, Start confirma y Esc o Select cancela. El agente responde en el idioma de tu último mensaje natural.",
     "header_commands": "Comandos",
     "header_keys": "Teclas",
     "header_notes": "Notas",
@@ -192,8 +192,8 @@
     "resolved_ancestor": "Ruta resuelta: {path}",
     "configured_path": "Ruta configurada: {path}",
     "ok": "Hay espacio suficiente para la reserva.",
-    "insufficient": "No hay espacio suficiente: faltan {missing_bytes} bytes.",
-    "summary": "Libre: {free_bytes} bytes, requerido: {required_bytes} bytes, reserva: {reserve_bytes} bytes.",
+    "insufficient": "No hay espacio libre suficiente: faltan {missing}.",
+    "summary": "Libre: {free}. Necesario: {required}. Reserva: {reserve}.",
     "error": "No se pudo consultar el espacio en disco.",
     "empty": "No hay rutas para revisar.",
     "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
@@ -243,13 +243,13 @@
     }
   },
   "warnings": {
-    "large_file": "El archivo es grande ({size_mb} MB; límite {limit_mb} MB).",
+    "large_file": "El archivo es grande ({size}; límite {limit}).",
     "bios_missing": "Faltan archivos de BIOS para {system}: {files}.",
     "bundle": "Esto parece un paquete o colección, no un juego individual.",
     "unknown_extension": "Extensión desconocida para este sistema: {extension}.",
     "collision": "Ya existe un archivo llamado {filename} en {path}; se usará un nombre nuevo o se confirmará el reemplazo.",
     "m3u_collision": "Ya existe una lista de reproducción: {path}.",
-    "disk_usage": "El uso del disco supera el 90 por ciento ({percent}%).",
+    "disk_usage": "El uso del disco supera el 90 % ({percent}).",
     "unknown_extension_confirm": "El archivo {filename} tiene una extensión desconocida; confirmá para continuar.",
     "replace_existing": "Se reemplazará el archivo existente {filename}.",
     "region_not_found": "Ningún candidato coincide con la región pedida {region}; se muestran todos los resultados.",
@@ -306,23 +306,34 @@
     "cancel_help": "Este (A) o Select: cancelar"
   },
   "progress": {
-    "percent": "{percent}%",
-    "download": "{percent}%  {downloaded}/{total}  {speed}/s  ETA {eta}",
+    "percent": "{percent}",
+    "download": "{percent} · {downloaded}/{total} · {speed} · {eta}",
     "indeterminate": "{activity}",
-    "speed": "{speed}/s",
+    "speed": "{speed}",
     "eta_unknown": "--",
-    "eta_seconds": "{seconds}s"
+    "eta_seconds": "{eta}"
+  },
+  "units": {
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB",
+    "tib": "TiB",
+    "mb": "MB"
   },
   "download": {
     "starting": "Iniciando descarga...",
     "success": "Guardado en {path}.",
-    "success_files": "Se guardaron {count} archivos en {path}.",
+    "success_files": {
+      "one": "Se guardó {count} archivo en {path}.",
+      "other": "Se guardaron {count} archivos en {path}."
+    },
     "success_playlist": "Lista de reproducción: {path}.",
     "dry_run": "Simulación: se guardaría en {path}.",
     "cancelled": "Descarga cancelada.",
     "failed": "Falló la descarga: {error}.",
     "failed_generic": "Falló la descarga.",
-    "insufficient_space": "No hay espacio suficiente: faltan {missing_bytes} bytes.",
+    "insufficient_space": "No hay espacio libre suficiente: faltan {missing}.",
     "checksum_failed": "Falló la verificación de checksum para {filename}.",
     "gamelist_notice": "Actualizá la gamelist o reiniciá EmulationStation para ver el cambio.",
     "m3u_notice": "Se generó la lista de reproducción: {path}.",
@@ -358,7 +369,7 @@
   },
   "canvas": {
     "tagline": "Asistente de ROMs para KNULLI",
-    "disk": "Disco {percent}%",
+    "disk": "Disco {percent}",
     "you": "Vos",
     "ready_title": "¿Qué juego estás buscando?",
     "ready_body": "Escribí el nombre del juego y presioná Start. Buscá en todas las consolas por defecto, o elegí Auto o un sistema. También podés pegar un enlace.",
