@@ -19,6 +19,7 @@ from i18n import (
     parse_catalog_json,
     resolve_initial_language,
 )
+from ui.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parent.parent
 EN_PATH = ROOT / "i18n" / "en.json"
@@ -250,6 +251,71 @@ def test_keyboard_layer_and_action_labels_exist_in_both_languages():
     assert es["keyboard.recent_none"] != en["keyboard.recent_none"]
     assert es["confirm.confirm"] != en["confirm.confirm"]
     assert es["confirm.cancel"] != en["confirm.cancel"]
+
+
+def test_settings_screen_keys_exist_in_both_catalogs_with_matching_placeholders():
+    en = _flatten(_read_json(EN_PATH))
+    es = _flatten(_read_json(ES_PATH))
+    # Every key of the settings screen with its English text.
+    expected_english = {
+        "canvas.home.settings": "Settings",
+        "settings.title": "Settings",
+        "settings.language": "Language",
+        "settings.language_auto": "Auto",
+        "settings.theme": "Theme",
+        "settings.max_results": "Results per search",
+        "settings.region": "Preferred region",
+        "settings.predictor": "Autocomplete",
+        "settings.dats": "DAT verification",
+        "settings.large_file_mb": "Large file warning",
+        "settings.large_file_value": "{size} MB",
+        "settings.restore_defaults": "Restore defaults",
+        "settings.on": "ON",
+        "settings.off": "OFF",
+        "settings.status_saved": "Saved",
+        "settings.status_save_error": "Could not save the settings.",
+        "settings.status_error": "The action could not be completed.",
+        "settings.status_read_only": "Read-only mode: changes are not saved.",
+        "settings.status_read_only_action": (
+            "This action is not available in read-only mode."
+        ),
+        "settings.confirm_title": "Confirm",
+        "settings.confirm_restore": "Restore the default settings?",
+        "settings.confirm_cancel": "Cancel",
+        "settings.confirm_ok": "Confirm",
+        "settings.done_restore": "Default settings restored.",
+        "hints.settings_move": "Move",
+        "hints.settings_change": "Change",
+        "hints.settings_select": "Select",
+        "hints.settings_back": "Back",
+        "hints.settings_page": "Page",
+    }
+    # Keys whose Spanish text is the same string as the English one.
+    shared_text = {"settings.language_auto", "settings.large_file_value"}
+    for key, english in expected_english.items():
+        assert key in en, f"missing in en: {key}"
+        assert key in es, f"missing in es: {key}"
+        assert en[key] == english, key
+        assert isinstance(es[key], str) and es[key].strip(), key
+        assert _placeholders(es[key]) == _placeholders(english), key
+        if key not in shared_text:
+            assert es[key] != english, key
+
+
+def test_home_action_labels_fit_four_buttons():
+    canvas = Canvas(640, 480)
+    home_action_keys = (
+        "canvas.home.search",
+        "canvas.home.history",
+        "canvas.home.exit",
+        "canvas.home.settings",
+    )
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        for key in home_action_keys:
+            label = translator.t(key)
+            assert label != key, f"missing in {lang}: {key}"
+            assert canvas.text_width(label, "normal") <= 123, (lang, key, label)
 
 
 def test_strict_loader_rejects_duplicates_bom_and_non_object(tmp_path):

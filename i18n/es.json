@@ -153,7 +153,12 @@
     "compact_editing": "Start: enviar  Select: aceptar",
     "compact_confirmation": "Start: confirmar  Select: cancelar",
     "compact_keyboard": "D-pad: mover Start: elegir Select: capa",
-    "use_exit": "Usá /salir para salir."
+    "use_exit": "Usá /salir para salir.",
+    "settings_move": "Mover",
+    "settings_change": "Cambiar",
+    "settings_select": "Elegir",
+    "settings_back": "Volver",
+    "settings_page": "Página"
   },
   "systems": {
     "title": "Sistemas",
@@ -370,7 +375,8 @@
       "system_group_consoles": "Consolas",
       "search": "Buscar",
       "history": "Historial",
-      "exit": "Salir"
+      "exit": "Salir",
+      "settings": "Ajustes"
     },
     "selection": {
       "subtitle": "Elegí la versión que querés descargar.",
@@ -433,5 +439,30 @@
     "errors": {
       "no_display": "No se pudo abrir la interfaz SDL2: {message}. Por SSH usá --ui tui."
     }
+  },
+  "settings": {
+    "title": "Configuración",
+    "language": "Idioma",
+    "language_auto": "Auto",
+    "theme": "Tema",
+    "max_results": "Resultados por búsqueda",
+    "region": "Región preferida",
+    "predictor": "Autocompletado",
+    "dats": "Verificación DAT",
+    "large_file_mb": "Aviso de archivo grande",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Restaurar valores por defecto",
+    "on": "SÍ",
+    "off": "NO",
+    "status_saved": "Guardado",
+    "status_save_error": "No se pudieron guardar los ajustes.",
+    "status_error": "No se pudo completar la acción.",
+    "status_read_only": "Modo de solo lectura: los cambios no se guardan.",
+    "status_read_only_action": "Esta acción no está disponible en modo de solo lectura.",
+    "confirm_title": "Confirmar",
+    "confirm_restore": "¿Restaurar los valores por defecto?",
+    "confirm_cancel": "Cancelar",
+    "confirm_ok": "Confirmar",
+    "done_restore": "Se restauraron los valores por defecto."
   }
 }

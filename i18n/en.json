@@ -153,7 +153,12 @@
     "compact_editing": "Start: send  Select: accept",
     "compact_confirmation": "Start: confirm  Select: cancel",
     "compact_keyboard": "D-pad: move Start: choose Select: layer",
-    "use_exit": "Use /exit to quit."
+    "use_exit": "Use /exit to quit.",
+    "settings_move": "Move",
+    "settings_change": "Change",
+    "settings_select": "Select",
+    "settings_back": "Back",
+    "settings_page": "Page"
   },
   "systems": {
     "title": "Systems",
@@ -370,7 +375,8 @@
       "system_group_consoles": "Consoles",
       "search": "Search",
       "history": "History",
-      "exit": "Exit"
+      "exit": "Exit",
+      "settings": "Settings"
     },
     "selection": {
       "subtitle": "Choose the version you want to download.",
@@ -433,5 +439,30 @@
     "errors": {
       "no_display": "Could not open the SDL2 interface: {message}. From SSH use --ui tui."
     }
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Language",
+    "language_auto": "Auto",
+    "theme": "Theme",
+    "max_results": "Results per search",
+    "region": "Preferred region",
+    "predictor": "Autocomplete",
+    "dats": "DAT verification",
+    "large_file_mb": "Large file warning",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Restore defaults",
+    "on": "ON",
+    "off": "OFF",
+    "status_saved": "Saved",
+    "status_save_error": "Could not save the settings.",
+    "status_error": "The action could not be completed.",
+    "status_read_only": "Read-only mode: changes are not saved.",
+    "status_read_only_action": "This action is not available in read-only mode.",
+    "confirm_title": "Confirm",
+    "confirm_restore": "Restore the default settings?",
+    "confirm_cancel": "Cancel",
+    "confirm_ok": "Confirm",
+    "done_restore": "Default settings restored."
   }
 }
