@@ -58,6 +58,12 @@ def test_pt_br_spot_values() -> None:
     assert pt["units.tib"] == "TiB"
     assert pt["units.mb"] == "MB"
     assert pt["settings.large_file_value"] == "{size} MB"
+    assert pt["settings.show_battery"] == "Mostrar bateria"
+    assert pt["settings.idle_timeout"] == "Sa\u00edda por inatividade"
+    assert pt["idle.warning"] == (
+        "Saindo em {seconds} s. Pressione qualquer bot\u00e3o para permanecer."
+    )
+    assert pt["diagnostics.title"] == "Diagn\u00f3stico"
 
 
 def test_pt_br_help_body_lists_tags_and_endonyms() -> None:
