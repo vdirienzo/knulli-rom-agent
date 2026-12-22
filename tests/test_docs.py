@@ -264,6 +264,7 @@ def test_readme_covers_install_config_and_security_contracts() -> None:
         "--no-settings",
         "--preview",
         "KNULLI_ROM_AGENT_SETTINGS",
+        "KNULLI_ROM_AGENT_INPUT_LOG",
         "cyberpunk",
         "game_boy",
         "pt-BR",
@@ -281,6 +282,10 @@ def test_readme_covers_install_config_and_security_contracts() -> None:
         "Italiano",
         "Português (Brasil)",
         "python3 scripts/check_i18n.py --require-all",
+        "idle",
+        "battery",
+        "diagnostics",
+        "diagnostics-",
     ):
         assert token in text, f"README.md: missing {token}"
 
@@ -345,9 +350,25 @@ def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -
         "Autocomplete",
         "DAT verification",
         "Large file warning",
+        "Show battery",
+        "Show clock",
+        "Idle exit",
+        "Run diagnostics",
+        "Export report",
+        "Clear download history",
+        "Clear learned words",
+        "Discard partial downloads",
         "Restore defaults",
     ):
         assert row in section, row
+    for token in (
+        "ten value rows",
+        "six actions",
+        "Cancel",
+        "16",
+        "settings.report_cancelled",
+    ):
+        assert token in section, token
     for control in ("D-pad", "Left/Right", "East (A)", "South (B)", "L1/R1"):
         assert control in section, control
     chain = re.search(
@@ -358,6 +379,72 @@ def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -
     assert "--dry-run" in section
     assert "--no-settings" in section
     assert "read-only" in section.lower()
+
+
+def test_readme_documents_m3_chips_idle_diagnostics_maintenance_and_input_log() -> None:
+    text = _read(README)
+    settings = _section(text, "## Settings menu")
+    for token in (
+        "Show battery",
+        "Show clock",
+        "Idle exit",
+        "Never",
+        "5 min",
+        "10 min",
+        "30 min",
+        "Run diagnostics",
+        "Export report",
+        "Clear download history",
+        "Clear learned words",
+        "Discard partial downloads",
+        "Cancel",
+        "user_lexicon.json",
+        "history.json",
+        ".part",
+        ".meta",
+        "diagnostics-<UTC>.txt",
+        "settings.report_cancelled",
+    ):
+        assert token in settings, f"README.md Settings menu: missing {token}"
+    for token in (
+        "KNULLI_ROM_AGENT_INPUT_LOG",
+        "input.log",
+        "diagnostics-<UTC>.txt",
+        "256 KiB",
+        "***REDACTED***",
+        "/sys/class/power_supply",
+        "Battery",
+        "lime",
+        "red",
+        "amber",
+        "30 s",
+        "20 s",
+        "Exiting in {seconds} s. Press any button to stay.",
+        "char",
+    ):
+        assert token in text, f"README.md: missing {token}"
+    canvas = _subsection(text, "### Canvas UI controls (console default)")
+    for token in (
+        "ten value rows",
+        "six actions",
+        "battery",
+        "clock",
+        "idle",
+        "diagnostics",
+        "report export",
+    ):
+        assert token in canvas, f"README.md Canvas UI controls: missing {token}"
+    configuration = _section(text, "## Configuration")
+    for token in (
+        "KNULLI_ROM_AGENT_INPUT_LOG",
+        "show_battery",
+        "show_clock",
+        "idle_timeout",
+    ):
+        assert token in configuration, f"README.md Configuration: missing {token}"
+    status = _section(text, "## Status of this version")
+    for token in ("battery", "clock", "idle", "diagnostics", "input.log"):
+        assert token in status, f"README.md Status: missing {token}"
 
 
 def test_icon_source_exists_and_installer_uses_it() -> None:
