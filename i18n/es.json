@@ -478,6 +478,77 @@
     "confirm_restore": "¿Restaurar los valores por defecto?",
     "confirm_cancel": "Cancelar",
     "confirm_ok": "Confirmar",
-    "done_restore": "Se restauraron los valores por defecto."
+    "done_restore": "Se restauraron los valores por defecto.",
+    "show_battery": "Mostrar batería",
+    "show_clock": "Mostrar reloj",
+    "idle_timeout": "Salida por inactividad",
+    "idle_never": "Nunca",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Ejecutar diagnóstico",
+    "export_report": "Exportar informe",
+    "clear_history": "Borrar historial de descargas",
+    "clear_lexicon": "Borrar palabras aprendidas",
+    "discard_partials": "Descartar descargas parciales",
+    "confirm_clear_history": "¿Borrar el historial de descargas?",
+    "confirm_clear_lexicon": "¿Borrar las palabras aprendidas?",
+    "confirm_discard": "¿Descartar todas las descargas parciales?",
+    "done_clear_history": "Se borró el historial de descargas.",
+    "done_clear_lexicon": "Se borraron las palabras aprendidas.",
+    "done_discard": "Se descartaron las descargas parciales.",
+    "done_report": "Informe guardado: {file}",
+    "error_report": "No se pudo escribir el informe.",
+    "diagnostics_running": "Ejecutando diagnóstico..."
+  },
+  "idle": {
+    "warning": "Saliendo en {seconds} s. Presioná cualquier botón para quedarte."
+  },
+  "diagnostics": {
+    "title": "Diagnóstico",
+    "status": {
+      "ok": "OK",
+      "warn": "Aviso",
+      "fail": "Error"
+    },
+    "check": {
+      "python": "Versión de Python",
+      "state_dir": "Directorio de estado",
+      "roms_root": "Directorio de ROMs",
+      "temp_dir": "Directorio temporal",
+      "space": "Espacio libre",
+      "network": "Internet Archive",
+      "llm_host": "Host de la API del modelo",
+      "api_key": "Clave de API",
+      "tools": "Herramientas externas",
+      "dicts": "Diccionarios de frecuencia",
+      "locale": "Idioma",
+      "battery": "Batería",
+      "partials": "Descargas parciales",
+      "settings": "Archivo de ajustes",
+      "theme": "Contraste del tema"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "no encontrado",
+      "will_create": "se creará al iniciar",
+      "not_writable": "sin permiso de escritura",
+      "reachable": "accesible",
+      "unreachable": "inaccesible",
+      "present": "presente",
+      "absent": "ausente",
+      "from_env": "desde {source}",
+      "from_file": "desde {source}",
+      "missing_key": "sin configurar",
+      "free": "{free} libres de {total} ({percent})",
+      "below_reserve": "{free} libres; la reserva es {reserve}",
+      "partials": "{count} archivos parciales, {size}",
+      "none": "ninguno",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "no disponible",
+      "settings_default": "valores por defecto",
+      "settings_file": "archivo de ajustes",
+      "contrast": "{passed} de {total} pares correctos"
+    },
+    "cancelled": "Diagnóstico cancelado."
   }
 }

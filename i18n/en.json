@@ -478,6 +478,77 @@
     "confirm_restore": "Restore the default settings?",
     "confirm_cancel": "Cancel",
     "confirm_ok": "Confirm",
-    "done_restore": "Default settings restored."
+    "done_restore": "Default settings restored.",
+    "show_battery": "Show battery",
+    "show_clock": "Show clock",
+    "idle_timeout": "Idle exit",
+    "idle_never": "Never",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Run diagnostics",
+    "export_report": "Export report",
+    "clear_history": "Clear download history",
+    "clear_lexicon": "Clear learned words",
+    "discard_partials": "Discard partial downloads",
+    "confirm_clear_history": "Clear the download history?",
+    "confirm_clear_lexicon": "Clear the learned words?",
+    "confirm_discard": "Discard all partial downloads?",
+    "done_clear_history": "Download history cleared.",
+    "done_clear_lexicon": "Learned words cleared.",
+    "done_discard": "Partial downloads discarded.",
+    "done_report": "Report saved: {file}",
+    "error_report": "Could not write the report.",
+    "diagnostics_running": "Running diagnostics..."
+  },
+  "idle": {
+    "warning": "Exiting in {seconds} s. Press any button to stay."
+  },
+  "diagnostics": {
+    "title": "Diagnostics",
+    "status": {
+      "ok": "OK",
+      "warn": "Warning",
+      "fail": "Failed"
+    },
+    "check": {
+      "python": "Python version",
+      "state_dir": "State directory",
+      "roms_root": "ROMs directory",
+      "temp_dir": "Temporary directory",
+      "space": "Free space",
+      "network": "Internet Archive",
+      "llm_host": "Model API host",
+      "api_key": "API key",
+      "tools": "External tools",
+      "dicts": "Frequency dictionaries",
+      "locale": "Language",
+      "battery": "Battery",
+      "partials": "Partial downloads",
+      "settings": "Settings file",
+      "theme": "Theme contrast"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "not found",
+      "will_create": "will be created at startup",
+      "not_writable": "not writable",
+      "reachable": "reachable",
+      "unreachable": "unreachable",
+      "present": "present",
+      "absent": "absent",
+      "from_env": "from {source}",
+      "from_file": "from {source}",
+      "missing_key": "not configured",
+      "free": "{free} free of {total} ({percent})",
+      "below_reserve": "{free} free; reserve is {reserve}",
+      "partials": "{count} partial files, {size}",
+      "none": "none",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "not available",
+      "settings_default": "defaults",
+      "settings_file": "settings file",
+      "contrast": "{passed} of {total} pairs pass"
+    },
+    "cancelled": "Diagnostics cancelled."
   }
 }

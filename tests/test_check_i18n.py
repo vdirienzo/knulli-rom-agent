@@ -373,6 +373,26 @@ def test_identical_to_english_fails(check_i18n: ModuleType, tmp_path: Path) -> N
     ), failures
 
 
+def test_identical_to_english_allowed_for_m3_shared_keys(
+    check_i18n: ModuleType, tmp_path: Path
+) -> None:
+    en = _catalog(EN_CATALOG)
+    es = _catalog(ES_CATALOG)
+    for catalog in (en, es):
+        catalog["settings"]["idle_minutes"] = "{minutes} min"
+        catalog["diagnostics"] = {
+            "status": {"ok": "OK"},
+            "check": {"network": "Internet Archive"},
+            "detail": {
+                "ok": "OK",
+                "language": "{language} ({source})",
+                "battery": "{percent}% {status}",
+            },
+        }
+    root = _make_root(tmp_path, en=en, es=es)
+    assert _validate(check_i18n, root) == []
+
+
 def test_width_overflow_fails(check_i18n: ModuleType, tmp_path: Path) -> None:
     es = _catalog(ES_CATALOG)
     es["canvas"]["home"]["settings"] = "Configuraciones"

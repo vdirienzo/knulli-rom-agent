@@ -6,12 +6,98 @@ import json
 import re
 from pathlib import Path
 
+from ui.canvas import Canvas
+
 ROOT = Path(__file__).resolve().parent.parent
 EN_PATH = ROOT / "i18n" / "en.json"
 ES_PATH = ROOT / "i18n" / "es.json"
 
 PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 PLACEHOLDER_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+M3_KEY_PLACEHOLDERS = {
+    "settings.show_battery": (),
+    "settings.show_clock": (),
+    "settings.idle_timeout": (),
+    "settings.idle_never": (),
+    "settings.idle_minutes": ("minutes",),
+    "settings.diagnostics": (),
+    "settings.export_report": (),
+    "settings.clear_history": (),
+    "settings.clear_lexicon": (),
+    "settings.discard_partials": (),
+    "settings.confirm_clear_history": (),
+    "settings.confirm_clear_lexicon": (),
+    "settings.confirm_discard": (),
+    "settings.done_clear_history": (),
+    "settings.done_clear_lexicon": (),
+    "settings.done_discard": (),
+    "settings.done_report": ("file",),
+    "settings.error_report": (),
+    "settings.diagnostics_running": (),
+    "idle.warning": ("seconds",),
+    "diagnostics.title": (),
+    "diagnostics.status.ok": (),
+    "diagnostics.status.warn": (),
+    "diagnostics.status.fail": (),
+    "diagnostics.check.python": (),
+    "diagnostics.check.state_dir": (),
+    "diagnostics.check.roms_root": (),
+    "diagnostics.check.temp_dir": (),
+    "diagnostics.check.space": (),
+    "diagnostics.check.network": (),
+    "diagnostics.check.llm_host": (),
+    "diagnostics.check.api_key": (),
+    "diagnostics.check.tools": (),
+    "diagnostics.check.dicts": (),
+    "diagnostics.check.locale": (),
+    "diagnostics.check.battery": (),
+    "diagnostics.check.partials": (),
+    "diagnostics.check.settings": (),
+    "diagnostics.check.theme": (),
+    "diagnostics.detail.ok": (),
+    "diagnostics.detail.missing": (),
+    "diagnostics.detail.will_create": (),
+    "diagnostics.detail.not_writable": (),
+    "diagnostics.detail.reachable": (),
+    "diagnostics.detail.unreachable": (),
+    "diagnostics.detail.present": (),
+    "diagnostics.detail.absent": (),
+    "diagnostics.detail.from_env": ("source",),
+    "diagnostics.detail.from_file": ("source",),
+    "diagnostics.detail.missing_key": (),
+    "diagnostics.detail.free": ("free", "total", "percent"),
+    "diagnostics.detail.below_reserve": ("free", "reserve"),
+    "diagnostics.detail.partials": ("count", "size"),
+    "diagnostics.detail.none": (),
+    "diagnostics.detail.language": ("language", "source"),
+    "diagnostics.detail.battery": ("percent", "status"),
+    "diagnostics.detail.battery_unknown": (),
+    "diagnostics.detail.settings_default": (),
+    "diagnostics.detail.settings_file": (),
+    "diagnostics.detail.contrast": ("passed", "total"),
+    "diagnostics.cancelled": (),
+}
+
+M3_SETTINGS_ROW_LABEL_KEYS = (
+    "settings.show_battery",
+    "settings.show_clock",
+    "settings.idle_timeout",
+    "settings.diagnostics",
+    "settings.export_report",
+    "settings.clear_history",
+    "settings.clear_lexicon",
+    "settings.discard_partials",
+)
+
+M3_SPOT_VALUES = {
+    "settings.show_battery": ("Show battery", "Mostrar bater\u00eda"),
+    "idle.warning": (
+        "Exiting in {seconds} s. Press any button to stay.",
+        "Saliendo en {seconds} s. Presion\u00e1 cualquier bot\u00f3n para quedarte.",
+    ),
+    "diagnostics.title": ("Diagnostics", "Diagn\u00f3stico"),
+}
 
 EXPECTED_UNITS = {
     "units.b": "B",
@@ -152,3 +238,79 @@ def test_spanish_catalog_keeps_voseo() -> None:
     for form in voseo_forms:
         assert form in es_values, form
         assert form not in en_values, form
+
+
+def test_m3_keys_exist_in_both_catalogs_with_expected_placeholders() -> None:
+    en = _flatten(_read_json(EN_PATH))
+    es = _flatten(_read_json(ES_PATH))
+    for key, expected in M3_KEY_PLACEHOLDERS.items():
+        assert key in en, f"en missing {key}"
+        assert key in es, f"es missing {key}"
+        assert isinstance(en[key], str) and en[key].strip(), ("en", key)
+        assert isinstance(es[key], str) and es[key].strip(), ("es", key)
+        assert tuple(_placeholders(en[key])) == expected, ("en", key)
+        assert tuple(_placeholders(es[key])) == expected, ("es", key)
+
+
+def test_m3_nested_catalogs_have_matching_shape() -> None:
+    en_raw = _read_json(EN_PATH)
+    es_raw = _read_json(ES_PATH)
+    assert isinstance(en_raw.get("idle"), dict)
+    assert isinstance(es_raw.get("idle"), dict)
+    assert set(en_raw["idle"]) == set(es_raw["idle"])
+    assert isinstance(en_raw.get("diagnostics"), dict)
+    assert isinstance(es_raw.get("diagnostics"), dict)
+    assert set(en_raw["diagnostics"]) == set(es_raw["diagnostics"])
+    for section in ("status", "check", "detail"):
+        assert isinstance(en_raw["diagnostics"].get(section), dict), section
+        assert isinstance(es_raw["diagnostics"].get(section), dict), section
+        assert set(en_raw["diagnostics"][section]) == set(
+            es_raw["diagnostics"][section]
+        ), section
+
+
+def test_idle_warning_has_seconds_placeholder() -> None:
+    for path in (EN_PATH, ES_PATH):
+        flat = _flatten(_read_json(path))
+        assert "idle.warning" in flat, path.name
+        assert _placeholders(flat["idle.warning"]) == ["seconds"], path.name
+
+
+def test_m3_spot_values_are_localized() -> None:
+    en = _flatten(_read_json(EN_PATH))
+    es = _flatten(_read_json(ES_PATH))
+    for key, (english, spanish) in M3_SPOT_VALUES.items():
+        assert en.get(key) == english, key
+        assert es.get(key) == spanish, key
+        assert es[key] != en[key], key
+
+
+def test_m3_settings_row_labels_fit_300px_in_normal() -> None:
+    canvas = Canvas(640, 480)
+    for path in (EN_PATH, ES_PATH):
+        flat = _flatten(_read_json(path))
+        for key in M3_SETTINGS_ROW_LABEL_KEYS:
+            label = flat.get(key)
+            assert isinstance(label, str) and label.strip(), (path.name, key)
+            assert canvas.text_width(label, "normal") <= 300, (
+                path.name,
+                key,
+                label,
+            )
+
+
+def test_settings_hint_labels_fit_their_budget() -> None:
+    canvas = Canvas(640, 480)
+    for path in (EN_PATH, ES_PATH):
+        flat = _flatten(_read_json(path))
+        hint_keys = sorted(key for key in flat if key.startswith("hints.settings_"))
+        assert hint_keys, path.name
+        for key in hint_keys:
+            assert canvas.text_width(flat[key], "normal") <= 612, (
+                path.name,
+                key,
+            )
+            assert canvas.text_width(flat[key], "small") <= 612, (
+                path.name,
+                key,
+            )
