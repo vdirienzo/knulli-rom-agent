@@ -14,14 +14,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from core.settings import SettingsError, SettingsReadOnlyError
 from ui.canvas import Canvas
 from ui.sdl import SdlBackend
-from ui.theme import THEME
+from ui.settings_view import SETTINGS_VISIBLE_ROWS
+from ui.theme import DEFAULT_THEME, get_theme
 from ui.sdl_views import (
     HEIGHT,
     WIDTH,
     _progress_values,
     draw_startup_animation,
+    home_actions,
     render_ui,
     system_label,
     system_short_name,
@@ -145,6 +148,24 @@ class SdlKeyReader:
 class SdlUI:
     """Gamepad-first canvas UI rendered with SDL2."""
 
+    _DESTRUCTIVE_ACTIONS = frozenset(
+        {"clear_history", "clear_lexicon", "discard_partials", "restore_defaults"}
+    )
+
+    _ACTION_QUESTION_KEYS = {
+        "clear_history": "settings.confirm_clear_history",
+        "clear_lexicon": "settings.confirm_clear_lexicon",
+        "discard_partials": "settings.confirm_discard",
+        "restore_defaults": "settings.confirm_restore",
+    }
+
+    _ACTION_DONE_KEYS = {
+        "clear_history": "settings.done_clear_history",
+        "clear_lexicon": "settings.done_clear_lexicon",
+        "discard_partials": "settings.done_discard",
+        "restore_defaults": "settings.done_restore",
+    }
+
     def __init__(
         self,
         translator: Any,
@@ -163,6 +184,7 @@ class SdlUI:
         height: int = HEIGHT,
         fullscreen: bool = True,
         startup: bool = False,
+        settings_controller: Any = None,
     ) -> None:
         self.translator = translator
         self.cfg = cfg
@@ -248,6 +270,17 @@ class SdlUI:
         self.startup_stage: str | None = "startup.stage.ui" if startup else None
         self.key_reader = SdlKeyReader(self)
 
+        self.theme_name = DEFAULT_THEME
+        self.settings_controller = settings_controller
+        self.settings_open = False
+        self.settings_rows: list[tuple[str, str]] = []
+        self.settings_index = 0
+        self.settings_scroll = 0
+        self.settings_dropdown: dict[str, Any] | None = None
+        self.settings_confirm: dict[str, Any] | None = None
+        self.settings_status = ""
+        self.settings_status_kind = ""
+
     # ------------------------------------------------------------------
     # Properties and small helpers
     # ------------------------------------------------------------------
@@ -260,6 +293,7 @@ class SdlUI:
             or self.selection_active
             or self.system_dropdown_open
             or self.info_panel
+            or self.settings_open
         )
 
     @property
@@ -680,7 +714,7 @@ class SdlUI:
 
     def _move_home_focus(self, direction: str) -> None:
         old = self.home_focus
-        action_focus = ("search", "history", "exit")
+        action_focus = tuple(key for key, _label in home_actions(self))
         if direction in ("left", "right"):
             if self.home_focus in action_focus:
                 position = action_focus.index(self.home_focus)
@@ -810,7 +844,7 @@ class SdlUI:
         self._last_render_at = current
         self._dirty = False
         self.canvas.copy_from(self._startup_cache)
-        draw_startup_animation(self.canvas, THEME, current)
+        draw_startup_animation(self.canvas, get_theme(self.theme_name), current)
         self.backend.present(self.canvas)
         self._dump_frame()
         return True
@@ -858,6 +892,15 @@ class SdlUI:
     def set_predictor(self, predictor: Any) -> None:
         self.predictor = predictor
 
+    def set_theme(self, name: str) -> None:
+        """Switch the palette and drop every cached frame built with the old one."""
+        theme = get_theme(name)
+        self.theme_name = theme.name or DEFAULT_THEME
+        self._frame_cache = None
+        self._startup_cache = None
+        self.canvas.clear_text_blend_cache()
+        self._dirty = True
+
     def set_language(self, lang: str) -> None:
         setter = getattr(self.translator, "set_language", None)
         if callable(setter):
@@ -867,6 +910,25 @@ class SdlUI:
             if callable(predictor_setter):
                 predictor_setter(lang)
         if self.keyboard_open:
+            self.picker.set_layer(self.picker.layer)
+        self._dirty = True
+
+    def apply_language(self, value: str) -> None:
+        """Apply a settings language value: ``auto`` or an explicit tag."""
+        if value == "auto":
+            enabler = getattr(self.translator, "enable_auto", None)
+            if callable(enabler):
+                enabler()
+        else:
+            setter = getattr(self.translator, "set_language", None)
+            if callable(setter):
+                setter(value)
+        language = str(getattr(self.translator, "language", value))
+        if self.predictor is not None:
+            predictor_setter = getattr(self.predictor, "set_language", None)
+            if callable(predictor_setter):
+                predictor_setter(language)
+        if self.keyboard_open and self.picker is not None:
             self.picker.set_layer(self.picker.layer)
         self._dirty = True
 
@@ -940,13 +1002,326 @@ class SdlUI:
         return True
 
     # ------------------------------------------------------------------
+    # Settings screen
+    # ------------------------------------------------------------------
+
+    def _set_settings_status(self, key: str, kind: str) -> None:
+        self.settings_status = str(key or "")
+        self.settings_status_kind = str(kind or "")
+        self._dirty = True
+
+    def _refresh_settings_rows(self) -> None:
+        rows: list[tuple[str, str]] = []
+        getter = getattr(self.settings_controller, "rows", None)
+        if callable(getter):
+            try:
+                raw = getter() or []
+            except Exception:
+                raw = []
+            for item in raw:
+                try:
+                    key, kind = item
+                except (TypeError, ValueError):
+                    continue
+                rows.append((str(key), str(kind)))
+        self.settings_rows = rows
+
+    def open_settings(self) -> bool:
+        """Open the settings screen; refuse while busy or inside another modal."""
+        if self.settings_controller is None:
+            return False
+        if (
+            self.busy
+            or self.keyboard_open
+            or self.selection_active
+            or self.confirm_active
+            or self.system_dropdown_open
+        ):
+            return False
+        self._refresh_settings_rows()
+        self.settings_index = 0
+        self.settings_scroll = 0
+        self.settings_dropdown = None
+        self.settings_confirm = None
+        self.settings_status = ""
+        self.settings_status_kind = ""
+        self.info_panel = None
+        self.settings_open = True
+        self._dirty = True
+        return True
+
+    def close_settings(self) -> None:
+        self.settings_open = False
+        self.settings_rows = []
+        self.settings_index = 0
+        self.settings_scroll = 0
+        self.settings_dropdown = None
+        self.settings_confirm = None
+        self.settings_status = ""
+        self.settings_status_kind = ""
+        self._dirty = True
+        flush = getattr(self.settings_controller, "flush", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception:
+                self.print_transcript(self._t("settings.status_save_error"))
+
+    def _settings_choices(self, key: str) -> list[tuple[Any, str]]:
+        getter = getattr(self.settings_controller, "choices", None)
+        if not callable(getter):
+            return []
+        try:
+            raw = getter(key) or []
+        except Exception:
+            return []
+        result: list[tuple[Any, str]] = []
+        for item in raw:
+            try:
+                value, label = item
+            except (TypeError, ValueError):
+                continue
+            result.append((value, str(label)))
+        return result
+
+    def _settings_current(self, key: str) -> Any:
+        getter = getattr(self.settings_controller, "get", None)
+        if not callable(getter):
+            return None
+        try:
+            return getter(key)
+        except Exception:
+            return None
+
+    def _settings_apply(self, key: str, value: Any) -> None:
+        setter = getattr(self.settings_controller, "set", None)
+        if not callable(setter):
+            return
+        try:
+            setter(key, value)
+        except SettingsReadOnlyError:
+            self._set_settings_status("settings.status_read_only_action", "error")
+        except SettingsError:
+            self._set_settings_status("settings.status_save_error", "error")
+        except Exception:
+            self._set_settings_status("settings.status_error", "error")
+        else:
+            self._set_settings_status("settings.status_saved", "ok")
+
+    def _settings_perform(self, action: str) -> None:
+        runner = getattr(self.settings_controller, "perform", None)
+        if not callable(runner):
+            return
+        try:
+            runner(action)
+        except SettingsReadOnlyError:
+            self._set_settings_status("settings.status_read_only_action", "error")
+            return
+        except SettingsError:
+            self._set_settings_status("settings.status_error", "error")
+            return
+        except Exception:
+            self._set_settings_status("settings.status_error", "error")
+            return
+        done_key = self._ACTION_DONE_KEYS.get(action)
+        if done_key:
+            self._set_settings_status(done_key, "ok")
+        else:
+            self._set_settings_status("", "")
+        self._refresh_settings_rows()
+        self.settings_index = max(
+            0, min(self.settings_index, max(0, len(self.settings_rows) - 1))
+        )
+
+    def _settings_move(self, index: int, page: str = "") -> None:
+        rows = self.settings_rows
+        if not rows:
+            return
+        index = max(0, min(len(rows) - 1, index))
+        scroll = self.settings_scroll
+        if page == "next":
+            scroll = min(index, max(0, len(rows) - SETTINGS_VISIBLE_ROWS))
+        elif page == "prev":
+            scroll = max(0, index - SETTINGS_VISIBLE_ROWS + 1)
+        elif index < scroll:
+            scroll = index
+        elif index >= scroll + SETTINGS_VISIBLE_ROWS:
+            scroll = index - SETTINGS_VISIBLE_ROWS + 1
+        scroll = max(0, min(scroll, max(0, len(rows) - SETTINGS_VISIBLE_ROWS)))
+        if index == self.settings_index and scroll == self.settings_scroll:
+            return
+        self.settings_index = index
+        self.settings_scroll = scroll
+        self._dirty = True
+
+    @staticmethod
+    def _settings_position(values: Sequence[Any], current: Any) -> int:
+        for offset, value in enumerate(values):
+            if isinstance(value, bool) == isinstance(current, bool) and value == current:
+                return offset
+        return -1
+
+    def _settings_change(self, key: str, kind: str, direction: str) -> None:
+        if kind == "toggle":
+            self._settings_apply(key, not bool(self._settings_current(key)))
+            return
+        if kind not in ("choice", "stepper"):
+            return
+        choices = self._settings_choices(key)
+        if not choices:
+            return
+        values = [value for value, _label in choices]
+        position = self._settings_position(values, self._settings_current(key))
+        step = 1 if direction == "right" else -1
+        if position < 0:
+            target = values[0]
+        elif kind == "choice":
+            target = values[(position + step) % len(values)]
+        else:
+            target = values[max(0, min(len(values) - 1, position + step))]
+        self._settings_apply(key, target)
+
+    def _settings_activate(self, key: str, kind: str) -> None:
+        if kind == "toggle":
+            self._settings_apply(key, not bool(self._settings_current(key)))
+            return
+        if kind == "choice":
+            choices = self._settings_choices(key)
+            if not choices:
+                return
+            values = [value for value, _label in choices]
+            position = self._settings_position(values, self._settings_current(key))
+            self.settings_dropdown = {
+                "key": key,
+                "choices": choices,
+                "index": max(0, position),
+                "scroll": 0,
+            }
+            self._dirty = True
+            return
+        if kind != "action":
+            return
+        if key in self._DESTRUCTIVE_ACTIONS:
+            self.settings_confirm = {
+                "action": key,
+                "question": self._ACTION_QUESTION_KEYS.get(
+                    key, "settings.confirm_restore"
+                ),
+                "index": 0,
+            }
+            self._dirty = True
+            return
+        self._settings_perform(key)
+
+    def _handle_settings_dropdown_action(self, action: str) -> None:
+        dropdown = self.settings_dropdown
+        if not isinstance(dropdown, dict):
+            return
+        choices = list(dropdown.get("choices") or [])
+        if not choices:
+            self.settings_dropdown = None
+            self._dirty = True
+            return
+        count = len(choices)
+        index = max(0, min(count - 1, int(dropdown.get("index", 0) or 0)))
+        if action in ("up", "left"):
+            index = (index - 1) % count
+        elif action in ("down", "right"):
+            index = (index + 1) % count
+        elif action == "prev_view":
+            index = max(0, index - SETTINGS_VISIBLE_ROWS)
+        elif action == "next_view":
+            index = min(count - 1, index + SETTINGS_VISIBLE_ROWS)
+        elif action in ("east", "enter", "start"):
+            key = str(dropdown.get("key", ""))
+            value = choices[index][0]
+            self.settings_dropdown = None
+            self._settings_apply(key, value)
+            return
+        elif action in ("south", "ctrl_c", "escape"):
+            self.settings_dropdown = None
+            self._dirty = True
+            return
+        else:
+            return
+        visible = min(SETTINGS_VISIBLE_ROWS, count)
+        scroll = int(dropdown.get("scroll", 0) or 0)
+        if index < scroll:
+            scroll = index
+        elif index >= scroll + visible:
+            scroll = index - visible + 1
+        dropdown["index"] = index
+        dropdown["scroll"] = max(0, min(scroll, max(0, count - visible)))
+        self._dirty = True
+
+    def _handle_settings_confirm_action(self, action: str) -> None:
+        confirm = self.settings_confirm
+        if not isinstance(confirm, dict):
+            return
+        index = int(confirm.get("index", 0) or 0)
+        if action in ("left", "up"):
+            index = 0
+        elif action in ("right", "down"):
+            index = 1
+        elif action in ("east", "enter", "start"):
+            name = str(confirm.get("action", ""))
+            self.settings_confirm = None
+            self._dirty = True
+            if index == 1:
+                self._settings_perform(name)
+            return
+        elif action in ("south", "ctrl_c", "escape"):
+            self.settings_confirm = None
+            self._dirty = True
+            return
+        else:
+            return
+        confirm["index"] = index
+        self._dirty = True
+
+    def _handle_settings_action(self, action: str) -> None:
+        if self.settings_confirm is not None:
+            self._handle_settings_confirm_action(action)
+            return
+        if self.settings_dropdown is not None:
+            self._handle_settings_dropdown_action(action)
+            return
+        rows = self.settings_rows
+        if not rows:
+            if action in ("south", "ctrl_c", "escape"):
+                self.close_settings()
+            return
+        index = max(0, min(len(rows) - 1, int(self.settings_index)))
+        if action == "up":
+            self._settings_move(index - 1)
+        elif action == "down":
+            self._settings_move(index + 1)
+        elif action == "prev_view":
+            self._settings_move(index - SETTINGS_VISIBLE_ROWS, page="prev")
+        elif action == "next_view":
+            self._settings_move(index + SETTINGS_VISIBLE_ROWS, page="next")
+        elif action in ("left", "right"):
+            key, kind = rows[index]
+            self._settings_change(key, kind, action)
+        elif action in ("east", "enter", "start"):
+            key, kind = rows[index]
+            self._settings_activate(key, kind)
+        elif action in ("south", "ctrl_c", "escape"):
+            self.close_settings()
+
+    # ------------------------------------------------------------------
     # Keyboard modal
     # ------------------------------------------------------------------
 
     def open_keyboard(self, layer: str | None = None) -> bool:
         if self.busy or not self.input_enabled:
             return False
-        if self.selection_active or self.confirm_active or self.system_dropdown_open:
+        if (
+            self.selection_active
+            or self.confirm_active
+            or self.system_dropdown_open
+            or self.settings_open
+        ):
             return False
         if not self.keyboard_open:
             self.picker.open(self._recent_titles())
@@ -974,6 +1349,8 @@ class SdlUI:
             self._cancel_selection()
         if self.confirm_active:
             self._finish_confirm(False)
+        if self.settings_open:
+            self.close_settings()
         self.info_panel = None
         self._dirty = True
 
@@ -1074,6 +1451,8 @@ class SdlUI:
         self.close_keyboard()
         if self.system_dropdown_open:
             self.close_system_dropdown(cancel=True)
+        if self.settings_open:
+            self.close_settings()
         self.info_panel = None
         self.selection_options = self._normalize_options(options)
         self.selection_title = str(title or self._t("selection.title"))
@@ -1420,6 +1799,8 @@ class SdlUI:
         self.close_keyboard()
         if self.system_dropdown_open:
             self.close_system_dropdown(cancel=True)
+        if self.settings_open:
+            self.close_settings()
         self.info_panel = None
         self._dirty = True
         return normalized
@@ -1464,6 +1845,8 @@ class SdlUI:
             self.keyboard_open = False
         if self.system_dropdown_open:
             self.close_system_dropdown(cancel=True)
+        if self.settings_open:
+            self.close_settings()
         self.info_panel = None
         self._dirty = True
         if not self._closed:
@@ -1624,6 +2007,9 @@ class SdlUI:
             if focus == "exit":
                 self._request_quit()
                 return
+            if focus == "settings":
+                self.open_settings()
+                return
             return
         if action in ("start", "enter"):
             if self.buffer.strip():
@@ -1653,6 +2039,9 @@ class SdlUI:
         if self.busy:
             if action in ("south", "east", "select", "start", "enter", "ctrl_c"):
                 self._request_cancel()
+            return
+        if self.settings_open:
+            self._handle_settings_action(action)
             return
         if self.system_dropdown_open:
             self._handle_system_dropdown_action(action)
@@ -1692,6 +2081,8 @@ class SdlUI:
             "tab": "west",
             "shift_tab": "west",
             "ctrl_c": "ctrl_c",
+            "page_up": "prev_view",
+            "page_down": "next_view",
         }
         if name == "char":
             char = getattr(key, "char", None) or ""

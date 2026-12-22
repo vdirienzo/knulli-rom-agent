@@ -37,6 +37,8 @@ KEY_NAMES = frozenset(
         "backspace",
         "esc",
         "ctrl_c",
+        "page_up",
+        "page_down",
         "char",
     }
 )
@@ -107,6 +109,8 @@ KEY_ENTER = Key("enter")
 KEY_BACKSPACE = Key("backspace")
 KEY_ESC = Key("esc")
 KEY_CTRL_C = Key("ctrl_c")
+KEY_PAGE_UP = Key("page_up")
+KEY_PAGE_DOWN = Key("page_down")
 KEY_SPACE = Key("char", " ")
 
 
@@ -889,6 +893,8 @@ __all__ = [
     "KEY_ENTER",
     "KEY_ESC",
     "KEY_LEFT",
+    "KEY_PAGE_DOWN",
+    "KEY_PAGE_UP",
     "KEY_RIGHT",
     "KEY_SHIFT_TAB",
     "KEY_SPACE",

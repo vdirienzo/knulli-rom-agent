@@ -40,6 +40,10 @@ class Canvas:
         self._clip = (0, 0, self.width, self.height)
         self._full_clip = True
 
+    def clear_text_blend_cache(self) -> None:
+        """Drop the per-color antialiasing tables built by ``draw_text``."""
+        self._text_blend_cache.clear()
+
     def clear(self, color: Color) -> None:
         self.buffer[:] = bytes(color) * (self.width * self.height)
 

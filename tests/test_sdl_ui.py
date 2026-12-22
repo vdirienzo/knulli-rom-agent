@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import deque
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,8 +21,9 @@ from i18n import Translator
 from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.sdl_ui import SdlKeyReader, SdlUI
-from ui.sdl_views import render_ui
+from ui.sdl_views import home_actions, render_ui
 from ui.terminal_ui import Option, make_option
+from ui.theme import DEFAULT_THEME, THEME_NAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYWORDS = json.loads((ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
@@ -74,6 +76,25 @@ def make_cfg(*, large_file_mb: int = 512):
     )
 
 
+class _StubController:
+    """Minimal settings controller: the home row only checks that it exists."""
+
+    def rows(self) -> list[tuple[str, str]]:
+        return []
+
+    def get(self, key: str) -> Any:
+        return None
+
+    def choices(self, key: str) -> list[tuple[Any, str]]:
+        return []
+
+    def set(self, key: str, value: Any) -> None:
+        return None
+
+    def perform(self, action: str) -> None:
+        return None
+
+
 def make_ui(
     *,
     lang: str = "en",
@@ -85,6 +106,7 @@ def make_ui(
     systems=None,
     clock=None,
     startup: bool = False,
+    settings_controller=None,
 ) -> SdlUI:
     if backend is None:
         backend = FakeBackend(actions)
@@ -100,6 +122,7 @@ def make_ui(
         backend=backend,
         clock=clock or (lambda: 10.0),
         startup=startup,
+        settings_controller=settings_controller,
     )
     ui.canvas = RecordingCanvas(ui.width, ui.height)
     return ui
@@ -474,6 +497,7 @@ def test_home_focus_navigation_and_minimal_actions_render() -> None:
     assert ui.translator.t("canvas.ready_title") in texts
     for key in ("system_label", "search", "history", "exit"):
         assert ui.translator.t(f"canvas.home.{key}") in texts
+    assert ui.translator.t("canvas.home.settings") not in texts
     assert ui.translator.t("canvas.home.system_auto") in texts
 
     ui.handle_action("down")
@@ -493,6 +517,98 @@ def test_home_focus_navigation_and_minimal_actions_render() -> None:
     ui.handle_action("char:1")
     assert ui.home_focus == "query"
     assert ui.buffer == "1"
+
+    # With a settings controller the order is search, history, exit, settings.
+    with_settings = make_ui(lang="es", settings_controller=_StubController())
+    assert [key for key, _label in home_actions(with_settings)] == [
+        "search",
+        "history",
+        "exit",
+        "settings",
+    ]
+    with_settings.home_focus = "exit"
+    with_settings.handle_action("right")
+    assert with_settings.home_focus == "settings"
+    with_settings.handle_action("right")
+    assert with_settings.home_focus == "settings"
+    with_settings.handle_action("left")
+    assert with_settings.home_focus == "exit"
+    assert with_settings.translator.t("canvas.home.settings") in "\n".join(
+        render(with_settings)
+    )
+
+
+def test_theme_switch_repaints_and_clears_caches() -> None:
+    ui = make_ui()
+    assert ui.theme_name == DEFAULT_THEME
+    assert ui.refresh(force=True) is True
+    first = bytes(ui.canvas.buffer)
+    assert ui._frame_cache is not None
+    assert ui.canvas._text_blend_cache
+
+    ui.set_theme("matrix")
+    assert ui.theme_name == "matrix"
+    assert ui._frame_cache is None
+    assert ui._startup_cache is None
+    assert ui.canvas._text_blend_cache == {}
+    assert ui._dirty is True
+    assert ui.refresh(force=True) is True
+    assert bytes(ui.canvas.buffer) != first
+
+    # An unknown name falls back to the default palette.
+    ui.set_theme("sepia")
+    assert ui.theme_name == DEFAULT_THEME
+
+    # Six switches in a row repaint every frame and do not grow the blend cache.
+    sizes: list[int] = []
+    digests: list[str] = []
+    for name in THEME_NAMES:
+        ui.set_theme(name)
+        assert ui.canvas._text_blend_cache == {}
+        assert ui.refresh(force=True) is True
+        digests.append(sha256(bytes(ui.canvas.buffer)).hexdigest())
+        sizes.append(len(ui.canvas._text_blend_cache))
+    assert len(set(digests)) == len(THEME_NAMES)
+    assert sizes[0] == sizes[-1] or len(set(sizes)) < len(THEME_NAMES)
+
+    startup_ui = make_ui(startup=True)
+    startup_ui.start()
+    assert startup_ui._startup_cache is not None
+    startup_ui.set_theme("amber_crt")
+    assert startup_ui._startup_cache is None
+    assert startup_ui._frame_cache is None
+    assert startup_ui.canvas._text_blend_cache == {}
+
+
+def test_six_themes_render_distinct_home_frames() -> None:
+    digests: dict[str, str] = {}
+    for name in THEME_NAMES:
+        ui = make_ui()
+        ui.set_theme(name)
+        canvas = Canvas(ui.width, ui.height)
+        render_ui(canvas, ui, now=10.0)
+        digests[name] = sha256(bytes(canvas.buffer)).hexdigest()
+    assert len(set(digests.values())) == len(THEME_NAMES)
+    assert len(THEME_NAMES) == 6
+
+
+def test_physical_keyboard_page_keys_map_to_prev_and_next_view() -> None:
+    ui = make_ui()
+    ui.print_transcript("long message " * 20)
+    ui.handle_key(Key("page_up"))
+    assert ui.transcript_scroll > 0
+    scrolled = ui.transcript_scroll
+    ui.handle_key(Key("page_down"))
+    assert ui.transcript_scroll < scrolled
+
+    # The settings screen pages eight rows with the same keys.
+    settings_ui = make_ui(settings_controller=_StubController())
+    settings_ui.open_settings()
+    settings_ui.settings_rows = [(f"row{index}", "action") for index in range(16)]
+    settings_ui.handle_key(Key("page_down"))
+    assert settings_ui.settings_index == 8
+    settings_ui.handle_key(Key("page_up"))
+    assert settings_ui.settings_index == 0
 
 
 def test_system_dropdown_common_all_select_and_auto() -> None:

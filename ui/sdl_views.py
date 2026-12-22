@@ -14,7 +14,7 @@ from typing import Any, Iterable, Sequence
 
 from ui.canvas import Canvas, Color
 from ui.font import get_font
-from ui.theme import Theme, THEME, mix
+from ui.theme import DEFAULT_THEME, Theme, get_theme, mix
 from utils.text import human_size, sanitize_untrusted
 
 WIDTH = 640
@@ -506,6 +506,27 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
         ]
     if getattr(ui, "info_panel", None):
         return [("dpad", action("scroll")), ("south", action("back"))]
+    if getattr(ui, "settings_open", False):
+        if getattr(ui, "settings_confirm", None):
+            return [
+                ("dpad", str(translator.t("hints.settings_move"))),
+                ("east", str(translator.t("hints.settings_select"))),
+                ("south", str(translator.t("hints.settings_back"))),
+            ]
+        if getattr(ui, "settings_dropdown", None):
+            return [
+                ("dpad", str(translator.t("hints.settings_move"))),
+                ("east", str(translator.t("hints.settings_select"))),
+                ("south", str(translator.t("hints.settings_back"))),
+                ("l1r1", str(translator.t("hints.settings_page"))),
+            ]
+        return [
+            ("dpad", str(translator.t("hints.settings_move"))),
+            ("dpad", str(translator.t("hints.settings_change"))),
+            ("east", str(translator.t("hints.settings_select"))),
+            ("south", str(translator.t("hints.settings_back"))),
+            ("l1r1", str(translator.t("hints.settings_page"))),
+        ]
     if getattr(ui, "keyboard_open", False):
         items = [
             ("dpad", action("move")),
@@ -579,6 +600,18 @@ def draw_hints(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
 # ---------------------------------------------------------------------------
 # Home and transcript
 # ---------------------------------------------------------------------------
+
+
+def home_actions(ui: Any) -> list[tuple[str, str]]:
+    """Return the home action buttons as ``(focus key, catalog key)`` pairs."""
+    actions = [
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+    ]
+    if getattr(ui, "settings_controller", None) is not None:
+        actions.append(("settings", "canvas.home.settings"))
+    return actions
 
 
 def _input_dock(
@@ -1159,15 +1192,13 @@ def _draw_home_search_deck(
         theme.cyan if system_focused else theme.muted,
     )
 
-    actions = (
-        ("search", "canvas.home.search"),
-        ("history", "canvas.home.history"),
-        ("exit", "canvas.home.exit"),
-    )
+    actions = home_actions(ui)
+    if not actions:
+        return
     gap = 8
     action_y = 178
     action_h = 38
-    action_w = (row_w - 2 * gap) // 3
+    action_w = (row_w - (len(actions) - 1) * gap) // len(actions)
     for offset, (key, label_key) in enumerate(actions):
         x = row_x + offset * (action_w + gap)
         selected = focus == key
@@ -2537,7 +2568,7 @@ def draw_info(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
 
 
 def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
-    theme = THEME
+    theme = get_theme(getattr(ui, "theme_name", DEFAULT_THEME))
     translator = ui.translator
     current = 0.0
     if now is None:
@@ -2572,6 +2603,18 @@ def render_ui(canvas: Canvas, ui: Any, now: float | None = None) -> None:
         draw_keyboard(canvas, theme, translator, ui)
     elif getattr(ui, "info_panel", None):
         draw_info(canvas, theme, translator, ui)
+    elif getattr(ui, "settings_open", False):
+        from ui.settings_view import (
+            draw_settings,
+            draw_settings_confirm,
+            draw_settings_dropdown,
+        )
+
+        draw_settings(canvas, theme, translator, ui)
+        if getattr(ui, "settings_dropdown", None):
+            draw_settings_dropdown(canvas, theme, translator, ui)
+        if getattr(ui, "settings_confirm", None):
+            draw_settings_confirm(canvas, theme, translator, ui)
     else:
         draw_home(canvas, theme, translator, ui)
     draw_hints(canvas, theme, translator, ui)
@@ -2583,6 +2626,7 @@ __all__ = [
     "WIDTH",
     "draw_system_dropdown",
     "fit_text",
+    "home_actions",
     "render_ui",
     "system_display_name",
     "system_label",
