@@ -1,5 +1,7 @@
 # M2: French, German, Italian and Brazilian Portuguese — Implementation Plan
 
+Status: implemented (2026-12-22).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship the interface in English, Spanish, French, German, Italian and Brazilian Portuguese: explicit persisted language, locale mapping, plural-aware and localized numbers, sizes, percentages and dates, the missing font glyphs, a pan-European accents layer, and a stdlib catalog validator.

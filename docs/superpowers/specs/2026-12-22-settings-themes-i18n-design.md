@@ -1,7 +1,8 @@
 # Settings menu, themes and six languages: design
 
-Date: 2026-12-22. Status: approved in conversation. The product owner asked for a
-settings menu driven by the gamepad (not commands), the color themes of
+Date: 2026-12-22. Status: implemented (milestones M1 to M4; device verification
+of the M3 and M4 checks remains pending on the console). The product owner asked
+for a settings menu driven by the gamepad (not commands), the color themes of
 `roms-dashboard`, four new interface languages (French, German, Italian,
 Brazilian Portuguese) and the ideas of the sibling app, with every decision
 grounded in the current state of the art.

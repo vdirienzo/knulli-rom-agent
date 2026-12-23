@@ -1,5 +1,8 @@
 # M3: Header chips, idle exit, diagnostics and maintenance — Implementation Plan
 
+Status: implemented (2026-12-22); device verification of the new chips, idle
+exit and diagnostics checks remains pending.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Complete the settings menu and console ergonomics of M3: battery and clock chips in the header, idle auto-exit with a visible warning, a redacted diagnostics panel and report export, maintenance actions (clear history, clear learned words, discard partial downloads) and the optional SDL input log.

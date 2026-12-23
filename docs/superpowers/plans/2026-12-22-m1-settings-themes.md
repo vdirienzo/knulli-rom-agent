@@ -1,5 +1,7 @@
 # M1: Settings menu, persistence and themes — Implementation Plan
 
+Status: implemented (2026-12-22).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A gamepad-driven settings menu on the canvas home screen that changes language, theme, results per search, preferred region, autocomplete, DAT verification and the large-file warning, persists the changes in `settings.json`, offers six color themes, and renders its screens to image files so they can be checked without a console.

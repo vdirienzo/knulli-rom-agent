@@ -1,5 +1,8 @@
 # M4: Resumable downloads and history actions — Implementation Plan
 
+Status: implemented (2026-12-22); device verification of resume and history
+actions remains pending.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stop losing long downloads: a deterministic partial path, keeping `.part` + `.meta` on cancel and transient failures, resume detection in the confirmation, and a selectable history panel that can download again or delete an entry without touching ROM files.
