@@ -2589,11 +2589,17 @@ def test_prepare_download_resume_warning_and_reduced_space(
     )
     assert not cfg.paths.roms_root.exists()
 
-    # Percent clamps at 100 and the remaining download size bottoms out at 0.
-    part.write_bytes(b"P" * 1500)
+    # Exactly complete part reports 100%.
+    part.write_bytes(b"P" * 1000)
     plan_full = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
     assert "resume:100" in plan_full.warnings
     assert plan_full.space.download_bytes == 0
+
+    # A part larger than the known plan size is not resumed.
+    part.write_bytes(b"P" * 1500)
+    plan_oversized = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan_oversized.warnings)
+    assert plan_oversized.space.download_bytes == 1000
 
     # An unknown plan size uses the meta expected size for the percentage.
     part.write_bytes(b"P" * 250)
@@ -3686,3 +3692,433 @@ def test_discard_partial_downloads_ignores_symlinks_and_directories(
     (temp_dir / "real.part").write_bytes(b"x")
     assert discard_partial_downloads(temp_dir) == 1
     assert not (temp_dir / "real.part").exists()
+
+
+# ---------------------------------------------------------------------------
+# Partial metadata and validator handling
+# ---------------------------------------------------------------------------
+
+
+def test_partial_meta_matches_matrix_agrees_with_prepare_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    normalized_url = "https://archive.org/download/item/Game.sfc"
+    target = make_target(
+        url=normalized_url,
+        system="snes",
+        filename="Game.sfc",
+        size_bytes=1000,
+        title="Game",
+    )
+    destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+    temp_dir = cfg.paths.effective_temp_dir
+    temp_dir.mkdir(parents=True)
+    base = partial_base_path(temp_dir, normalized_url, destination, target.filename)
+    part = Path(str(base) + ".part")
+    meta = Path(str(part) + ".meta")
+    part.write_bytes(b"P" * 250)
+    missing = object()
+    cases: list[tuple[str, dict[str, Any], int | None, bool]] = [
+        ("valid", {}, 1000, True),
+        ("null stored size", {"expected_size": None}, 1000, True),
+        ("missing stored size", {"expected_size": missing}, 1000, True),
+        ("stored size without plan size", {}, None, True),
+        ("missing url", {"url": missing}, 1000, False),
+        ("null url", {"url": None}, 1000, False),
+        ("non-string url", {"url": 123}, 1000, False),
+        ("mismatched url", {"url": "https://archive.org/download/item/Other.sfc"}, 1000, False),
+        ("mismatched size", {"expected_size": 999}, 1000, False),
+        ("string size", {"expected_size": "1000"}, 1000, False),
+        ("bool size", {"expected_size": True}, 1000, False),
+        ("negative size", {"expected_size": -1}, 1000, False),
+        ("float size", {"expected_size": 1000.0}, 1000, False),
+        ("invalid size without plan size", {"expected_size": "bad"}, None, False),
+    ]
+    for label, overrides, plan_size, accepted in cases:
+        payload: dict[str, Any] = {
+            "url": normalized_url,
+            "expected_size": 1000,
+            "etag": '"v1"',
+            "last_modified": None,
+            "md5": None,
+            "sha1": None,
+            "bytes_written": 250,
+        }
+        payload.update(overrides)
+        for key, value in list(payload.items()):
+            if value is missing:
+                del payload[key]
+        meta.write_text(json.dumps(payload), encoding="utf-8")
+        assert dl.partial_meta_matches(payload, normalized_url, plan_size) is accepted, label
+        plan_target = make_target(
+            url=normalized_url,
+            system="snes",
+            filename="Game.sfc",
+            size_bytes=plan_size,
+            title="Game",
+        )
+        plan = prepare_download(plan_target, cfg=cfg, systems=systems, state_store=None)
+        has_resume = any(w.startswith("resume:") for w in plan.warnings)
+        assert has_resume is accepted, label
+        if not accepted:
+            assert part.read_bytes() == b"P" * 250, label
+            assert meta.exists(), label
+
+    assert dl.partial_meta_matches(None, normalized_url, 1000) is False
+
+
+@pytest.mark.parametrize("meta_case", ["missing_url", "mismatched_size"])
+def test_download_rejects_invalid_partial_meta_and_recreates_fresh(
+    tmp_path: Path, meta_case: str
+) -> None:
+    payload = b"FRESH-DATA-1234" * 200
+    total = len(payload)
+    requests_seen: list[dict[str, str]] = []
+    snapshots: list[dict[str, Any]] = []
+    with serve(
+        {
+            "/game.sfc": lambda handler: (
+                requests_seen.append(
+                    {k.lower(): v for k, v in handler.headers.items()}
+                ),
+                send_body(handler, payload, headers={"ETag": '"fresh"'}),
+            )
+        }
+    ) as server:
+        url = f"{server.base_url}/game.sfc"
+        dest = tmp_path / f"{meta_case}.sfc"
+        part = tmp_path / f"{dest.name}.part"
+        meta = tmp_path / f"{dest.name}.part.meta"
+        part.write_bytes(b"OLD!" * 10)
+        meta_payload: dict[str, Any] = {
+            "url": url,
+            "expected_size": total,
+            "etag": '"old"',
+            "last_modified": None,
+            "md5": None,
+            "sha1": None,
+            "bytes_written": 40,
+        }
+        if meta_case == "missing_url":
+            meta_payload.pop("url")
+        else:
+            meta_payload["expected_size"] = total - 123
+        meta.write_text(json.dumps(meta_payload), encoding="utf-8")
+
+        def emit(stage: str, data: dict[str, Any]) -> None:
+            if meta.exists():
+                try:
+                    snapshots.append(json.loads(meta.read_text(encoding="utf-8")))
+                except ValueError:
+                    pass
+
+        result = download(
+            url,
+            dest,
+            make_download_cfg(max_attempts=1),
+            expected_size=total,
+            allow_insecure_loopback=True,
+            emit=emit,
+        )
+        assert result.status == "done"
+        assert dest.read_bytes() == payload
+        assert "range" not in requests_seen[0]
+        assert snapshots
+        assert snapshots[0]["url"] == url
+        assert snapshots[0]["expected_size"] == total
+        assert snapshots[0]["etag"] == '"fresh"'
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_download_206_changed_etag_discards_partial_and_restarts_fresh(
+    tmp_path: Path,
+) -> None:
+    payload = b"0123456789ABCDEF" * 8
+    total = len(payload)
+    half = total // 2
+    rest = payload[half:]
+    dest = tmp_path / "game.sfc"
+    part = tmp_path / "game.sfc.part"
+    meta = tmp_path / "game.sfc.part.meta"
+    part.write_bytes(payload[:half])
+    requests_seen: list[dict[str, str]] = []
+
+    def route(handler: BaseHTTPRequestHandler) -> None:
+        headers = {k.lower(): v for k, v in handler.headers.items()}
+        requests_seen.append(headers)
+        if "range" in headers:
+            send_body(
+                handler,
+                rest,
+                status=206,
+                headers={
+                    "Content-Range": f"bytes {half}-{total - 1}/{total}",
+                    "ETag": '"v2"',
+                },
+            )
+        else:
+            send_body(handler, payload, headers={"ETag": '"v2"'})
+
+    with serve({"/game.sfc": route}) as server:
+        url = f"{server.base_url}/game.sfc"
+        meta.write_text(
+            json.dumps(
+                {
+                    "url": url,
+                    "expected_size": total,
+                    "etag": '"v1"',
+                    "last_modified": None,
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": half,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = download(
+            url,
+            dest,
+            make_download_cfg(max_attempts=1),
+            allow_insecure_loopback=True,
+        )
+        assert result.status == "done"
+        assert result.attempts == 2
+        assert dest.read_bytes() == payload
+        assert len(requests_seen) == 2
+        assert requests_seen[0]["range"] == f"bytes={half}-"
+        assert requests_seen[0]["if-range"] == '"v1"'
+        assert "range" not in requests_seen[1]
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_download_206_missing_etag_discards_partial_and_restarts_fresh(
+    tmp_path: Path,
+) -> None:
+    payload = b"ABCDEF0123456789" * 8
+    total = len(payload)
+    half = total // 2
+    rest = payload[half:]
+    dest = tmp_path / "game.sfc"
+    part = tmp_path / "game.sfc.part"
+    meta = tmp_path / "game.sfc.part.meta"
+    part.write_bytes(payload[:half])
+    requests_seen: list[dict[str, str]] = []
+
+    def route(handler: BaseHTTPRequestHandler) -> None:
+        headers = {k.lower(): v for k, v in handler.headers.items()}
+        requests_seen.append(headers)
+        if "range" in headers:
+            send_body(
+                handler,
+                rest,
+                status=206,
+                headers={"Content-Range": f"bytes {half}-{total - 1}/{total}"},
+            )
+        else:
+            send_body(handler, payload)
+
+    with serve({"/game.sfc": route}) as server:
+        url = f"{server.base_url}/game.sfc"
+        meta.write_text(
+            json.dumps(
+                {
+                    "url": url,
+                    "expected_size": total,
+                    "etag": '"v1"',
+                    "last_modified": None,
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": half,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = download(
+            url,
+            dest,
+            make_download_cfg(max_attempts=1),
+            allow_insecure_loopback=True,
+        )
+        assert result.status == "done"
+        assert result.attempts == 2
+        assert dest.read_bytes() == payload
+        assert len(requests_seen) == 2
+        assert requests_seen[0]["range"] == f"bytes={half}-"
+        assert requests_seen[0]["if-range"] == '"v1"'
+        assert "range" not in requests_seen[1]
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_download_weak_stored_etag_omits_if_range_and_restarts_fresh(
+    tmp_path: Path,
+) -> None:
+    payload = b"WEAK-ETAG-DATA!" * 8
+    total = len(payload)
+    half = total // 2
+    rest = payload[half:]
+    dest = tmp_path / "game.sfc"
+    part = tmp_path / "game.sfc.part"
+    meta = tmp_path / "game.sfc.part.meta"
+    part.write_bytes(payload[:half])
+    requests_seen: list[dict[str, str]] = []
+
+    def route(handler: BaseHTTPRequestHandler) -> None:
+        headers = {k.lower(): v for k, v in handler.headers.items()}
+        requests_seen.append(headers)
+        if "range" in headers:
+            send_body(
+                handler,
+                rest,
+                status=206,
+                headers={
+                    "Content-Range": f"bytes {half}-{total - 1}/{total}",
+                    "ETag": 'W/"weak"',
+                },
+            )
+        else:
+            send_body(handler, payload, headers={"ETag": 'W/"weak"'})
+
+    with serve({"/game.sfc": route}) as server:
+        url = f"{server.base_url}/game.sfc"
+        meta.write_text(
+            json.dumps(
+                {
+                    "url": url,
+                    "expected_size": total,
+                    "etag": 'W/"weak"',
+                    "last_modified": None,
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": half,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = download(
+            url,
+            dest,
+            make_download_cfg(max_attempts=1),
+            allow_insecure_loopback=True,
+        )
+        assert result.status == "done"
+        assert result.attempts == 2
+        assert dest.read_bytes() == payload
+        assert len(requests_seen) == 2
+        assert requests_seen[0]["range"] == f"bytes={half}-"
+        assert "if-range" not in requests_seen[0]
+        assert "range" not in requests_seen[1]
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_download_200_restart_clears_stored_validators(tmp_path: Path) -> None:
+    payload = b"RESTART-CLEAR!" * 16
+    total = len(payload)
+    half = total // 2
+    dest = tmp_path / "game.sfc"
+    part = tmp_path / "game.sfc.part"
+    meta = tmp_path / "game.sfc.part.meta"
+    part.write_bytes(payload[:half])
+    requests_seen: list[dict[str, str]] = []
+    snapshots: list[dict[str, Any]] = []
+
+    def route(handler: BaseHTTPRequestHandler) -> None:
+        headers = {k.lower(): v for k, v in handler.headers.items()}
+        requests_seen.append(headers)
+        send_body(handler, payload)
+
+    with serve({"/game.sfc": route}) as server:
+        url = f"{server.base_url}/game.sfc"
+        meta.write_text(
+            json.dumps(
+                {
+                    "url": url,
+                    "expected_size": total,
+                    "etag": '"old"',
+                    "last_modified": "Mon, 01 Jan 2024 00:00:00 GMT",
+                    "md5": None,
+                    "sha1": None,
+                    "bytes_written": half,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def emit(stage: str, data: dict[str, Any]) -> None:
+            if meta.exists():
+                try:
+                    snapshots.append(json.loads(meta.read_text(encoding="utf-8")))
+                except ValueError:
+                    pass
+
+        result = download(
+            url,
+            dest,
+            make_download_cfg(max_attempts=1),
+            allow_insecure_loopback=True,
+            emit=emit,
+        )
+        assert result.status == "done"
+        assert dest.read_bytes() == payload
+        assert requests_seen[0]["range"] == f"bytes={half}-"
+        assert requests_seen[0]["if-range"] == '"old"'
+        assert snapshots
+        assert snapshots[0]["etag"] is None
+        assert snapshots[0]["last_modified"] is None
+        assert not part.exists()
+        assert not meta.exists()
+
+
+def test_read_meta_rejects_oversized_sidecar_without_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    meta = tmp_path / "game.sfc.part.meta"
+    payload = {
+        "url": "https://archive.org/download/item/Game.sfc",
+        "expected_size": 1000,
+        "etag": '"v1"',
+        "padding": "x" * (64 * 1024),
+    }
+    meta.write_text(json.dumps(payload), encoding="utf-8")
+    assert meta.stat().st_size > 65536
+    reads = {"count": 0}
+    original_read_text = Path.read_text
+
+    def guarded_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == meta:
+            reads["count"] += 1
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", guarded_read_text)
+    assert dl._read_meta(meta) is None
+    assert reads["count"] == 0
+
+    monkeypatch.setattr(Path, "read_text", original_read_text)
+    patch_high_disk(monkeypatch)
+    cfg = make_app_cfg(tmp_path)
+    systems = load_systems()
+    target = make_target(
+        url=payload["url"],
+        system="snes",
+        filename="Game.sfc",
+        size_bytes=1000,
+        title="Game",
+    )
+    destination = cfg.paths.roms_root / "snes" / "Game.sfc"
+    temp_dir = cfg.paths.effective_temp_dir
+    temp_dir.mkdir(parents=True)
+    base = partial_base_path(temp_dir, target.url, destination, target.filename)
+    part = Path(str(base) + ".part")
+    sidecar = Path(str(part) + ".meta")
+    part.write_bytes(b"P" * 250)
+    sidecar.write_bytes(meta.read_bytes())
+    plan = prepare_download(target, cfg=cfg, systems=systems, state_store=None)
+    assert not any(w.startswith("resume:") for w in plan.warnings)
+    assert part.read_bytes() == b"P" * 250
+    assert sidecar.read_bytes() == meta.read_bytes()

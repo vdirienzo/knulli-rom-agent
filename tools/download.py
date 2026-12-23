@@ -95,6 +95,7 @@ _BUNDLE_RE = re.compile(
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
 _UNSATISFIED_RANGE_RE = re.compile(r"^bytes\s+\*/(\d+)$", re.IGNORECASE)
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_MAX_META_BYTES = 64 * 1024
 
 
 class _Cancelled(Exception):
@@ -574,12 +575,83 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
             _remove_quiet(temp_path)
 
 
+def _is_valid_meta_size(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def partial_meta_matches(
+    meta: Any, normalized_url: str, expected_size: int | None
+) -> bool:
+    """Return whether partial metadata can resume the given normalized URL."""
+    if not isinstance(meta, Mapping):
+        return False
+    stored_url = meta.get("url")
+    if not isinstance(stored_url, str) or stored_url != normalized_url:
+        return False
+    stored_size = meta.get("expected_size")
+    if stored_size is not None:
+        if not _is_valid_meta_size(stored_size):
+            return False
+        if expected_size is not None and stored_size != expected_size:
+            return False
+    return True
+
+
+def _strong_etag(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text[:2].upper() == "W/":
+        return None
+    return text
+
+
+def _if_range_validator(
+    etag: str | None, last_modified: str | None
+) -> str | None:
+    strong = _strong_etag(etag)
+    if strong is not None:
+        return strong
+    etag_text = etag.strip() if isinstance(etag, str) else ""
+    if not etag_text and isinstance(last_modified, str):
+        text = last_modified.strip()
+        if text:
+            return text
+    return None
+
+
+def _validator_matches(
+    stored_etag: str | None,
+    stored_last_modified: str | None,
+    response_etag: str | None,
+    response_last_modified: str | None,
+) -> bool:
+    stored_strong = _strong_etag(stored_etag)
+    if stored_strong is not None:
+        return _strong_etag(response_etag) == stored_strong
+    stored_modified = (
+        stored_last_modified.strip()
+        if isinstance(stored_last_modified, str)
+        else ""
+    )
+    if stored_modified:
+        response_modified = (
+            response_last_modified.strip()
+            if isinstance(response_last_modified, str)
+            else None
+        )
+        return response_modified == stored_modified
+    return False
+
+
 def _read_meta(meta_path: Path) -> dict[str, Any] | None:
     try:
         info = os.lstat(meta_path)
     except OSError:
         return None
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    if info.st_size > _MAX_META_BYTES:
         return None
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -898,23 +970,13 @@ def download(
     meta: dict[str, Any] | None = None
     if part_exists:
         meta = _read_meta(meta_path)
-        if meta is None:
+        if meta is None or not partial_meta_matches(meta, normalized_url, exp_size):
             _cleanup_download_files(part, meta_path)
             part_exists = False
             meta = None
-        else:
-            stored_url = meta.get("url")
-            if stored_url is not None and stored_url != normalized_url:
-                _cleanup_download_files(part, meta_path)
-                part_exists = False
-                meta = None
     if exp_size is None and meta is not None:
         stored_size = meta.get("expected_size")
-        if (
-            isinstance(stored_size, int)
-            and not isinstance(stored_size, bool)
-            and stored_size >= 0
-        ):
+        if _is_valid_meta_size(stored_size):
             exp_size = stored_size
     if exp_md5 is None and meta is not None:
         exp_md5 = _hash_expected(meta.get("md5"))
@@ -964,6 +1026,7 @@ def download(
     attempts = 0
     max_attempts = max(1, int(cfg.max_attempts))
     checksum_restart_used = False
+    resume_restart_used = False
     stall_limit = float(cfg.stall_timeout_s)
     chunk_size = max(1, int(cfg.chunk_size_bytes))
 
@@ -1011,10 +1074,12 @@ def download(
             last_modified = None
             offset = 0
 
+        stored_etag = etag
+        stored_last_modified = last_modified
         headers: dict[str, str] = {"User-Agent": DESCRIPTIVE_USER_AGENT}
         if offset > 0:
             headers["Range"] = f"bytes={offset}-"
-            validator = etag or last_modified
+            validator = _if_range_validator(etag, last_modified)
             if validator:
                 headers["If-Range"] = validator
 
@@ -1216,14 +1281,70 @@ def download(
                 content_length = None
             etag_resp = _get_header(response_headers, "etag")
             last_modified_resp = _get_header(response_headers, "last-modified")
-            if etag_resp:
-                etag = etag_resp.strip()
-            if last_modified_resp:
-                last_modified = last_modified_resp.strip()
+            response_etag = (
+                etag_resp.strip()
+                if isinstance(etag_resp, str) and etag_resp.strip()
+                else None
+            )
+            response_last_modified = (
+                last_modified_resp.strip()
+                if isinstance(last_modified_resp, str)
+                and last_modified_resp.strip()
+                else None
+            )
+            if status == 200:
+                etag = response_etag
+                last_modified = response_last_modified
+            elif status == 206:
+                if offset > 0 and not _validator_matches(
+                    stored_etag,
+                    stored_last_modified,
+                    response_etag,
+                    response_last_modified,
+                ):
+                    if not resume_restart_used:
+                        resume_restart_used = True
+                        _cleanup_download_files(part, meta_path)
+                        fresh_meta = _meta_payload(
+                            normalized_url,
+                            exp_size,
+                            None,
+                            None,
+                            exp_md5,
+                            exp_sha1,
+                            0,
+                        )
+                        try:
+                            _create_fresh_part(part, meta_path, fresh_meta)
+                        except (OSError, FileExistsError):
+                            return _fail(
+                                "download_failed",
+                                "Could not restart the download after a changed partial response.",
+                                attempts,
+                            )
+                        meta = fresh_meta
+                        etag = None
+                        last_modified = None
+                        continue
+                    _cleanup_download_files(part, meta_path)
+                    return _fail(
+                        "download_failed",
+                        "The server returned a partial response with a changed validator.",
+                        attempts,
+                    )
+                etag = response_etag
+                last_modified = response_last_modified
 
             total: int | None = None
             start_offset = 0
             if status == 206:
+                if offset <= 0:
+                    _cleanup_download_files(part, meta_path)
+                    return _fail(
+                        "download_failed",
+                        "Server returned an invalid partial response.",
+                        attempts,
+                    )
                 parsed_range = _parse_content_range(
                     _get_header(response_headers, "content-range")
                 )
@@ -1663,7 +1784,7 @@ def _installed_title_match(
     return None
 
 
-def _partial_plan_url(url: str, cfg: Any) -> str:
+def _partial_plan_url(url: str, cfg: Any) -> str | None:
     """Return the URL form stored in partial metadata for this plan."""
     try:
         return validate_https_url(
@@ -1672,7 +1793,7 @@ def _partial_plan_url(url: str, cfg: Any) -> str:
             allow_insecure_loopback=True,
         )
     except Exception:
-        return url
+        return None
 
 
 def prepare_download(
@@ -1777,27 +1898,25 @@ def prepare_download(
     except OSError:
         partial_stat = None
     if partial_stat is not None and stat.S_ISREG(partial_stat.st_mode):
-        partial_meta = _read_meta(partial_meta_path)
-        if partial_meta is not None:
-            stored_url = partial_meta.get("url")
-            plan_url = _partial_plan_url(target.url, cfg)
-            if isinstance(stored_url, str) and stored_url == plan_url:
-                stored_size = partial_meta.get("expected_size")
-                size_matches = True
-                if stored_size is not None:
-                    if (
-                        isinstance(stored_size, bool)
-                        or not isinstance(stored_size, int)
-                        or stored_size < 0
-                    ):
-                        size_matches = False
-                    elif size_value is not None and stored_size != size_value:
-                        size_matches = False
-                if size_matches:
-                    has_resume = True
-                    resume_bytes = int(partial_stat.st_size)
-                    if partial_expected is None and isinstance(stored_size, int):
-                        partial_expected = stored_size
+        plan_url = _partial_plan_url(target.url, cfg)
+        partial_meta = _read_meta(partial_meta_path) if plan_url is not None else None
+        if partial_meta_matches(partial_meta, plan_url or "", size_value):
+            stored_size = (
+                partial_meta.get("expected_size")
+                if isinstance(partial_meta, Mapping)
+                else None
+            )
+            candidate_expected = size_value
+            if candidate_expected is None and _is_valid_meta_size(stored_size):
+                candidate_expected = stored_size
+            bytes_on_disk = int(partial_stat.st_size)
+            if (
+                candidate_expected is None
+                or bytes_on_disk <= candidate_expected
+            ):
+                has_resume = True
+                resume_bytes = bytes_on_disk
+                partial_expected = candidate_expected
     if has_resume:
         if partial_expected is not None and partial_expected > 0:
             percent = int(100 * resume_bytes / partial_expected)

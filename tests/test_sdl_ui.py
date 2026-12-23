@@ -3555,6 +3555,40 @@ def test_history_confirm_navigation_and_deleting_last_entry() -> None:
     assert ui.history_active is False
 
 
+@pytest.mark.parametrize("result_value", [None, 0, False])
+def test_history_delete_rejects_falsy_callback_and_clamps_index(
+    result_value: Any,
+) -> None:
+    seen: list[int] = []
+
+    def delete(index: int) -> Any:
+        seen.append(index)
+        return result_value
+
+    ui = make_ui(lang="en")
+    ui.history_delete_fn = delete
+    ui.show_history(_history_records(3))
+    ui.history_index = 99
+    ui.history_confirm = True
+    ui.history_confirm_index = 1
+    ui._history_delete_selected()
+    assert seen == [2]
+    assert ui.history_index == 2
+    assert ui.history_status == "settings.status_error"
+    assert ui.history_confirm is False
+    assert len(ui.history_records) == 3
+
+    seen.clear()
+    ui.history_index = -5
+    ui.history_confirm = True
+    ui.history_confirm_index = 1
+    ui._history_delete_selected()
+    assert seen == [0]
+    assert ui.history_index == 0
+    assert ui.history_status == "settings.status_error"
+    assert len(ui.history_records) == 3
+
+
 def test_history_empty_panel_and_modal_lifecycle() -> None:
     ui = make_ui(lang="en")
     ui.show_help()

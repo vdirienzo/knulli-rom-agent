@@ -1642,12 +1642,17 @@ class SdlUI:
         self._dirty = True
 
     def _history_delete_selected(self) -> None:
-        index = self.history_index
+        count = len(self.history_records)
+        raw_index = _to_int(self.history_index)
+        index = 0 if raw_index is None else max(0, raw_index)
+        if count:
+            index = min(index, count - 1)
+        self.history_index = index
         callback = self.history_delete_fn
         ok = True
         if callable(callback):
             try:
-                ok = callback(index) is not False
+                ok = bool(callback(index))
             except Exception:
                 ok = False
         if not ok:

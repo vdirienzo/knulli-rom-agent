@@ -644,18 +644,6 @@ def hint_pairs(ui: Any, translator: Any) -> list[tuple[str, str]]:
             ("south", str(translator.t("confirm.cancel"))),
         ]
     if getattr(ui, "history_active", False):
-        if getattr(ui, "history_confirm", False):
-            return [
-                ("dpad", str(translator.t("hints.settings_move"))),
-                ("east", str(translator.t("hints.settings_select"))),
-                ("south", str(translator.t("hints.settings_back"))),
-            ]
-        if getattr(ui, "history_menu", None):
-            return [
-                ("dpad", str(translator.t("hints.settings_move"))),
-                ("east", str(translator.t("hints.settings_select"))),
-                ("south", str(translator.t("hints.settings_back"))),
-            ]
         return [
             ("dpad", str(translator.t("hints.settings_move"))),
             ("east", str(translator.t("hints.settings_select"))),
@@ -2871,9 +2859,7 @@ def draw_info(canvas: Canvas, theme: Theme, translator: Any, ui: Any) -> None:
 
 _HISTORY_ROW_H = 24
 _HISTORY_ROW_GAP = 1
-_HISTORY_STATUS_KEYS = frozenset(
-    {"settings.status_error", "history.error_redownload"}
-)
+_HISTORY_STATUS_KEYS = frozenset({"settings.status_error"})
 
 
 def _history_field(record: Any, *names: str, default: Any = None) -> Any:

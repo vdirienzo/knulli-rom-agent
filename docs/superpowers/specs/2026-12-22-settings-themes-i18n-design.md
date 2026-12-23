@@ -411,8 +411,7 @@ With `settings_controller is None` the home screen keeps three actions.
   menu with `history.action_redownload`, `history.action_delete` and
   `history.action_cancel`.
 - Delete removes the record only, never the ROM file, after a confirmation.
-- Download again builds a fresh plan from `source_url` and `system` and goes
-  through the normal confirmation; a record without a usable URL shows
+- Download again uses the stored title, filename, size and `md5` as plan metadata/expected hash and builds a fresh plan from `source_url` and `system`; it goes through the normal confirmation; a record without a usable URL shows
   `history.error_redownload`.
 
 ## 13. Command line

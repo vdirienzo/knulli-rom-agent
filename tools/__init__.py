@@ -84,12 +84,24 @@ def tool_schemas() -> list[dict[str, Any]]:
         ),
         _schema(
             "download_rom",
-            "Download and store a pending candidate or a URL typed by the user.",
+            "Download and store a pending candidate or a URL typed by the user, optionally with stored history metadata.",
             {
                 "candidate_index": {"type": ["integer", "null"], "minimum": 1},
                 "url": {"type": ["string", "null"], "minLength": 8, "maxLength": 2048},
                 "system": {"type": ["string", "null"], "maxLength": 40},
                 "filename": {"type": ["string", "null"], "maxLength": 255},
+                "title": {"type": ["string", "null"], "maxLength": 300},
+                "size_bytes": {"type": ["integer", "null"], "minimum": 0},
+                "md5": {
+                    "type": ["string", "null"],
+                    "maxLength": 32,
+                    "pattern": "^[0-9A-Fa-f]{32}$",
+                },
+                "sha1": {
+                    "type": ["string", "null"],
+                    "maxLength": 40,
+                    "pattern": "^[0-9A-Fa-f]{40}$",
+                },
             },
             [],
         ),
@@ -667,16 +679,41 @@ def _handle_download_rom(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
                 "filename must keep the file extension from the URL.",
             )
         title = filename.rsplit(".", 1)[0] if "." in filename else filename
+        title_arg = args.get("title")
+        if isinstance(title_arg, str) and title_arg.strip():
+            cleaned_title = sanitize_untrusted(title_arg, max_len=300)
+            if cleaned_title:
+                title = cleaned_title
+        size_arg = args.get("size_bytes")
+        size_bytes = (
+            size_arg
+            if isinstance(size_arg, int)
+            and not isinstance(size_arg, bool)
+            and size_arg >= 0
+            else None
+        )
+        md5_arg = args.get("md5")
+        md5 = (
+            md5_arg.strip().lower()
+            if isinstance(md5_arg, str) and md5_arg.strip()
+            else None
+        )
+        sha1_arg = args.get("sha1")
+        sha1 = (
+            sha1_arg.strip().lower()
+            if isinstance(sha1_arg, str) and sha1_arg.strip()
+            else None
+        )
         target = CanonicalTarget(
             url=validated_url,
             system=system or "",
             filename=filename,
-            size_bytes=None,
+            size_bytes=size_bytes,
             title=title,
             source="user_url",
             candidate_index=None,
-            md5=None,
-            sha1=None,
+            md5=md5,
+            sha1=sha1,
         )
     try:
         plan = prepare_download(

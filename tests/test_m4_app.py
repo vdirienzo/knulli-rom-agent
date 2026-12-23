@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import deque
 from pathlib import Path
@@ -60,6 +61,28 @@ class FakeClient:
 class FakeProvider:
     def search(self, query, system, region, max_results, cfg, cancel=None):
         return []
+
+
+class FakeDownloadResponse:
+    def __init__(self, body: bytes) -> None:
+        self.status = 200
+        self.headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(body)),
+            "ETag": '"stored-metadata"',
+        }
+        self._body = body
+        self._sent = False
+        self.closed = False
+
+    def read(self, size: int = -1) -> bytes:
+        if self._sent:
+            return b""
+        self._sent = True
+        return self._body
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class ScriptedBackend:
@@ -139,6 +162,8 @@ def _history_record(
     system: str = "snes",
     source_url: str | None = None,
     timestamp: str = "2026-01-01T00:00:00Z",
+    size_bytes: int = 1024,
+    md5: str | None = None,
 ) -> DownloadRecord:
     slug = title.lower().replace(" ", "_")
     filename = f"{slug}.sfc"
@@ -148,9 +173,10 @@ def _history_record(
         title=title,
         filename=filename,
         path=f"/userdata/roms/{system}/{filename}",
-        size_bytes=1024,
+        size_bytes=size_bytes,
         provider="archive_org",
         source_url=source_url or f"https://archive.org/download/item/{filename}",
+        md5=md5,
         files=[f"/userdata/roms/{system}/{filename}"],
     )
 
@@ -385,7 +411,15 @@ def test_sdl_history_panel_redownload_cancel_records_nothing(
     ui = records.instances[0]
     assert ui.history_active is False
     assert ui._pending_history_redownload is None
-    assert calls == [{"url": url, "system": "snes"}]
+    assert calls == [
+        {
+            "url": url,
+            "system": "snes",
+            "title": "Game",
+            "filename": "game.sfc",
+            "size_bytes": 1024,
+        }
+    ]
     assert confirmations == [
         {"source": url, "system": "snes", "filename": "game.sfc"}
     ]
@@ -533,12 +567,19 @@ def test_history_redownload_runs_download_tool_after_confirmation(
     tmp_path: Path, monkeypatch, as_object: bool
 ) -> None:
     url = "https://archive.org/download/item/game.sfc"
-    record: Any = (
-        SimpleNamespace(source_url=url, system="SNES")
-        if as_object
-        else {"source_url": url, "system": "SNES"}
-    )
+    md5 = "0123456789abcdef0123456789abcdef"
+    fields = {
+        "source_url": url,
+        "system": "SNES",
+        "title": "Stored Game",
+        "filename": "game.sfc",
+        "size_bytes": 16,
+        "md5": md5,
+    }
+    record: Any = SimpleNamespace(**fields) if as_object else dict(fields)
     ui = HistoryRedownloadUI([record], confirm_result=True)
+    tool_calls: list[dict[str, Any]] = []
+    _spy_download_rom(monkeypatch, tool_calls)
     pipeline_calls: list[tuple[Any, dict[str, Any]]] = []
 
     def fake_pipeline(target, **kwargs):
@@ -555,19 +596,90 @@ def test_history_redownload_runs_download_tool_after_confirmation(
     code = main_module.main(_run_args(tmp_path), deps=_deps(ui=ui))
     assert code == 0
     assert callable(ui.history_delete_fn)
+    assert tool_calls == [
+        {
+            "url": url,
+            "system": "snes",
+            "title": "Stored Game",
+            "filename": "game.sfc",
+            "size_bytes": 16,
+            "md5": md5,
+        }
+    ]
     assert len(ui.confirmations) == 1
     confirmation = ui.confirmations[0]
     assert confirmation.system == "snes"
+    assert confirmation.title == "Stored Game"
     assert confirmation.source == url
     assert confirmation.filename == "game.sfc"
+    assert confirmation.size_bytes == 16
+    assert confirmation.details["expected_md5"] == md5
     assert len(pipeline_calls) == 1
     target, kwargs = pipeline_calls[0]
     assert target.url == url
     assert target.system == "snes"
+    assert target.title == "Stored Game"
+    assert target.size_bytes == 16
+    assert target.md5 == md5
     assert kwargs["approval"] is not None
     assert kwargs["turn_id"]
     assert kwargs["provenance"].get_user_urls(kwargs["turn_id"]) == [url]
     assert any("Saved" in text for text in ui.transcripts)
+
+
+def test_history_redownload_metadata_flows_through_real_pipeline(
+    tmp_path: Path, monkeypatch
+) -> None:
+    payload = b"SNESROMDATA" * 100
+    md5 = hashlib.md5(payload).hexdigest()
+    url = "https://archive.org/download/item/stored_game.sfc"
+    record = _history_record(
+        "Stored Game",
+        system="snes",
+        source_url=url,
+        size_bytes=len(payload),
+        md5=md5,
+    )
+    ui = HistoryRedownloadUI([record], confirm_result=True)
+    tool_calls: list[dict[str, Any]] = []
+    _spy_download_rom(monkeypatch, tool_calls)
+    open_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_open_stream(url_arg: str, **kwargs: Any) -> FakeDownloadResponse:
+        open_calls.append((url_arg, kwargs))
+        return FakeDownloadResponse(payload)
+
+    monkeypatch.setattr(download_module, "open_stream", fake_open_stream)
+    code = main_module.main(_run_args(tmp_path), deps=_deps(ui=ui))
+    assert code == 0
+    assert tool_calls == [
+        {
+            "url": url,
+            "system": "snes",
+            "title": "Stored Game",
+            "filename": "stored_game.sfc",
+            "size_bytes": len(payload),
+            "md5": md5,
+        }
+    ]
+    assert len(ui.confirmations) == 1
+    confirmation = ui.confirmations[0]
+    assert confirmation.title == "Stored Game"
+    assert confirmation.filename == "stored_game.sfc"
+    assert confirmation.size_bytes == len(payload)
+    assert confirmation.details["expected_md5"] == md5
+    assert len(open_calls) == 1
+    assert open_calls[0][0] == url
+    final_path = tmp_path / "roms" / "snes" / "stored_game.sfc"
+    assert final_path.read_bytes() == payload
+    history = StateStore(tmp_path / "state").load_history()
+    assert len(history) == 1
+    assert history[0].system == "snes"
+    assert history[0].title == "Stored Game"
+    assert history[0].filename == "stored_game.sfc"
+    assert history[0].size_bytes == len(payload)
+    assert history[0].md5 == md5
+    assert history[0].checksum_verified is True
 
 
 def test_history_redownload_cancelled_confirmation_records_nothing(

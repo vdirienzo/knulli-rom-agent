@@ -149,6 +149,10 @@ def test_schemas_exact_names_order_and_strictness() -> None:
     by_name = {s["name"]: s for s in schemas}
     assert by_name["select_candidate"]["input_schema"]["properties"]["index"] == {"type": "integer", "minimum": 1}
     assert by_name["download_rom"]["input_schema"]["properties"]["candidate_index"]["minimum"] == 1
+    download_props = by_name["download_rom"]["input_schema"]["properties"]
+    for key in ("title", "size_bytes", "md5", "sha1"):
+        assert key in download_props
+    assert download_props["size_bytes"]["minimum"] == 0
     token_schema = by_name["save_to_roms_folder"]["input_schema"]["properties"]["file_token"]
     assert token_schema["pattern"] == "^lf_[A-Za-z0-9_-]+$"
     assert by_name["get_download_history"]["input_schema"]["properties"]["limit"]["default"] == 10
@@ -761,6 +765,71 @@ def test_get_download_history_order_and_limit(tmp_path: Path) -> None:
     assert [r["title"] for r in result["records"]] == ["Game 2", "Game 1"]
     assert registry["get_download_history"](limit=0)["error"] == "invalid_arguments"
     assert registry["get_download_history"](limit=51)["error"] == "invalid_arguments"
+
+
+def test_download_rom_url_accepts_and_validates_stored_metadata(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import tools.download as download_module
+
+    ctx, registry, ui = _setup(tmp_path, confirm_answers=[True])
+    url = "https://archive.org/download/item/custom.sfc"
+    ctx.provenance.register_user_input("turn-1", f"download {url}")
+    captured: list[Any] = []
+
+    def fake_pipeline(target, *, approval, **kwargs):
+        captured.append(target)
+        if approval is not None:
+            ctx.provenance.consume_approval(approval.token_id)
+        return DownloadResult(
+            status="done",
+            path="/tmp/custom.sfc",
+            files=[target.filename],
+            size_bytes=target.size_bytes,
+            system=target.system,
+            checksum_verified=True,
+        )
+
+    monkeypatch.setattr(download_module, "download_rom_pipeline", fake_pipeline)
+    md5 = "0123456789ABCDEF" * 2
+    sha1 = "ABCDEF0123" * 4
+    result = registry["download_rom"](
+        url=url,
+        system="snes",
+        title="Stored Title",
+        filename="custom.sfc",
+        size_bytes=1234,
+        md5=md5,
+        sha1=sha1,
+    )
+    assert result["status"] == "done"
+    assert len(captured) == 1
+    target = captured[0]
+    assert target.title == "Stored Title"
+    assert target.filename == "custom.sfc"
+    assert target.size_bytes == 1234
+    assert target.md5 == md5.lower()
+    assert target.sha1 == sha1.lower()
+    assert len(ui.requests) == 1
+    confirmation = ui.requests[0]
+    assert confirmation.title == "Stored Title"
+    assert confirmation.size_bytes == 1234
+    assert confirmation.details["expected_md5"] == md5.lower()
+    assert confirmation.details["expected_sha1"] == sha1.lower()
+
+    bad_arguments = [
+        {"md5": "not-hex"},
+        {"md5": "0" * 31},
+        {"sha1": "x" * 40},
+        {"sha1": "0" * 39},
+        {"size_bytes": -1},
+        {"size_bytes": True},
+        {"title": "T" * 301},
+        {"filename": "f" * 257},
+    ]
+    for extra in bad_arguments:
+        response = registry["download_rom"](url=url, system="snes", **extra)
+        assert response["error"] == "invalid_arguments", extra
 
 
 def test_all_errors_are_english_json_shapes(tmp_path: Path) -> None:

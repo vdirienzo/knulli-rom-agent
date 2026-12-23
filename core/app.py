@@ -2281,7 +2281,19 @@ def run_app(
                 if not allowed or system is None:
                     ui.print_transcript(translator.t("history.error_redownload"))
                     continue
-                result = registry["download_rom"](url=url, system=system)
+                redownload_args: dict[str, Any] = {"url": url, "system": system}
+                for field_name in ("title", "filename", "md5", "sha1"):
+                    stored_value = _record_field(pending_record, field_name)
+                    if isinstance(stored_value, str) and stored_value.strip():
+                        redownload_args[field_name] = stored_value
+                stored_size = _record_field(pending_record, "size_bytes")
+                if (
+                    isinstance(stored_size, int)
+                    and not isinstance(stored_size, bool)
+                    and stored_size >= 0
+                ):
+                    redownload_args["size_bytes"] = stored_size
+                result = registry["download_rom"](**redownload_args)
                 _print_tool_result(ui, translator, result)
                 continue
             if text is None:
