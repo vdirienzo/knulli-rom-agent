@@ -222,6 +222,7 @@ def test_readme_is_english_with_expected_sections() -> None:
     for heading in (
         "## Installation",
         "## Configuration",
+        "## Languages",
         "## Troubleshooting",
         "## Uninstallation",
         "## Legal notice and attribution",
@@ -259,8 +260,331 @@ def test_readme_covers_install_config_and_security_contracts() -> None:
         "agent.log",
         "device_smoke.sh",
         "knulli-rom-agent.png",
+        "settings.json",
+        "--no-settings",
+        "--preview",
+        "KNULLI_ROM_AGENT_SETTINGS",
+        "KNULLI_ROM_AGENT_INPUT_LOG",
+        "cyberpunk",
+        "game_boy",
+        "pt-BR",
+        "fr",
+        "de",
+        "it",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+        "POSIX",
+        "Espa&ntilde;ol",
+        "Français",
+        "Deutsch",
+        "Italiano",
+        "Português (Brasil)",
+        "python3 scripts/check_i18n.py --require-all",
+        "idle",
+        "battery",
+        "diagnostics",
+        "diagnostics-",
     ):
         assert token in text, f"README.md: missing {token}"
+
+
+def test_readme_languages_section_documents_six_languages_and_contracts() -> None:
+    text = _read(README)
+    section = _section(text, "## Languages")
+    commands = json.loads(_read(REPO_ROOT / "data" / "commands.json"))["commands"]
+    spanish_language_command = next(
+        entry["name"] for entry in commands if entry["id"] == "language"
+    )
+    for tag in ("en", "es", "fr", "de", "it", "pt-BR"):
+        assert f"`{tag}`" in section, tag
+    for endonym in (
+        "English",
+        "Espa&ntilde;ol",
+        "Français",
+        "Deutsch",
+        "Italiano",
+        "Português (Brasil)",
+    ):
+        assert endonym in section, endonym
+    for token in (
+        "--lang",
+        "--settings",
+        "/lang",
+        spanish_language_command,
+        "auto",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+        "C",
+        "POSIX",
+        "Kio",
+        "Mio",
+        "Gio",
+        "Tio",
+        "Mo",
+        "no-break space",
+        "24-hour",
+        "12-hour",
+        "numeric",
+        "NFC",
+        "U+202F",
+        "native review",
+        "python3 scripts/check_i18n.py --require-all",
+    ):
+        assert token in section, token
+    assert "/language" not in text
+
+
+def test_readme_settings_menu_section_documents_rows_controls_and_precedence() -> None:
+    section = _section(_read(README), "## Settings menu")
+    for action in ("Search", "History", "Exit", "Settings"):
+        assert action in section, action
+    rows = (
+        "Language",
+        "Theme",
+        "Results per search",
+        "Preferred region",
+        "Autocomplete",
+        "DAT verification",
+        "Large file warning",
+        "Show battery",
+        "Show clock",
+        "Idle exit",
+        "Run diagnostics",
+        "Export report",
+        "Clear download history",
+        "Clear learned words",
+        "Discard partial downloads",
+        "Restore defaults",
+    )
+    cursor = 0
+    for row in rows:
+        position = section.find(row, cursor)
+        assert position >= 0, row
+        cursor = position + len(row)
+    for token in (
+        "ten value rows",
+        "six actions",
+        "Cancel",
+        "16 rows",
+        "settings.report_cancelled",
+    ):
+        assert token in section, token
+    for control in ("D-pad", "Left/Right", "East (A)", "South (B)", "L1/R1"):
+        assert control in section, control
+    chain = re.search(
+        r"defaults\s*<\s*`?config\.yaml`?\s*<\s*`?settings\.json`?\s*<\s*CLI flags",
+        section,
+    )
+    assert chain is not None, "precedence chain missing"
+    assert "--dry-run" in section
+    assert "--no-settings" in section
+    assert "read-only" in section.lower()
+
+
+def test_readme_documents_m3_chips_idle_diagnostics_maintenance_and_input_log() -> None:
+    text = _read(README)
+    settings = _section(text, "## Settings menu")
+    for token in (
+        "Show battery",
+        "Show clock",
+        "Idle exit",
+        "Never",
+        "5 min",
+        "10 min",
+        "30 min",
+        "Run diagnostics",
+        "Export report",
+        "Clear download history",
+        "Clear learned words",
+        "Discard partial downloads",
+        "Cancel",
+        "user_lexicon.json",
+        "history.json",
+        ".part",
+        ".meta",
+        "diagnostics-<UTC>.txt",
+        "settings.report_cancelled",
+    ):
+        assert token in settings, f"README.md Settings menu: missing {token}"
+    for token in (
+        "KNULLI_ROM_AGENT_INPUT_LOG",
+        "input.log",
+        "diagnostics-<UTC>.txt",
+        "256 KiB",
+        "***REDACTED***",
+        "/sys/class/power_supply",
+        "Battery",
+        "lime",
+        "red at 15",
+        "amber",
+        "30 s",
+        "20 s",
+        "Exiting in {seconds} s. Press any button to stay.",
+        "logged only as `char`",
+        "all six settings actions",
+        "settings.status_read_only_action",
+        "no per-value provenance",
+    ):
+        assert token in text, f"README.md: missing {token}"
+    canvas = _subsection(text, "### Canvas UI controls (console default)")
+    for token in (
+        "ten value rows",
+        "six actions",
+        "battery",
+        "clock",
+        "idle",
+        "diagnostics",
+        "report export",
+    ):
+        assert token in canvas, f"README.md Canvas UI controls: missing {token}"
+    configuration = _section(text, "## Configuration")
+    for token in (
+        "KNULLI_ROM_AGENT_INPUT_LOG",
+        "show_battery",
+        "show_clock",
+        "idle_timeout",
+    ):
+        assert token in configuration, f"README.md Configuration: missing {token}"
+    status = _section(text, "## Status of this version")
+    for token in ("battery", "clock", "idle", "diagnostics", "input.log"):
+        assert token in status, f"README.md Status: missing {token}"
+
+
+def test_readme_documents_m4_resumable_downloads_and_history_actions() -> None:
+    text = _read(README)
+    status = _section(text, "## Status of this version")
+    for token in (
+        "Resumable downloads",
+        "deterministic",
+        ".part",
+        ".meta",
+        "Download again",
+        "Delete from history",
+        "read-only",
+    ):
+        assert token in status, f"README.md Status: missing {token}"
+    canvas = _subsection(text, "### Canvas UI controls (console default)")
+    for token in (
+        "history action menu",
+        "Download again",
+        "Delete from history",
+        "**Cancel** (`history.action_cancel`)",
+        "history.action_redownload",
+        "history.action_delete",
+        "history.action_cancel",
+        "history.confirm_delete",
+        "history.done_delete",
+        "history.error_redownload",
+        "Delete this entry from the history?",
+        "Entry deleted.",
+        "This entry cannot be downloaded again.",
+        "resume.available",
+        "A partial download exists ({percent}). It will be resumed.",
+        "subtracts",
+        "sends `Range: bytes=<offset>-` and `If-Range` only for a strong `ETag`",
+        "a mismatched or missing validator or a stored weak ETag discards the partial and restarts from zero once",
+        "HTTP 408/429/500/502/503/504 after retries",
+        "read-only",
+    ):
+        assert token in canvas, f"README.md Canvas UI controls: missing {token}"
+    tools = _section(text, "## Tools, downloads, systems and BIOS")
+    for token in (
+        "Resumable downloads",
+        "partial_base_path",
+        "sha256(url + NUL + destination)[:16]",
+        "sending `Range: bytes=<offset>-`",
+        "with `If-Range: <validator>` only for a strong `ETag` (not `W/`) or `Last-Modified` when no `ETag` is stored",
+        "a 206 with the matching validator appends",
+        "a changed or missing validator, weak ETag or missing stored validator discards the partial and restarts from zero once",
+        "a 200 restarts from zero and resets the stored validator",
+        "A partial whose metadata URL or expected size is missing or does not match is discarded and started fresh",
+        "when the part is not larger than the known size",
+        "a 200 restarts from zero",
+        "a coherent 416 whose total matches the bytes on disk validates size, hashes and magic and completes",
+        "an incoherent 416 deletes both files",
+        "Cancellations and transient failures (network/timeout, HTTP 408/429/500/502/503/504 after retries, incomplete body, stall) keep `.part` + `.meta` with `bytes_written` synced",
+        "cleanup_stale_partials",
+        "cleanup_max_age_h",
+        "resume:NN",
+        "Discard partial downloads",
+        "settings.confirm_discard",
+        "settings.done_discard",
+        "terminal and integrity failures",
+        "checksum mismatch",
+        "size mismatch",
+        "empty file",
+        "too large",
+        "never deletes ROM files",
+        "--dry-run",
+        "History actions",
+        "history.json",
+        "history.error_redownload",
+        "normal confirmation",
+        "provenance",
+        "approval gate",
+        "terminal UI",
+        "read-only",
+    ):
+        assert token in tools, f"README.md Tools/downloads: missing {token}"
+    configuration = _section(text, "## Configuration")
+    for token in (
+        "cleanup_max_age_h",
+        "sha256(url + NUL + destination)[:16]",
+        "partial data lives in `paths.temp_dir`",
+        ".part",
+        ".meta",
+        "Discard partial downloads",
+    ):
+        assert token in configuration, f"README.md Configuration: missing {token}"
+    settings = _section(text, "## Settings menu")
+    for token in (
+        "settings.confirm_discard",
+        "settings.done_discard",
+        "Discard all partial downloads?",
+        "Partial downloads discarded.",
+        "never deletes ROM files",
+    ):
+        assert token in settings, f"README.md Settings menu: missing {token}"
+    device = _section(text, "## Verify on device")
+    rows: dict[int, str] = {}
+    for line in device.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells and cells[0].isdigit():
+            rows[int(cells[0])] = " | ".join(cells[1:])
+    assert 4 in rows
+    assert "keep download `.part` + `.meta` for resume" in rows[4]
+    assert "remove extraction staging" in rows[4]
+    assert "leave no destination files" in rows[4]
+    assert 18 in rows
+    assert "keeps the partial for resume" in rows[18]
+    assert "Partial (2026-12-21)" in rows[18]
+    assert "pending on device" in rows[18]
+    assert "see row 33" in rows[18]
+    assert (
+        33 in rows
+        and "Resum" in rows[33]
+        and "resume.available" in rows[33]
+        and "Pending" in rows[33]
+    )
+    assert (
+        34 in rows
+        and "History actions" in rows[34]
+        and "history.error_redownload" in rows[34]
+        and "Pending" in rows[34]
+    )
+    for stale in (
+        "deletes `.part` files and staging",
+        "Read-only from the in-memory history",
+        "removes `.part` and staging files",
+        "408/429/5xx",
+    ):
+        assert stale not in text, f"README.md: stale behavior documented: {stale}"
 
 
 def test_icon_source_exists_and_installer_uses_it() -> None:

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
+import threading
+import time
 from collections import deque
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,12 +20,15 @@ import ui.sdl_ui as sdl_ui_module
 import ui.sdl as sdl_module
 from core.models import DownloadProgress, RomCandidate
 from core.worker import OperationResult
-from i18n import Translator
+from i18n import LANGUAGE_NAMES, Translator
+from i18n.format import format_date, format_mb, format_percent
 from ui.canvas import Canvas
 from ui.input import EOF, Key
 from ui.sdl_ui import SdlKeyReader, SdlUI
-from ui.sdl_views import render_ui
+from ui.sdl_views import hint_pairs, home_actions, render_ui
 from ui.terminal_ui import Option, make_option
+from ui.theme import DEFAULT_THEME, THEME_NAMES, get_theme
+from utils.text import format_size_for
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYWORDS = json.loads((ROOT / "data" / "keywords.json").read_text(encoding="utf-8"))
@@ -74,6 +81,25 @@ def make_cfg(*, large_file_mb: int = 512):
     )
 
 
+class _StubController:
+    """Minimal settings controller: the home row only checks that it exists."""
+
+    def rows(self) -> list[tuple[str, str]]:
+        return []
+
+    def get(self, key: str) -> Any:
+        return None
+
+    def choices(self, key: str) -> list[tuple[Any, str]]:
+        return []
+
+    def set(self, key: str, value: Any) -> None:
+        return None
+
+    def perform(self, action: str) -> None:
+        return None
+
+
 def make_ui(
     *,
     lang: str = "en",
@@ -85,6 +111,7 @@ def make_ui(
     systems=None,
     clock=None,
     startup: bool = False,
+    settings_controller=None,
 ) -> SdlUI:
     if backend is None:
         backend = FakeBackend(actions)
@@ -100,6 +127,7 @@ def make_ui(
         backend=backend,
         clock=clock or (lambda: 10.0),
         startup=startup,
+        settings_controller=settings_controller,
     )
     ui.canvas = RecordingCanvas(ui.width, ui.height)
     return ui
@@ -474,6 +502,7 @@ def test_home_focus_navigation_and_minimal_actions_render() -> None:
     assert ui.translator.t("canvas.ready_title") in texts
     for key in ("system_label", "search", "history", "exit"):
         assert ui.translator.t(f"canvas.home.{key}") in texts
+    assert ui.translator.t("canvas.home.settings") not in texts
     assert ui.translator.t("canvas.home.system_auto") in texts
 
     ui.handle_action("down")
@@ -493,6 +522,98 @@ def test_home_focus_navigation_and_minimal_actions_render() -> None:
     ui.handle_action("char:1")
     assert ui.home_focus == "query"
     assert ui.buffer == "1"
+
+    # With a settings controller the order is search, history, exit, settings.
+    with_settings = make_ui(lang="es", settings_controller=_StubController())
+    assert [key for key, _label in home_actions(with_settings)] == [
+        "search",
+        "history",
+        "exit",
+        "settings",
+    ]
+    with_settings.home_focus = "exit"
+    with_settings.handle_action("right")
+    assert with_settings.home_focus == "settings"
+    with_settings.handle_action("right")
+    assert with_settings.home_focus == "settings"
+    with_settings.handle_action("left")
+    assert with_settings.home_focus == "exit"
+    assert with_settings.translator.t("canvas.home.settings") in "\n".join(
+        render(with_settings)
+    )
+
+
+def test_theme_switch_repaints_and_clears_caches() -> None:
+    ui = make_ui()
+    assert ui.theme_name == DEFAULT_THEME
+    assert ui.refresh(force=True) is True
+    first = bytes(ui.canvas.buffer)
+    assert ui._frame_cache is not None
+    assert ui.canvas._text_blend_cache
+
+    ui.set_theme("matrix")
+    assert ui.theme_name == "matrix"
+    assert ui._frame_cache is None
+    assert ui._startup_cache is None
+    assert ui.canvas._text_blend_cache == {}
+    assert ui._dirty is True
+    assert ui.refresh(force=True) is True
+    assert bytes(ui.canvas.buffer) != first
+
+    # An unknown name falls back to the default palette.
+    ui.set_theme("sepia")
+    assert ui.theme_name == DEFAULT_THEME
+
+    # Six switches in a row repaint every frame and do not grow the blend cache.
+    sizes: list[int] = []
+    digests: list[str] = []
+    for name in THEME_NAMES:
+        ui.set_theme(name)
+        assert ui.canvas._text_blend_cache == {}
+        assert ui.refresh(force=True) is True
+        digests.append(sha256(bytes(ui.canvas.buffer)).hexdigest())
+        sizes.append(len(ui.canvas._text_blend_cache))
+    assert len(set(digests)) == len(THEME_NAMES)
+    assert sizes[0] == sizes[-1] or len(set(sizes)) < len(THEME_NAMES)
+
+    startup_ui = make_ui(startup=True)
+    startup_ui.start()
+    assert startup_ui._startup_cache is not None
+    startup_ui.set_theme("amber_crt")
+    assert startup_ui._startup_cache is None
+    assert startup_ui._frame_cache is None
+    assert startup_ui.canvas._text_blend_cache == {}
+
+
+def test_six_themes_render_distinct_home_frames() -> None:
+    digests: dict[str, str] = {}
+    for name in THEME_NAMES:
+        ui = make_ui()
+        ui.set_theme(name)
+        canvas = Canvas(ui.width, ui.height)
+        render_ui(canvas, ui, now=10.0)
+        digests[name] = sha256(bytes(canvas.buffer)).hexdigest()
+    assert len(set(digests.values())) == len(THEME_NAMES)
+    assert len(THEME_NAMES) == 6
+
+
+def test_physical_keyboard_page_keys_map_to_prev_and_next_view() -> None:
+    ui = make_ui()
+    ui.print_transcript("long message " * 20)
+    ui.handle_key(Key("page_up"))
+    assert ui.transcript_scroll > 0
+    scrolled = ui.transcript_scroll
+    ui.handle_key(Key("page_down"))
+    assert ui.transcript_scroll < scrolled
+
+    # The settings screen pages eight rows with the same keys.
+    settings_ui = make_ui(settings_controller=_StubController())
+    settings_ui.open_settings()
+    settings_ui.settings_rows = [(f"row{index}", "action") for index in range(16)]
+    settings_ui.handle_key(Key("page_down"))
+    assert settings_ui.settings_index == 8
+    settings_ui.handle_key(Key("page_up"))
+    assert settings_ui.settings_index == 0
 
 
 def test_system_dropdown_common_all_select_and_auto() -> None:
@@ -584,11 +705,15 @@ def test_home_history_and_exit_actions() -> None:
     ui = make_ui(lang="es", history_records_fn=lambda: records)
     ui.home_focus = "history"
     ui.handle_action("east")
-    assert ui.info_panel is not None
-    assert ui.info_panel["title"] == ui.translator.t("history.title")
-    rows = "\n".join(text for _style, text in ui.info_panel["rows"])
-    assert "1943" in rows and "fbneo" in rows
+    assert ui.history_active is True
+    assert ui.info_panel is None
+    assert ui.history_index == 0
+    assert len(ui.history_records) == 1
+    rendered = "\n".join(render(ui))
+    assert ui.translator.t("history.title") in rendered
+    assert "1943" in rendered and "fbneo" in rendered
     ui.handle_action("south")
+    assert ui.history_active is False
     assert ui.info_panel is None
 
     ui.home_focus = "exit"
@@ -813,8 +938,18 @@ def test_confirmation_renders_details_warnings_and_previous_disk_usage() -> None
     assert "/userdata/roms/snes" in joined
     assert "4.0 GiB" in joined
     assert ui.translator.t("confirm.labels.warnings") in joined
-    assert "600.0 MB" in joined
-    assert "95%" in joined or "97.5%" in joined
+    assert "600.0 MiB" in joined
+    expected_large = ui.translator.t(
+        "warnings.large_file",
+        size=format_mb(600, "en", units=ui.translator.units()),
+        limit=format_mb(256, "en", units=ui.translator.units()),
+    )
+    assert expected_large in joined
+    expected_disk = ui.translator.t(
+        "warnings.disk_usage",
+        percent=format_percent(97.5, "en", digits=1),
+    )
+    assert expected_disk in joined
     assert ui.translator.t("help.notes.download") in joined
     assert ui.disk_usage_percent == 97.5
     assert ui.confirm_result is None
@@ -844,18 +979,101 @@ def test_confirmation_localizes_raw_warning_tokens() -> None:
         }
     )
     warnings = ui._rendered_warnings
-    joined = " | ".join(warnings)
+    joined = " ".join(" | ".join(warnings).split())
     assert "disk_usage:" not in joined
     assert "large_file:" not in joined
     assert "warnings.disk_usage" not in joined
     assert ui.translator.t("warnings.bundle") in joined
-    assert ui.translator.t("warnings.disk_usage", percent="96.1") in joined
-    assert ui.translator.t("warnings.large_file", size_mb="600.0", limit_mb=512) in joined
+    expected_disk = ui.translator.t(
+        "warnings.disk_usage",
+        percent=format_percent(96.1, "es", digits=1),
+    )
+    expected_large = ui.translator.t(
+        "warnings.large_file",
+        size=format_mb(600, "es", units=ui.translator.units()),
+        limit=format_mb(512, "es", units=ui.translator.units()),
+    )
+    assert " ".join(expected_disk.split()) in joined
+    assert " ".join(expected_large.split()) in joined
     assert "custom notice" in joined
     assert not any("disk_usage" in item for item in warnings)
     rendered = " ".join("\n".join(render(ui)).split())
     assert "disk_usage:96" not in rendered
     assert "large_file:600" not in rendered
+
+
+def test_confirmation_disk_usage_token_with_non_numeric_payload_falls_back() -> None:
+    for lang in ("en", "es"):
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["disk_usage:abc"],
+            }
+        )
+        expected = ui.translator.t("warnings.disk_usage", percent="abc")
+        warnings = ui._rendered_warnings
+        assert expected in warnings
+        assert not any("disk_usage:" in item for item in warnings)
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "disk_usage:" not in rendered
+
+
+def test_confirmation_localizes_resume_warning_token() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["resume:42"],
+            }
+        )
+        expected = translator.t(
+            "resume.available",
+            percent=format_percent(42, lang),
+        )
+        warnings = ui._rendered_warnings
+        assert " ".join(expected.split()) in {
+            " ".join(item.split()) for item in warnings
+        }
+        assert not any("resume:" in item for item in warnings)
+        joined = " ".join(" | ".join(warnings).split())
+        assert "resume:42" not in joined
+        assert "42" in expected
+        assert "%" in expected
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "resume:" not in rendered
+
+
+def test_confirmation_resume_warning_with_non_numeric_payload_falls_back() -> None:
+    for lang in ("en", "es"):
+        translator = Translator(lang)
+        ui = make_ui(lang=lang)
+        ui.open_confirmation(
+            {
+                "title": "Game",
+                "filename": "game.zip",
+                "system": "snes",
+                "dest_dir": "/userdata/roms/snes",
+                "warnings": ["resume:abc"],
+            }
+        )
+        expected = translator.t("resume.available", percent="abc")
+        warnings = ui._rendered_warnings
+        assert expected in warnings
+        assert not any("resume:" in item for item in warnings)
+        rendered = " ".join("\n".join(render(ui)).split())
+        assert " ".join(expected.split()) in rendered
+        assert "resume:" not in rendered
 
 
 def test_confirmation_localizes_installed_warning_token() -> None:
@@ -899,7 +1117,7 @@ def test_busy_progress_renders_percent_stats_and_cancels_once() -> None:
     assert "50%" in joined
     assert "5.0 MiB / 10.0 MiB" in joined
     assert "1.0 MiB/s" in joined
-    assert "5s" in joined
+    assert "5 s" in joined
     assert "Cancel" in joined
 
     ui.show_progress(
@@ -934,7 +1152,10 @@ def test_busy_search_progress_payload_renders_percent_and_animates() -> None:
     ui.set_busy("busy.searching", progress)
     joined = "\n".join(render(ui))
     assert "Searching..." in joined
-    assert ui.translator.t("progress.percent", percent=50) in joined
+    assert (
+        ui.translator.t("progress.percent", percent=format_percent(50, "en"))
+        in joined
+    )
     assert "0 B / 2 B" not in joined
 
     c1 = Canvas(ui.width, ui.height)
@@ -948,7 +1169,10 @@ def test_busy_search_progress_payload_renders_percent_and_animates() -> None:
     ui_es = make_ui(lang="es")
     ui_es.set_busy("busy.searching", progress)
     es_joined = "\n".join(render(ui_es))
-    assert ui_es.translator.t("progress.percent", percent=50) in es_joined
+    assert (
+        ui_es.translator.t("progress.percent", percent=format_percent(50, "es"))
+        in es_joined
+    )
     assert ui_es.translator.t("busy.searching") in es_joined
 
 
@@ -1224,9 +1448,12 @@ def test_read_only_panels_scroll_and_close() -> None:
             }
         ]
     )
+    assert ui.history_active is True
+    assert ui.info_panel is None
     joined = "\n".join(render(ui))
     assert "Game" in joined and "snes" in joined
     ui.handle_action("south")
+    assert ui.history_active is False
 
     ui.show_space(
         {
@@ -1257,18 +1484,86 @@ def test_read_only_panels_scroll_and_close() -> None:
     assert ui.translator.t("space.empty") in "\n".join(render(ui))
 
 
+class _LanguagePredictor:
+    def __init__(self) -> None:
+        self.languages: list[str] = []
+
+    def set_language(self, lang: str) -> None:
+        self.languages.append(lang)
+
+
+def _set_lang_env(monkeypatch, value: str) -> None:
+    monkeypatch.delenv("LANGUAGE", raising=False)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", value)
+
+
+def test_apply_language_auto_resolves_from_the_environment(
+    monkeypatch,
+) -> None:
+    _set_lang_env(monkeypatch, "")
+    ui = make_ui(lang="en")
+    predictor = _LanguagePredictor()
+    ui.predictor = predictor
+    ui._dirty = False
+    ui.apply_language("auto")
+    assert ui.translator.language == "es"
+    assert ui.translator.auto_enabled is False
+    assert predictor.languages[-1] == "es"
+    assert ui._dirty is True
+
+    _set_lang_env(monkeypatch, "fr_FR.UTF-8")
+    ui._dirty = False
+    ui.predictor = predictor
+    ui.apply_language("auto")
+    assert ui.translator.language == "fr"
+    assert predictor.languages[-1] == "fr"
+    assert ui._dirty is True
+
+    _set_lang_env(monkeypatch, "en_US.UTF-8")
+    ui._dirty = False
+    ui.apply_language("auto")
+    assert ui.translator.language == "en"
+    assert predictor.languages[-1] == "en"
+    assert ui._dirty is True
+
+
+def test_apply_language_explicit_tag_applies_and_updates_predictor(
+    monkeypatch,
+) -> None:
+    _set_lang_env(monkeypatch, "en_US.UTF-8")
+    ui = make_ui(lang="en")
+    predictor = _LanguagePredictor()
+    ui.predictor = predictor
+    ui._dirty = False
+    ui.apply_language("es")
+    assert ui.translator.language == "es"
+    assert ui.translator.auto_enabled is False
+    assert predictor.languages[-1] == "es"
+    assert ui._dirty is True
+
+
 def test_language_disk_usage_clear_and_reset_behaviour() -> None:
     ui = make_ui(lang="en")
     ui.set_disk_usage(97.2)
     joined = " ".join("\n".join(render(ui)).split())
-    assert "Disk 97%" in joined
+    expected_en = ui.translator.t(
+        "canvas.disk",
+        percent=format_percent(97.2, "en"),
+    )
+    assert " ".join(expected_en.split()) in joined
     assert "EN" in joined
     assert ui.translator.t("canvas.ready_title") in joined
     assert ui.translator.t("canvas.ready_body") in joined
 
     ui.set_language("es")
     joined = " ".join("\n".join(render(ui)).split())
-    assert "Disco 97%" in joined
+    expected_es = ui.translator.t(
+        "canvas.disk",
+        percent=format_percent(97.2, "es"),
+    )
+    assert " ".join(expected_es.split()) in joined
     assert "ES" in joined
     assert "¿Qué juego estás buscando?" in joined
 
@@ -1660,6 +1955,7 @@ def _run_sdl_app_for_test(
     *,
     provider,
     client=None,
+    lang: str | None = "en",
 ):
     backend = FakeBackend(actions)
     instances: list[SdlUI] = []
@@ -1679,20 +1975,18 @@ def _run_sdl_app_for_test(
     }
     if client is not None:
         deps["client"] = client
-    code = main_module.main(
-        [
-            "--dry-run",
-            "--lang",
-            "en",
-            "--ui",
-            "sdl",
-            "--roms-root",
-            str(tmp_path / "roms"),
-            "--state-dir",
-            str(tmp_path / "state"),
-        ],
-        deps=deps,
-    )
+    args = [
+        "--dry-run",
+        "--ui",
+        "sdl",
+        "--roms-root",
+        str(tmp_path / "roms"),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    if lang is not None:
+        args.extend(["--lang", lang])
+    code = main_module.main(args, deps=deps)
     assert instances
     return code, instances[0], backend
 
@@ -2088,3 +2382,1293 @@ def test_run_app_sdl_url_under_all_scope_uses_detected_system(
     assert ui.search_all_systems is True
     dry_run = [text for _kind, text in ui.transcript if "Dry run:" in text]
     assert dry_run and "/snes/" in dry_run[0]
+
+
+# ----------------------------------------------------------------------
+# Settings wiring in run_app
+# ----------------------------------------------------------------------
+
+
+def test_run_app_sdl_home_has_four_actions_with_a_settings_bundle(
+    tmp_path, monkeypatch
+) -> None:
+    backend = FakeBackend(["quit"])
+    instances = _patch_sdl_ui_with_backend(monkeypatch, backend)
+    deps = {"runner": SyncRunner(), "net_probe": lambda url, timeout=4: True}
+    code = _run_sdl_main_with_deps(tmp_path, deps)
+    assert code == 0
+    ui = instances[0]
+    assert ui.settings_controller is not None
+    assert home_actions(ui) == [
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+        ("settings", "canvas.home.settings"),
+    ]
+
+
+def test_run_app_sdl_settings_menu_changes_theme_and_persists(
+    tmp_path, monkeypatch
+) -> None:
+    from core.settings import load_settings
+
+    menu_actions = [
+        "down",
+        "down",
+        "right",
+        "right",
+        "right",
+        "east",
+        "down",
+        "right",
+        "south",
+        "quit",
+    ]
+    backends = [FakeBackend(menu_actions), FakeBackend(["quit"])]
+    instances: list[SdlUI] = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backends[len(instances)]
+            super().__init__(*args, **kwargs)
+            self.canvas = RecordingCanvas(self.width, self.height)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    deps = {
+        "client": FakeClient([]),
+        "search_provider": FakeProvider([]),
+        "runner": SyncRunner(),
+        "net_probe": lambda url, timeout=4: True,
+    }
+    args = [
+        "--lang",
+        "en",
+        "--ui",
+        "sdl",
+        "--roms-root",
+        str(tmp_path / "roms"),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    assert main_module.main(args, deps=deps) == 0
+    assert len(instances) == 1
+    assert instances[0].theme_name == "matrix"
+    settings_path = tmp_path / "state" / "settings.json"
+    assert settings_path.is_file()
+    stored, warnings = load_settings(settings_path)
+    assert warnings == []
+    assert stored.theme == "matrix"
+
+    assert main_module.main(args, deps=deps) == 0
+    assert len(instances) == 2
+    assert instances[1].theme_name == "matrix"
+
+
+def test_lang_auto_is_accepted_after_menu_changes_to_auto(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _set_lang_env(monkeypatch, "es_ES.UTF-8")
+    menu = ["down", "down", "right", "right", "right", "east"]
+    menu += ["east", "up", "east", "south"]
+    actions = menu + [f"char:{char}" for char in "/lang auto"] + ["start", "quit"]
+    code, ui, _backend = _run_sdl_app_for_test(
+        tmp_path,
+        monkeypatch,
+        actions,
+        provider=FakeProvider([]),
+        client=FakeClient([]),
+        lang="en",
+    )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "es"
+    assert ui.transcript[-1][1] == ui.translator.t(
+        "language.auto",
+        language=LANGUAGE_NAMES["es"],
+    )
+
+
+def test_lang_auto_is_rejected_after_menu_changes_to_a_fixed_language(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _set_lang_env(monkeypatch, "es_ES.UTF-8")
+    menu = ["down", "down", "right", "right", "right", "east"]
+    menu += ["east", "down", "east", "south"]
+    actions = menu + [f"char:{char}" for char in "/lang auto"] + ["start", "quit"]
+    code, ui, _backend = _run_sdl_app_for_test(
+        tmp_path,
+        monkeypatch,
+        actions,
+        provider=FakeProvider([]),
+        client=FakeClient([]),
+        lang=None,
+    )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "en"
+    expected = ui.translator.t(
+        "commands.argument_usage",
+        usage=ui.translator.t("commands.language.usage"),
+    )
+    assert ui.transcript[-1][1] == expected
+
+
+def test_help_panel_in_non_english_catalog_shows_language_name_without_warnings(
+    caplog,
+) -> None:
+    for lang in ("fr", "de", "it", "pt-BR"):
+        ui = make_ui(lang=lang)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            ui.show_help()
+        assert ui.info_panel is not None
+        rows = "\n".join(text for _style, text in ui.info_panel["rows"])
+        expected_name = ui.translator.t(f"languages.{lang}")
+        assert expected_name in rows, lang
+        assert f"languages.{lang}" not in rows, lang
+        missing = [
+            record.getMessage()
+            for record in caplog.records
+            if "Missing translation key" in record.getMessage()
+        ]
+        assert not missing, (lang, missing)
+
+
+def test_lang_without_arguments_prints_current_language_name_in_french(
+    tmp_path, monkeypatch, capsys, caplog
+) -> None:
+    actions = [f"char:{char}" for char in "/lang"] + ["start", "quit"]
+    with caplog.at_level(logging.WARNING):
+        code, ui, _backend = _run_sdl_app_for_test(
+            tmp_path,
+            monkeypatch,
+            actions,
+            provider=FakeProvider([]),
+            client=FakeClient([]),
+            lang="fr",
+        )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "fr"
+    expected = ui.translator.t(
+        "language.current", language=LANGUAGE_NAMES["fr"]
+    )
+    assert ui.transcript[-1][1] == expected
+    assert LANGUAGE_NAMES["fr"] in ui.transcript[-1][1]
+    assert not [
+        record
+        for record in caplog.records
+        if "Missing translation key" in record.getMessage()
+    ]
+
+
+def test_lang_tag_prints_german_endonym_in_french_interface(
+    tmp_path, monkeypatch, capsys, caplog
+) -> None:
+    actions = [f"char:{char}" for char in "/lang de"] + ["start", "quit"]
+    with caplog.at_level(logging.WARNING):
+        code, ui, _backend = _run_sdl_app_for_test(
+            tmp_path,
+            monkeypatch,
+            actions,
+            provider=FakeProvider([]),
+            client=FakeClient([]),
+            lang="fr",
+        )
+    assert code == 0, capsys.readouterr().err
+    assert ui.translator.language == "de"
+    expected = ui.translator.t(
+        "language.changed", language=LANGUAGE_NAMES["de"]
+    )
+    assert ui.transcript[-1][1] == expected
+    assert LANGUAGE_NAMES["de"] in ui.transcript[-1][1]
+    assert not [
+        record
+        for record in caplog.records
+        if "Missing translation key" in record.getMessage()
+    ]
+
+
+def test_run_app_sdl_without_bundle_keeps_three_actions(tmp_path) -> None:
+    from core.app import run_app
+    from core.config import ConfigOverrides, load_config
+
+    cfg = load_config(
+        ROOT / "config.yaml",
+        overrides=ConfigOverrides(
+            roms_root=str(tmp_path / "roms"),
+            state_dir=str(tmp_path / "state"),
+            lang="en",
+        ),
+        project_root=ROOT,
+    )
+    backend = FakeBackend(["quit"])
+    ui = make_ui(cfg=cfg, backend=backend)
+    deps = {
+        "ui": ui,
+        "client": FakeClient([]),
+        "search_provider": FakeProvider([]),
+        "runner": SyncRunner(),
+    }
+    code = run_app(cfg, deps, dry_run=True, ui_mode="sdl")
+    assert code == 0
+    assert ui.settings_controller is None
+    assert home_actions(ui) == [
+        ("search", "canvas.home.search"),
+        ("history", "canvas.home.history"),
+        ("exit", "canvas.home.exit"),
+    ]
+
+
+# ----------------------------------------------------------------------
+# M3 header chips, idle exit, diagnostics panel and settings jobs
+# ----------------------------------------------------------------------
+
+
+class _StyledCanvas(Canvas):
+    def __init__(self, width: int, height: int) -> None:
+        super().__init__(width, height)
+        self.text_draws: list[tuple[int, int, str, tuple, str]] = []
+
+    def draw_text(self, x, y, text, color, font="normal", tracking=0):
+        self.text_draws.append((int(x), int(y), str(text), tuple(color), str(font)))
+        return super().draw_text(x, y, text, color, font, tracking)
+
+
+class _QuietBackend:
+    def __init__(self, actions: Any = ()) -> None:
+        self.queue = deque(actions)
+        self.presented = 0
+        self.closed = False
+
+    def present(self, canvas: Any) -> None:
+        self.presented += 1
+
+    def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if self.queue:
+            return [self.queue.popleft()]
+        time.sleep(0.001)
+        return []
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _JobController(_StubController):
+    def __init__(
+        self,
+        *,
+        rows: Any = None,
+        runner: Any = None,
+        writer: Any = None,
+        read_only: bool = False,
+    ) -> None:
+        self._rows = list(
+            rows
+            if rows is not None
+            else (
+                ("diagnostics", "action"),
+                ("export_report", "action"),
+                ("clear_history", "action"),
+            )
+        )
+        self.diagnostics_runner = runner
+        self.report_writer = writer
+        self.read_only = read_only
+        self.last_action_key = ""
+        self.last_action_params: dict[str, Any] = {}
+        self.perform_calls: list[str] = []
+
+    def rows(self) -> list[tuple[str, str]]:
+        return list(self._rows)
+
+    def perform(self, action: str) -> None:
+        self.perform_calls.append(action)
+        if self.read_only:
+            from core.settings import SettingsReadOnlyError
+
+            raise SettingsReadOnlyError("read-only mode")
+
+
+def test_header_draws_clock_and_battery_chips_only_when_enabled() -> None:
+    ui = make_ui()
+    ui.set_battery(SimpleNamespace(capacity=80, charging=False))
+    ui.set_clock_text("12:34")
+
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "80%" not in texts
+
+    ui.set_show_clock(True)
+    ui.set_show_battery(True)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" in texts
+    assert "80%" in texts
+
+    ui.set_show_clock(False)
+    ui.set_show_battery(False)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "80%" not in texts
+
+    # A malformed battery status hides the chip and never raises.
+    ui.set_show_battery(True)
+    for malformed in (
+        SimpleNamespace(capacity="bad", charging=False),
+        SimpleNamespace(capacity=True, charging=False),
+        {"capacity": None, "charging": True},
+        None,
+    ):
+        ui.set_battery(malformed)
+        ui.canvas.texts.clear()
+        texts = render(ui)
+        assert "%" not in "\n".join(texts)
+
+
+def test_header_english_clock_chip_preserves_no_break_space() -> None:
+    from datetime import datetime
+    from i18n.format import format_time
+
+    clock_text = format_time(datetime(2024, 3, 5, 15, 7), "en")
+    assert clock_text == "3:07\u00a0PM"
+    ui = make_ui(lang="en")
+    ui.set_clock_text(clock_text)
+    ui.set_show_clock(True)
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert clock_text in texts
+    assert "3:07 PM" not in texts
+
+    ui.set_clock_text("3:07\u00a0PM\x00")
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "3:07\u00a0PM" in texts
+
+
+def test_header_battery_colors_by_capacity_and_charging() -> None:
+    theme = get_theme(DEFAULT_THEME)
+    cases = (
+        (SimpleNamespace(capacity=10, charging=True), theme.lime),
+        (SimpleNamespace(capacity=15, charging=False), theme.red),
+        (SimpleNamespace(capacity=16, charging=False), theme.amber),
+        (SimpleNamespace(capacity=30, charging=False), theme.amber),
+        (SimpleNamespace(capacity=31, charging=False), theme.text),
+        ({"capacity": 5, "charging": False}, theme.red),
+    )
+    for battery, expected in cases:
+        ui = make_ui()
+        ui.set_show_battery(True)
+        ui.set_battery(battery)
+        canvas = _StyledCanvas(ui.width, ui.height)
+        render_ui(canvas, ui, now=10.0)
+        capacity = (
+            battery["capacity"]
+            if isinstance(battery, dict)
+            else battery.capacity
+        )
+        label = f"{capacity}%"
+        matches = [entry for entry in canvas.text_draws if entry[2] == label]
+        assert matches, label
+        assert matches[-1][3] == expected, label
+
+
+def test_header_chips_skip_when_tagline_collides() -> None:
+    ui = make_ui()
+    original_t = ui.translator.t
+    long_tagline = "X" * 160
+
+    def fake_t(key: str, **kwargs: Any) -> str:
+        if key == "canvas.tagline":
+            return long_tagline
+        return original_t(key, **kwargs)
+
+    ui.translator.t = fake_t  # type: ignore[method-assign]
+    ui.set_show_clock(True)
+    ui.set_show_battery(True)
+    ui.set_clock_text("12:34")
+    ui.set_battery(SimpleNamespace(capacity=55, charging=False))
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert "12:34" not in texts
+    assert "55%" not in texts
+
+
+def test_home_does_not_redraw_when_chips_are_off() -> None:
+    now = [10.0]
+    ticks: list[float] = []
+
+    class TickingBackend:
+        def __init__(self) -> None:
+            self.polls = 0
+            self.frames: list[bytes] = []
+            self.closed = False
+
+        def present(self, canvas: Canvas) -> None:
+            self.frames.append(bytes(canvas.buffer))
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            self.polls += 1
+            if self.polls <= 2:
+                now[0] += 30.0
+                return []
+            return ["quit"]
+
+        def close(self) -> None:
+            self.closed = True
+
+    backend = TickingBackend()
+    ui = make_ui(backend=backend, clock=lambda: now[0])
+
+    def tick(current: float) -> None:
+        ticks.append(current)
+        ui.set_battery(SimpleNamespace(capacity=75, charging=True))
+        ui.set_clock_text("12:34")
+
+    ui.set_tick_callback(tick)
+    assert ui.run_prompt() is None
+    assert len(ticks) >= 2
+    assert backend.frames
+    assert all(frame == backend.frames[0] for frame in backend.frames[1:])
+
+
+def test_clock_text_change_marks_frame_dirty_once() -> None:
+    ui = make_ui()
+    ui.set_show_clock(True)
+    assert ui.refresh(force=True, now=10.0) is True
+    assert ui.refresh() is False
+
+    ui.set_clock_text("12:00")
+    assert ui._dirty is True
+    ui.canvas.texts.clear()
+    assert ui.refresh() is True
+    assert ui._dirty is False
+    assert "12:00" in ui.canvas.texts
+
+    ui.set_clock_text("12:00")
+    assert ui._dirty is False
+    ui.set_clock_text("12:01")
+    assert ui._dirty is True
+    assert ui.refresh() is True
+    assert ui._dirty is False
+
+    ui.set_show_clock(False)
+    assert ui.refresh() is True
+    ui.set_clock_text("12:02")
+    assert ui._dirty is False
+
+
+def test_idle_warning_appears_in_last_twenty_seconds() -> None:
+    from ui.sdl_views import FOOTER_RULE_Y
+
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    assert ui.idle_timeout == 300.0
+    assert ui.last_input_at is None
+    assert ui.idle_remaining is None
+    ui.set_idle_timeout(30.0)
+
+    ui._tick_idle(now[0])
+    assert ui.last_input_at == 0.0
+    assert ui.idle_remaining is None
+
+    now[0] = 11.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 19
+    assert ui._dirty is True
+
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=now[0])
+    warning = ui.translator.t("idle.warning", seconds=19)
+    matches = [item for item in canvas.text_draws if item[2] == warning]
+    assert matches
+    assert matches[0][4] == "normal"
+    assert matches[0][1] + 22 <= FOOTER_RULE_Y
+
+    # No redraw until the shown second actually changes.
+    ui._dirty = False
+    now[0] = 11.4
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 19
+    assert ui._dirty is False
+    now[0] = 12.1
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 18
+    assert ui._dirty is True
+
+    ui.reset_idle()
+    assert ui.idle_remaining is None
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=now[0])
+    assert ui.translator.t("idle.warning", seconds=18) not in [
+        item[2] for item in canvas.text_draws
+    ]
+
+
+def test_idle_exit_quits_after_timeout_and_any_input_resets() -> None:
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    ui.set_idle_timeout(30.0)
+    ui._tick_idle(0.0)
+
+    now[0] = 20.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 10
+    ui.handle_action("down")
+    assert ui.last_input_at == 20.0
+    assert ui.idle_remaining is None
+    assert ui._quit_requested is False
+
+    now[0] = 35.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 15
+    ui.handle_key(Key("up"))
+    assert ui.last_input_at == 35.0
+    assert ui.idle_remaining is None
+
+    now[0] = 64.9
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 1
+    assert ui._quit_requested is False
+    now[0] = 65.0
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is True
+    assert ui.key_reader.eof is True
+
+
+def test_idle_paused_while_busy_and_during_startup() -> None:
+    now = [0.0]
+    ui = make_ui(clock=lambda: now[0])
+    ui.set_idle_timeout(30.0)
+    ui._tick_idle(0.0)
+
+    now[0] = 100.0
+    ui.set_busy("busy.working")
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is False
+    assert ui.idle_remaining is None
+    ui.clear_busy()
+    assert ui.last_input_at == 100.0
+    ui._tick_idle(now[0])
+    assert ui._quit_requested is False
+
+    now[0] = 129.0
+    ui._tick_idle(now[0])
+    assert ui.idle_remaining == 1
+
+    now2 = [1000.0]
+    startup = make_ui(clock=lambda: now2[0], startup=True)
+    startup.set_idle_timeout(30.0)
+    startup.set_idle_timeout(-5)
+    startup.set_idle_timeout("not-a-number")
+    startup.set_idle_timeout(None)
+    assert startup.idle_timeout == 30.0
+    startup._tick_idle(now2[0])
+    assert startup.last_input_at is None
+    assert startup.idle_remaining is None
+    assert startup._quit_requested is False
+    startup.startup_stage = None
+    startup._tick_idle(now2[0])
+    assert startup.last_input_at == 1000.0
+    assert startup._quit_requested is False
+    now2[0] = 1031.0
+    startup._tick_idle(now2[0])
+    assert startup._quit_requested is True
+
+    now3 = [0.0]
+    disabled = make_ui(clock=lambda: now3[0])
+    disabled.set_idle_timeout(0)
+    disabled._tick_idle(0.0)
+    now3[0] = 10000.0
+    disabled._tick_idle(now3[0])
+    assert disabled._quit_requested is False
+
+
+def test_settings_status_resolves_params() -> None:
+    controller = _JobController(rows=[("export_report", "action")])
+    ui = make_ui(settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._set_settings_status(
+        "settings.done_report", "ok", file="diagnostics-20261222.txt"
+    )
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_key == "settings.done_report"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_status_params == {"file": "diagnostics-20261222.txt"}
+
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    expected = ui.translator.t(
+        "settings.done_report", file="diagnostics-20261222.txt"
+    )
+    assert expected in texts
+    assert "{file}" not in "\n".join(texts)
+
+    controller.last_action_key = "settings.done_report"
+    controller.last_action_params = {"file": "later.txt"}
+    ui._settings_perform("export_report")
+    assert controller.perform_calls == ["export_report"]
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_params == {"file": "later.txt"}
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert ui.translator.t("settings.done_report", file="later.txt") in texts
+
+
+def test_settings_diagnostics_runs_runner_with_cancel() -> None:
+    cancel_events: list[threading.Event] = []
+    started = threading.Event()
+    thread_info: dict[str, Any] = {}
+
+    def runner(cancel: Any) -> list[tuple[str, str, str]]:
+        assert isinstance(cancel, threading.Event)
+        cancel_events.append(cancel)
+        thread_info["daemon"] = threading.current_thread().daemon
+        thread_info["name"] = threading.current_thread().name
+        started.set()
+        assert cancel.wait(2.0) is True
+        return [("warn", "Network", "cancelled")]
+
+    controller = _JobController(runner=runner)
+    backend = _QuietBackend(["south"])
+    ui = make_ui(backend=backend, settings_controller=controller)
+    assert ui.open_settings() is True
+    ui.handle_action("east")
+
+    assert started.is_set()
+    assert controller.perform_calls == []
+    assert cancel_events and cancel_events[0].is_set()
+    assert thread_info["daemon"] is True
+    assert thread_info["name"] != "MainThread"
+    assert ui.busy is False
+    assert ui.cancel_requested is False
+    assert ui.settings_status == "diagnostics.cancelled"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_open is True
+    assert ui.info_panel is None
+    ui.canvas.texts.clear()
+    assert ui.translator.t("diagnostics.cancelled") in "\n".join(render(ui))
+
+
+def test_show_diagnostics_opens_info_panel_with_status_styles() -> None:
+    from ui.sdl_views import _INFO_STYLES
+
+    ui = make_ui()
+    ui.show_diagnostics(
+        [
+            ("ok", "Python", "3.12"),
+            ("warn", "Disk", "low"),
+            ("fail", "Network\n\x1b[31mdown", "line1\x00line2"),
+        ]
+    )
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("diagnostics.title")
+    rows = ui.info_panel["rows"]
+    assert [style for style, _text in rows] == ["ok", "warn", "fail"]
+    assert rows[0][1] == (
+        f"Python — {ui.translator.t('diagnostics.status.ok')}: 3.12"
+    )
+    assert rows[1][1] == (
+        f"Disk — {ui.translator.t('diagnostics.status.warn')}: low"
+    )
+    assert "\x1b" not in rows[2][1]
+    assert "\x00" not in rows[2][1]
+    assert rows[2][1].startswith("Network down — ")
+    assert _INFO_STYLES["fail"] == ("small", "red")
+
+    canvas = _StyledCanvas(ui.width, ui.height)
+    render_ui(canvas, ui, now=10.0)
+    fail_text = [item for item in canvas.text_draws if "Network down" in item[2]]
+    assert fail_text
+    assert fail_text[-1][3] == get_theme(ui.theme_name).red
+
+
+def test_settings_diagnostics_success_and_error() -> None:
+    controller = _JobController(
+        runner=lambda cancel: [
+            ("ok", "Python", "3.12"),
+            ("warn", "Disk", "low"),
+        ]
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert controller.perform_calls == []
+    assert ui.busy is False
+    assert ui.info_panel is not None
+    assert ui.info_panel["title"] == ui.translator.t("diagnostics.title")
+    assert [style for style, _text in ui.info_panel["rows"]] == ["ok", "warn"]
+    assert ui.settings_open is True
+
+    def broken(cancel: Any) -> None:
+        raise RuntimeError("boom")
+
+    broken_controller = _JobController(runner=broken)
+    ui2 = make_ui(
+        backend=_QuietBackend(), settings_controller=broken_controller
+    )
+    assert ui2.open_settings() is True
+    ui2._settings_perform("diagnostics")
+    assert ui2.busy is False
+    assert ui2.info_panel is None
+    assert ui2.settings_open is True
+    assert ui2.settings_status == "settings.status_error"
+    assert ui2.settings_status_kind == "error"
+
+
+def test_diagnostics_panel_opened_from_settings_is_interactive() -> None:
+    runner_calls: list[Any] = []
+    writer_calls: list[Any] = []
+
+    def runner(cancel: Any) -> list[tuple[str, str, str]]:
+        runner_calls.append(cancel)
+        return [("ok", "Python", "3.12")]
+
+    def writer(cancel: Any) -> Path:
+        writer_calls.append(cancel)
+        return Path("diagnostics-20261222.txt")
+
+    controller = _JobController(
+        rows=[("export_report", "action"), ("diagnostics", "action")],
+        runner=runner,
+        writer=writer,
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert ui.info_panel is not None
+    assert ui.settings_open is True
+    assert len(runner_calls) == 1
+
+    scroll = ui.info_panel["scroll"]
+    ui.handle_action("down")
+    assert ui.info_panel is not None
+    assert ui.info_panel["scroll"] == scroll + 24
+    assert ui.settings_index == 0
+    assert len(runner_calls) == 1
+
+    ui.handle_action("south")
+    assert ui.info_panel is None
+    assert ui.settings_open is True
+    assert len(runner_calls) == 1
+    assert writer_calls == []
+
+    # Reopening the panel keeps East on the panel, never on a hidden row.
+    ui.show_diagnostics([("ok", "Python", "3.12")])
+    assert ui.info_panel is not None
+    ui.handle_action("east")
+    assert ui.info_panel is None
+    assert ui.settings_open is True
+    assert writer_calls == []
+
+
+def test_select_and_confirm_return_immediately_after_quit_requested() -> None:
+    ui = make_ui(backend=_QuietBackend())
+    ui._request_quit()
+    assert ui.select(sample_options(3), "Candidates") is None
+    assert ui.selection_active is False
+    assert ui.confirm({"title": "Super Mario World"}) is False
+    assert ui.confirm_active is False
+
+
+def test_settings_export_report_runs_writer_and_sets_status(tmp_path) -> None:
+    calls: list[threading.Event] = []
+
+    def writer(cancel: Any) -> Path:
+        assert isinstance(cancel, threading.Event)
+        calls.append(cancel)
+        return tmp_path / "diagnostics-20261222.txt"
+
+    controller = _JobController(writer=writer)
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("export_report")
+    assert len(calls) == 1
+    assert calls[0].is_set() is False
+    assert ui.busy is False
+    assert ui.settings_open is True
+    assert ui.settings_status == "settings.done_report"
+    assert ui.settings_status_kind == "ok"
+    assert ui.settings_status_params == {"file": "diagnostics-20261222.txt"}
+    ui.canvas.texts.clear()
+    texts = render(ui)
+    assert (
+        ui.translator.t(
+            "settings.done_report", file="diagnostics-20261222.txt"
+        )
+        in texts
+    )
+
+    cancel_event: list[threading.Event] = []
+
+    def cancelling_writer(cancel: Any) -> Path | None:
+        cancel_event.append(cancel)
+        assert cancel.wait(2.0) is True
+        return None
+
+    cancel_controller = _JobController(writer=cancelling_writer)
+    ui2 = make_ui(
+        backend=_QuietBackend(["south"]),
+        settings_controller=cancel_controller,
+    )
+    assert ui2.open_settings() is True
+    ui2._settings_perform("export_report")
+    assert cancel_event and cancel_event[0].is_set()
+    assert ui2.busy is False
+    assert ui2.settings_open is True
+    assert ui2.settings_status == "settings.report_cancelled"
+    assert ui2.settings_status_kind == "ok"
+
+    none_controller = _JobController(writer=lambda cancel: None)
+    ui_none = make_ui(
+        backend=_QuietBackend(), settings_controller=none_controller
+    )
+    assert ui_none.open_settings() is True
+    ui_none._settings_perform("export_report")
+    assert ui_none.busy is False
+    assert ui_none.settings_open is True
+    assert ui_none.settings_status == "settings.report_cancelled"
+    assert ui_none.settings_status_kind == "ok"
+
+    def failing_writer(cancel: Any) -> Path:
+        raise OSError("disk full")
+
+    error_controller = _JobController(writer=failing_writer)
+    ui3 = make_ui(
+        backend=_QuietBackend(), settings_controller=error_controller
+    )
+    assert ui3.open_settings() is True
+    ui3._settings_perform("export_report")
+    assert ui3.busy is False
+    assert ui3.settings_open is True
+    assert ui3.settings_status == "settings.error_report"
+    assert ui3.settings_status_kind == "error"
+
+
+def test_settings_jobs_respect_read_only() -> None:
+    runner_calls: list[Any] = []
+    writer_calls: list[Any] = []
+    controller = _JobController(
+        runner=lambda cancel: runner_calls.append(cancel) or [],
+        writer=lambda cancel: writer_calls.append(cancel) or Path("x"),
+        read_only=True,
+    )
+    ui = make_ui(backend=_QuietBackend(), settings_controller=controller)
+    assert ui.open_settings() is True
+    ui._settings_perform("diagnostics")
+    assert runner_calls == []
+    assert ui.busy is False
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"
+    ui._settings_perform("export_report")
+    assert writer_calls == []
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"
+    ui._settings_perform("clear_history")
+    assert controller.perform_calls == ["clear_history"]
+    assert ui.settings_status == "settings.status_read_only_action"
+    assert ui.settings_status_kind == "error"
+
+
+# ----------------------------------------------------------------------
+# Selectable history panel
+# ----------------------------------------------------------------------
+
+
+def _history_records(count: int) -> list[dict[str, Any]]:
+    """Return oldest-first records, matching StateStore.load_history()."""
+    return [
+        {
+            "title": f"Game {index:02d}",
+            "system": "snes" if index % 2 else "nes",
+            "size_bytes": index * 1024,
+            "timestamp": f"2026-12-{index:02d}T10:00:00Z",
+            "path": f"/userdata/roms/snes/game-{index:02d}.sfc",
+        }
+        for index in range(1, count + 1)
+    ]
+
+
+def test_history_panel_lists_newest_first_and_renders_detail() -> None:
+    records = _history_records(25)
+    ui = make_ui(lang="es")
+    ui.show_history(records)
+    assert ui.history_active is True
+    assert ui.modal_active is True
+    assert ui.info_panel is None
+    assert len(ui.history_records) == 20
+    assert ui.history_records[0]["title"] == "Game 25"
+    assert ui.history_records[-1]["title"] == "Game 06"
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    assert ui.history_menu is None
+    assert ui.history_confirm is False
+    assert ui.history_status == ""
+
+    texts = render(ui)
+    joined = "\n".join(texts)
+    assert ui.translator.t("history.title") in joined
+    for title in ("Game 25", "Game 24", "Game 18"):
+        assert title in joined, title
+    assert "Game 17" not in joined
+    selected = ui.history_records[0]
+    assert selected["title"] in texts
+    assert selected["system"] in texts
+    assert format_size_for(ui.translator, selected["size_bytes"]) in texts
+    assert format_date(selected["timestamp"], "es") in texts
+    assert selected["path"] in texts
+    for key in (
+        "history.header_title",
+        "history.header_system",
+        "history.header_size",
+        "history.header_date",
+        "history.header_path",
+    ):
+        assert ui.translator.t(key) in texts
+
+    ui2 = make_ui(lang="en")
+    ui2.show_history({"records": _history_records(2)})
+    assert [record["title"] for record in ui2.history_records] == [
+        "Game 02",
+        "Game 01",
+    ]
+
+
+def test_history_panel_cursor_paging_and_scroll() -> None:
+    ui = make_ui(lang="en")
+    ui.show_history(_history_records(20))
+    ui.handle_action("up")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    for _ in range(8):
+        ui.handle_action("down")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 1
+    ui.handle_action("up")
+    assert ui.history_index == 7
+    assert ui.history_scroll <= ui.history_index < ui.history_scroll + 8
+    for _ in range(30):
+        ui.handle_action("down")
+    assert ui.history_index == 19
+    assert ui.history_scroll == 12
+    ui.handle_action("down")
+    assert ui.history_index == 19
+    for _ in range(30):
+        ui.handle_action("up")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+
+    ui.show_history(_history_records(20))
+    ui.handle_action("next_view")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 8
+    ui.handle_action("next_view")
+    assert ui.history_index == 16
+    assert ui.history_scroll == 12
+    ui.handle_action("prev_view")
+    assert ui.history_index == 8
+    assert ui.history_scroll == 1
+    ui.handle_action("prev_view")
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+
+
+def test_history_menu_redownload_cancel_and_run_prompt() -> None:
+    records = _history_records(3)
+    ui = make_ui(lang="en")
+    ui.show_history(records)
+    ui.handle_action("down")
+    assert ui.history_index == 1
+    ui.handle_action("east")
+    assert ui.history_menu == {"index": 0}
+    joined = "\n".join(render(ui))
+    for key in (
+        "history.action_redownload",
+        "history.action_delete",
+        "history.action_cancel",
+    ):
+        assert ui.translator.t(key) in joined, key
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 2}
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 2}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 0}
+    ui.handle_action("up")
+    assert ui.history_menu == {"index": 0}
+    ui.handle_action("down")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.history_menu is None
+    assert ui.history_active is True
+    assert len(ui.history_records) == 3
+
+    backend = FakeBackend(["east", "east", "east"])
+    prompt_ui = make_ui(
+        lang="en", backend=backend, history_records_fn=lambda: records
+    )
+    prompt_ui.home_focus = "history"
+    assert prompt_ui.run_prompt() == ""
+    pending = prompt_ui.take_history_redownload()
+    assert pending is not None
+    assert pending["title"] == "Game 03"
+    assert prompt_ui.take_history_redownload() is None
+    assert prompt_ui.history_active is False
+    assert prompt_ui.history_records == []
+    assert prompt_ui.history_index == 0
+    assert prompt_ui.history_menu is None
+    assert prompt_ui.history_confirm is False
+    assert prompt_ui.history_status == ""
+
+
+def test_history_delete_confirmation_cancel_confirm_and_failure() -> None:
+    calls: list[int] = []
+
+    def delete(index: int) -> bool:
+        calls.append(index)
+        return True
+
+    ui = make_ui(lang="es")
+    ui.history_delete_fn = delete
+    ui.show_history(_history_records(3))
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("down")
+    assert ui.history_menu == {"index": 1}
+    ui.handle_action("east")
+    assert ui.history_confirm is True
+    assert ui.history_menu is None
+    assert ui.history_confirm_index == 0
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.confirm_delete") in joined
+    assert ui.translator.t("settings.confirm_cancel") in joined
+    assert ui.translator.t("settings.confirm_ok") in joined
+    assert ui.translator.t("settings.confirm_title") in joined
+
+    # Cancel is focused by default: East right away cancels without deleting.
+    ui.handle_action("east")
+    assert ui.history_confirm is False
+    assert calls == []
+    assert [r["title"] for r in ui.history_records] == [
+        "Game 03",
+        "Game 02",
+        "Game 01",
+    ]
+    assert ui.history_index == 1
+
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("east")
+    assert calls == [1]
+    assert ui.history_confirm is False
+    assert [r["title"] for r in ui.history_records] == ["Game 03", "Game 01"]
+    assert ui.history_index == 1
+    assert ui.history_status == "history.done_delete"
+    ui.canvas.texts.clear()
+    assert ui.translator.t("history.done_delete") in "\n".join(render(ui))
+
+    def failing(index: int) -> bool:
+        calls.append(index)
+        return False
+
+    ui.history_delete_fn = failing
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert ui.history_confirm is False
+    assert len(ui.history_records) == 2
+    assert ui.history_status == "settings.status_error"
+    ui.canvas.texts.clear()
+    assert ui.translator.t("settings.status_error") in "\n".join(render(ui))
+
+    def broken(index: int) -> bool:
+        calls.append(index)
+        raise RuntimeError("boom")
+
+    ui.history_delete_fn = broken
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert len(ui.history_records) == 2
+    assert ui.history_status == "settings.status_error"
+
+    # Without a callback the local entry is removed.
+    ui.history_delete_fn = None
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("right")
+    ui.handle_action("east")
+    assert [r["title"] for r in ui.history_records] == ["Game 03"]
+    assert ui.history_status == "history.done_delete"
+
+
+def test_history_confirm_navigation_and_deleting_last_entry() -> None:
+    ui = make_ui(lang="en")
+    calls: list[int] = []
+    ui.history_delete_fn = lambda index: calls.append(index) or True
+    ui.show_history(_history_records(1))
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    assert ui.history_confirm is True
+    ui.handle_action("right")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("left")
+    assert ui.history_confirm_index == 0
+    ui.handle_action("down")
+    assert ui.history_confirm_index == 1
+    ui.handle_action("up")
+    assert ui.history_confirm_index == 0
+    ui.handle_action("south")
+    assert ui.history_confirm is False
+    assert calls == []
+    assert len(ui.history_records) == 1
+
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("east")
+    ui.handle_action("down")
+    ui.handle_action("enter")
+    assert calls == [0]
+    assert ui.history_records == []
+    assert ui.history_index == 0
+    assert ui.history_scroll == 0
+    assert ui.history_active is True
+    assert ui.history_status == "history.done_delete"
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.empty") in joined
+    assert ui.translator.t("history.done_delete") in joined
+    ui.handle_action("south")
+    assert ui.history_active is False
+
+
+@pytest.mark.parametrize("result_value", [None, 0, False])
+def test_history_delete_rejects_falsy_callback_and_clamps_index(
+    result_value: Any,
+) -> None:
+    seen: list[int] = []
+
+    def delete(index: int) -> Any:
+        seen.append(index)
+        return result_value
+
+    ui = make_ui(lang="en")
+    ui.history_delete_fn = delete
+    ui.show_history(_history_records(3))
+    ui.history_index = 99
+    ui.history_confirm = True
+    ui.history_confirm_index = 1
+    ui._history_delete_selected()
+    assert seen == [2]
+    assert ui.history_index == 2
+    assert ui.history_status == "settings.status_error"
+    assert ui.history_confirm is False
+    assert len(ui.history_records) == 3
+
+    seen.clear()
+    ui.history_index = -5
+    ui.history_confirm = True
+    ui.history_confirm_index = 1
+    ui._history_delete_selected()
+    assert seen == [0]
+    assert ui.history_index == 0
+    assert ui.history_status == "settings.status_error"
+    assert len(ui.history_records) == 3
+
+
+def test_history_empty_panel_and_modal_lifecycle() -> None:
+    ui = make_ui(lang="en")
+    ui.show_help()
+    assert ui.info_panel is not None
+    ui.show_history([])
+    assert ui.history_active is True
+    assert ui.info_panel is None
+    assert ui.history_records == []
+    assert ui.modal_active is True
+    joined = "\n".join(render(ui))
+    assert ui.translator.t("history.title") in joined
+    assert ui.translator.t("history.empty") in joined
+    for action in ("up", "down", "prev_view", "next_view", "east", "enter", "start"):
+        ui.handle_action(action)
+    assert ui.history_active is True
+    assert ui.history_menu is None
+    assert ui.history_confirm is False
+    assert ui.history_index == 0
+    ui.handle_action("south")
+    assert ui.history_active is False
+    assert ui.modal_active is False
+
+    ui.show_history(_history_records(2))
+    assert ui.modal_active is True
+    ui.set_busy("busy.working")
+    assert ui.busy is True
+    assert ui.history_active is False
+    assert ui.history_records == []
+    ui.clear_busy()
+
+    ui.show_history(_history_records(2))
+    ui.close_history()
+    assert ui.history_active is False
+    assert ui.modal_active is False
+
+    ui.show_history(_history_records(2))
+    ui._request_quit()
+    assert ui.history_active is False
+    assert ui._quit_requested is True
+
+    ui2 = make_ui(lang="en")
+    ui2.show_history(_history_records(2))
+    ui2.show_help()
+    assert ui2.history_active is False
+    assert ui2.info_panel is not None
+    ui2.show_history(_history_records(2))
+    assert ui2.info_panel is None
+    assert ui2.history_active is True
+
+
+def test_history_hints_fit_612_px_in_all_six_languages() -> None:
+    canvas = Canvas(640, 480)
+    max_width = 640 - 2 * 14
+    for lang in ("en", "es", "fr", "de", "it", "pt-BR"):
+        ui = make_ui(lang=lang)
+        ui.show_history(_history_records(2))
+        states = [
+            ("list", False, None),
+            ("menu", False, {"index": 0}),
+            ("confirm", True, None),
+        ]
+        for name, confirm, menu in states:
+            ui.history_confirm = confirm
+            ui.history_menu = menu
+            pairs = hint_pairs(ui, ui.translator)
+            assert pairs, (lang, name)
+            total = 0
+            for position, (button, action) in enumerate(pairs):
+                button_text = str(ui.translator.t(f"canvas.buttons.{button}"))
+                badge_w = canvas.text_width(button_text, "small") + 10
+                action_w = canvas.text_width(action, "small")
+                item_w = badge_w + 5 + action_w
+                if position:
+                    total += 12
+                total += item_w
+            assert total <= max_width, (lang, name, total)
+            joined = " ".join(action for _button, action in pairs)
+            for key in (
+                "hints.settings_move",
+                "hints.settings_select",
+                "hints.settings_back",
+            ):
+                assert ui.translator.t(key) in joined, (lang, name, key)

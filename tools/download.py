@@ -95,6 +95,7 @@ _BUNDLE_RE = re.compile(
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
 _UNSATISFIED_RANGE_RE = re.compile(r"^bytes\s+\*/(\d+)$", re.IGNORECASE)
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_MAX_META_BYTES = 64 * 1024
 
 
 class _Cancelled(Exception):
@@ -274,6 +275,53 @@ def cleanup_stale_partials(
         except OSError:
             continue
     return removed
+
+
+def discard_partial_downloads(temp_dir: str | os.PathLike[str]) -> int:
+    """Remove every regular .part and .meta file directly inside temp_dir."""
+    directory = Path(temp_dir)
+    try:
+        directory_stat = os.lstat(directory)
+    except OSError:
+        return 0
+    if stat.S_ISLNK(directory_stat.st_mode) or not stat.S_ISDIR(directory_stat.st_mode):
+        return 0
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            entry_stat = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISLNK(entry_stat.st_mode):
+            continue
+        if not stat.S_ISREG(entry_stat.st_mode):
+            continue
+        name = entry.name
+        if not (name.endswith(".part") or name.endswith(".meta")):
+            continue
+        try:
+            os.unlink(entry.path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def partial_base_path(
+    temp_dir: str | os.PathLike[str],
+    url: str,
+    destination: str | os.PathLike[str],
+    filename: str,
+) -> Path:
+    """Return the stable temp path prefix for a URL and final destination."""
+    digest = hashlib.sha256(
+        (url + "\0" + str(destination)).encode("utf-8")
+    ).hexdigest()[:16]
+    return Path(temp_dir) / f"{digest}-{filename}"
 
 
 # ---------------------------------------------------------------------------
@@ -527,12 +575,83 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
             _remove_quiet(temp_path)
 
 
+def _is_valid_meta_size(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def partial_meta_matches(
+    meta: Any, normalized_url: str, expected_size: int | None
+) -> bool:
+    """Return whether partial metadata can resume the given normalized URL."""
+    if not isinstance(meta, Mapping):
+        return False
+    stored_url = meta.get("url")
+    if not isinstance(stored_url, str) or stored_url != normalized_url:
+        return False
+    stored_size = meta.get("expected_size")
+    if stored_size is not None:
+        if not _is_valid_meta_size(stored_size):
+            return False
+        if expected_size is not None and stored_size != expected_size:
+            return False
+    return True
+
+
+def _strong_etag(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text[:2].upper() == "W/":
+        return None
+    return text
+
+
+def _if_range_validator(
+    etag: str | None, last_modified: str | None
+) -> str | None:
+    strong = _strong_etag(etag)
+    if strong is not None:
+        return strong
+    etag_text = etag.strip() if isinstance(etag, str) else ""
+    if not etag_text and isinstance(last_modified, str):
+        text = last_modified.strip()
+        if text:
+            return text
+    return None
+
+
+def _validator_matches(
+    stored_etag: str | None,
+    stored_last_modified: str | None,
+    response_etag: str | None,
+    response_last_modified: str | None,
+) -> bool:
+    stored_strong = _strong_etag(stored_etag)
+    if stored_strong is not None:
+        return _strong_etag(response_etag) == stored_strong
+    stored_modified = (
+        stored_last_modified.strip()
+        if isinstance(stored_last_modified, str)
+        else ""
+    )
+    if stored_modified:
+        response_modified = (
+            response_last_modified.strip()
+            if isinstance(response_last_modified, str)
+            else None
+        )
+        return response_modified == stored_modified
+    return False
+
+
 def _read_meta(meta_path: Path) -> dict[str, Any] | None:
     try:
         info = os.lstat(meta_path)
     except OSError:
         return None
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    if info.st_size > _MAX_META_BYTES:
         return None
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -769,7 +888,11 @@ def download(
         exp_size = expected_size
 
     def _fail(
-        error: str, hint: str, attempts: int = 0, size: int | None = None
+        error: str,
+        hint: str,
+        attempts: int = 0,
+        size: int | None = None,
+        keep_partial: bool = False,
     ) -> DownloadResult:
         return DownloadResult(
             status="failed",
@@ -780,9 +903,12 @@ def download(
             size_bytes=size,
             checksum_verified=False,
             warnings=list(warnings),
+            keep_partial=keep_partial,
         )
 
-    def _cancelled(attempts: int = 0) -> DownloadResult:
+    def _cancelled(
+        attempts: int = 0, keep_partial: bool = False
+    ) -> DownloadResult:
         return DownloadResult(
             status="cancelled",
             error="cancelled",
@@ -791,6 +917,7 @@ def download(
             backend="urllib",
             checksum_verified=False,
             warnings=list(warnings),
+            keep_partial=keep_partial,
         )
 
     try:
@@ -813,7 +940,7 @@ def download(
             f"The file exceeds the maximum download size of {cfg.max_download_mb} MB.",
         )
     if _is_cancelled(cancel):
-        return _cancelled(0)
+        return _cancelled(0, keep_partial=True)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -843,23 +970,13 @@ def download(
     meta: dict[str, Any] | None = None
     if part_exists:
         meta = _read_meta(meta_path)
-        if meta is None:
+        if meta is None or not partial_meta_matches(meta, normalized_url, exp_size):
             _cleanup_download_files(part, meta_path)
             part_exists = False
             meta = None
-        else:
-            stored_url = meta.get("url")
-            if stored_url is not None and stored_url != normalized_url:
-                _cleanup_download_files(part, meta_path)
-                part_exists = False
-                meta = None
     if exp_size is None and meta is not None:
         stored_size = meta.get("expected_size")
-        if (
-            isinstance(stored_size, int)
-            and not isinstance(stored_size, bool)
-            and stored_size >= 0
-        ):
+        if _is_valid_meta_size(stored_size):
             exp_size = stored_size
     if exp_md5 is None and meta is not None:
         exp_md5 = _hash_expected(meta.get("md5"))
@@ -909,13 +1026,23 @@ def download(
     attempts = 0
     max_attempts = max(1, int(cfg.max_attempts))
     checksum_restart_used = False
+    resume_restart_used = False
     stall_limit = float(cfg.stall_timeout_s)
     chunk_size = max(1, int(cfg.chunk_size_bytes))
 
+    def _kept_fail(
+        error: str, hint: str, attempts: int = 0, size: int | None = None
+    ) -> DownloadResult:
+        _sync_meta_bytes(meta_path, part, meta)
+        return _fail(error, hint, attempts, size, keep_partial=True)
+
+    def _kept_cancelled(attempts: int = 0) -> DownloadResult:
+        _sync_meta_bytes(meta_path, part, meta)
+        return _cancelled(attempts, keep_partial=True)
+
     while True:
         if _is_cancelled(cancel):
-            _cleanup_download_files(part, meta_path)
-            return _cancelled(attempts)
+            return _kept_cancelled(attempts)
 
         try:
             current_stat = os.lstat(part)
@@ -947,10 +1074,12 @@ def download(
             last_modified = None
             offset = 0
 
+        stored_etag = etag
+        stored_last_modified = last_modified
         headers: dict[str, str] = {"User-Agent": DESCRIPTIVE_USER_AGENT}
         if offset > 0:
             headers["Range"] = f"bytes={offset}-"
-            validator = etag or last_modified
+            validator = _if_range_validator(etag, last_modified)
             if validator:
                 headers["If-Range"] = validator
 
@@ -1018,8 +1147,7 @@ def download(
                         )
                         retry_needed = True
                     else:
-                        _cleanup_download_files(part, meta_path)
-                        return _fail(
+                        return _kept_fail(
                             "download_failed",
                             f"Server returned HTTP {code}.",
                             attempts,
@@ -1045,8 +1173,7 @@ def download(
                     retry_delay = _backoff_delay(cfg, attempts - 1)
                     retry_needed = True
                 else:
-                    _cleanup_download_files(part, meta_path)
-                    return _fail(
+                    return _kept_fail(
                         "download_failed",
                         "Network error while downloading the file.",
                         attempts,
@@ -1063,8 +1190,7 @@ def download(
                     retry_delay = _backoff_delay(cfg, attempts - 1)
                     retry_needed = True
                 else:
-                    _cleanup_download_files(part, meta_path)
-                    return _fail(
+                    return _kept_fail(
                         "download_failed",
                         "Network error while downloading the file.",
                         attempts,
@@ -1073,8 +1199,7 @@ def download(
             if retry_needed:
                 _sync_meta_bytes(meta_path, part, meta)
                 if not _sleep_with_cancel(retry_delay or 0.0, sleeper, cancel):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
 
             if response is None:
@@ -1122,16 +1247,19 @@ def download(
                         "The URL redirected to a disallowed location.",
                         attempts,
                     )
-                if status in _TRANSIENT_STATUSES and attempts < max_attempts:
+                if status in _TRANSIENT_STATUSES:
                     _sync_meta_bytes(meta_path, part, meta)
-                    if not _sleep_with_cancel(
-                        _retry_delay(cfg, attempts - 1, status, response_headers),
-                        sleeper,
-                        cancel,
-                    ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
-                    continue
+                    if attempts < max_attempts:
+                        if not _sleep_with_cancel(
+                            _retry_delay(cfg, attempts - 1, status, response_headers),
+                            sleeper,
+                            cancel,
+                        ):
+                            return _kept_cancelled(attempts)
+                        continue
+                    return _kept_fail(
+                        "download_failed", f"Server returned HTTP {status}.", attempts
+                    )
                 _cleanup_download_files(part, meta_path)
                 return _fail(
                     "download_failed", f"Server returned HTTP {status}.", attempts
@@ -1153,14 +1281,70 @@ def download(
                 content_length = None
             etag_resp = _get_header(response_headers, "etag")
             last_modified_resp = _get_header(response_headers, "last-modified")
-            if etag_resp:
-                etag = etag_resp.strip()
-            if last_modified_resp:
-                last_modified = last_modified_resp.strip()
+            response_etag = (
+                etag_resp.strip()
+                if isinstance(etag_resp, str) and etag_resp.strip()
+                else None
+            )
+            response_last_modified = (
+                last_modified_resp.strip()
+                if isinstance(last_modified_resp, str)
+                and last_modified_resp.strip()
+                else None
+            )
+            if status == 200:
+                etag = response_etag
+                last_modified = response_last_modified
+            elif status == 206:
+                if offset > 0 and not _validator_matches(
+                    stored_etag,
+                    stored_last_modified,
+                    response_etag,
+                    response_last_modified,
+                ):
+                    if not resume_restart_used:
+                        resume_restart_used = True
+                        _cleanup_download_files(part, meta_path)
+                        fresh_meta = _meta_payload(
+                            normalized_url,
+                            exp_size,
+                            None,
+                            None,
+                            exp_md5,
+                            exp_sha1,
+                            0,
+                        )
+                        try:
+                            _create_fresh_part(part, meta_path, fresh_meta)
+                        except (OSError, FileExistsError):
+                            return _fail(
+                                "download_failed",
+                                "Could not restart the download after a changed partial response.",
+                                attempts,
+                            )
+                        meta = fresh_meta
+                        etag = None
+                        last_modified = None
+                        continue
+                    _cleanup_download_files(part, meta_path)
+                    return _fail(
+                        "download_failed",
+                        "The server returned a partial response with a changed validator.",
+                        attempts,
+                    )
+                etag = response_etag
+                last_modified = response_last_modified
 
             total: int | None = None
             start_offset = 0
             if status == 206:
+                if offset <= 0:
+                    _cleanup_download_files(part, meta_path)
+                    return _fail(
+                        "download_failed",
+                        "Server returned an invalid partial response.",
+                        attempts,
+                    )
                 parsed_range = _parse_content_range(
                     _get_header(response_headers, "content-range")
                 )
@@ -1331,11 +1515,9 @@ def download(
                     if not _sleep_with_cancel(
                         _backoff_delay(cfg, attempts - 1), sleeper, cancel
                     ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
+                        return _kept_cancelled(attempts)
                     continue
-                _cleanup_download_files(part, meta_path)
-                return _fail(
+                return _kept_fail(
                     "download_failed",
                     "Download was incomplete: fewer bytes were received than declared.",
                     attempts,
@@ -1367,24 +1549,27 @@ def download(
                     if not _sleep_with_cancel(
                         _backoff_delay(cfg, attempts - 1), sleeper, cancel
                     ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
+                        return _kept_cancelled(attempts)
                     continue
-                _cleanup_download_files(part, meta_path)
-                return _fail(
+                return _kept_fail(
                     "download_failed",
                     "Download was incomplete: fewer bytes were received than expected.",
                     attempts,
                 )
             if exp_size is not None and final_size < exp_size:
-                if content_length is None and attempts < max_attempts:
+                if content_length is None:
                     _sync_meta_bytes(meta_path, part, meta)
-                    if not _sleep_with_cancel(
-                        _backoff_delay(cfg, attempts - 1), sleeper, cancel
-                    ):
-                        _cleanup_download_files(part, meta_path)
-                        return _cancelled(attempts)
-                    continue
+                    if attempts < max_attempts:
+                        if not _sleep_with_cancel(
+                            _backoff_delay(cfg, attempts - 1), sleeper, cancel
+                        ):
+                            return _kept_cancelled(attempts)
+                        continue
+                    return _kept_fail(
+                        "download_failed",
+                        "Download was incomplete: fewer bytes were received than expected.",
+                        attempts,
+                    )
                 _cleanup_download_files(part, meta_path)
                 return _fail(
                     "download_failed",
@@ -1463,8 +1648,7 @@ def download(
                 warnings=list(warnings),
             )
         except _Cancelled:
-            _cleanup_download_files(part, meta_path)
-            return _cancelled(attempts)
+            return _kept_cancelled(attempts)
         except _TooLarge:
             _cleanup_download_files(part, meta_path)
             return _fail(
@@ -1498,11 +1682,9 @@ def download(
                 if not _sleep_with_cancel(
                     _backoff_delay(cfg, attempts - 1), sleeper, cancel
                 ):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
-            _cleanup_download_files(part, meta_path)
-            return _fail(
+            return _kept_fail(
                 "download_failed",
                 "Download stalled or timed out.",
                 attempts,
@@ -1520,11 +1702,9 @@ def download(
                 if not _sleep_with_cancel(
                     _backoff_delay(cfg, attempts - 1), sleeper, cancel
                 ):
-                    _cleanup_download_files(part, meta_path)
-                    return _cancelled(attempts)
+                    return _kept_cancelled(attempts)
                 continue
-            _cleanup_download_files(part, meta_path)
-            return _fail(
+            return _kept_fail(
                 "download_failed",
                 "Network error while downloading the file.",
                 attempts,
@@ -1602,6 +1782,18 @@ def _installed_title_match(
         if cleaned:
             return cleaned
     return None
+
+
+def _partial_plan_url(url: str, cfg: Any) -> str | None:
+    """Return the URL form stored in partial metadata for this plan."""
+    try:
+        return validate_https_url(
+            url,
+            cfg.download.allowed_hosts,
+            allow_insecure_loopback=True,
+        )
+    except Exception:
+        return None
 
 
 def prepare_download(
@@ -1692,7 +1884,53 @@ def prepare_download(
         warnings.append(f"bios_missing:{missing_text}")
 
     temp_dir = cfg.paths.effective_temp_dir
-    space = check_space(temp_dir, dest_dir, size_value or 0, 0, cfg.download)
+    destination = dest_dir / safe_filename
+    partial_base = partial_base_path(
+        temp_dir, target.url, destination, safe_filename
+    )
+    partial_path = Path(str(partial_base) + ".part")
+    partial_meta_path = Path(str(partial_path) + ".meta")
+    resume_bytes = 0
+    has_resume = False
+    partial_expected = size_value
+    try:
+        partial_stat = os.lstat(partial_path)
+    except OSError:
+        partial_stat = None
+    if partial_stat is not None and stat.S_ISREG(partial_stat.st_mode):
+        plan_url = _partial_plan_url(target.url, cfg)
+        partial_meta = _read_meta(partial_meta_path) if plan_url is not None else None
+        if partial_meta_matches(partial_meta, plan_url or "", size_value):
+            stored_size = (
+                partial_meta.get("expected_size")
+                if isinstance(partial_meta, Mapping)
+                else None
+            )
+            candidate_expected = size_value
+            if candidate_expected is None and _is_valid_meta_size(stored_size):
+                candidate_expected = stored_size
+            bytes_on_disk = int(partial_stat.st_size)
+            if (
+                candidate_expected is None
+                or bytes_on_disk <= candidate_expected
+            ):
+                has_resume = True
+                resume_bytes = bytes_on_disk
+                partial_expected = candidate_expected
+    if has_resume:
+        if partial_expected is not None and partial_expected > 0:
+            percent = int(100 * resume_bytes / partial_expected)
+            percent = max(0, min(100, percent))
+        else:
+            percent = 0
+        warnings.append(f"resume:{percent}")
+    space = check_space(
+        temp_dir,
+        dest_dir,
+        max(0, (size_value or 0) - resume_bytes),
+        0,
+        cfg.download,
+    )
     try:
         ancestor = nearest_existing_ancestor(temp_dir)
         usage = shutil.disk_usage(ancestor)
@@ -2020,8 +2258,13 @@ def execute_download(
             plan=plan,
             warnings=list(plan.warnings),
         )
-    op_id = f"dl-{uuid.uuid4().hex[:12]}"
-    tmp_path = temp_dir / f"{op_id}-{plan.filename}"
+    tmp_path = partial_base_path(
+        temp_dir,
+        plan.url,
+        Path(plan.dest_dir) / plan.filename,
+        plan.filename,
+    )
+    keep_partial = {"value": False}
 
     def work(worker_emit: Any, worker_cancel: Any) -> DownloadResult:
         effective_emit = worker_emit if worker_emit is not None else emit
@@ -2038,8 +2281,10 @@ def execute_download(
             allow_insecure_loopback=allow_insecure_loopback,
         )
         if dl.status != "done":
-            _cleanup_companions(tmp_path)
-            _remove_quiet(tmp_path)
+            keep_partial["value"] = bool(dl.keep_partial)
+            if not dl.keep_partial:
+                _cleanup_companions(tmp_path)
+                _remove_quiet(tmp_path)
             dl.system = plan.system
             dl.plan = plan
             if not dl.warnings:
@@ -2238,8 +2483,12 @@ def execute_download(
         plan=plan,
     )
     if result.status != "done":
-        _cleanup_companions(tmp_path)
-        _remove_quiet(tmp_path)
+        kept = bool(result.keep_partial or keep_partial["value"])
+        if kept:
+            result.keep_partial = True
+        else:
+            _cleanup_companions(tmp_path)
+            _remove_quiet(tmp_path)
         if not result.warnings:
             result.warnings = list(plan.warnings)
         if result.system is None:
@@ -2866,11 +3115,13 @@ __all__ = [
     "check_space",
     "cleanup_staging_dirs",
     "cleanup_stale_partials",
+    "discard_partial_downloads",
     "download",
     "download_rom_pipeline",
     "ensure_approval",
     "execute_download",
     "finalize_download",
     "nearest_existing_ancestor",
+    "partial_base_path",
     "prepare_download",
 ]

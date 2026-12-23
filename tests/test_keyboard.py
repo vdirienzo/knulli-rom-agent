@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from i18n import Translator
 from ui.input import Key
 from ui.keyboard import ACCENTS, LAYERS, LETTERS, SYMBOLS, KeyboardPicker, PickerItem, PickerOutcome
+
+PAN_EUROPEAN_ACCENTS = tuple(
+    "á à â ä ã ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü ß œ".split()
+)
 
 
 def _commands():
@@ -54,9 +59,75 @@ def test_letters_accents_symbols_contents_and_grid_bounds() -> None:
         picker.move("right")
     assert picker.index == len(picker.items) - 1
     picker.set_layer("accents")
-    assert tuple(item.value for item in picker.items if item.kind == "char") == ACCENTS
+    accent_chars = tuple(item.value for item in picker.items if item.kind == "char")
+    assert ACCENTS == PAN_EUROPEAN_ACCENTS
+    assert accent_chars == PAN_EUROPEAN_ACCENTS
+    assert accent_chars[0] == "á"
     picker.set_layer("symbols")
     assert tuple(item.value for item in picker.items if item.kind == "char") == SYMBOLS
+
+
+def test_accents_layer_layout_uses_seven_columns() -> None:
+    picker = _picker()
+    picker.set_layer("accents")
+    rows = picker.layout_rows()
+    assert [len(row) for row in rows[:4]] == [7, 7, 7, 5]
+    assert [picker.items[index].value for index in rows[0]] == list("áàâäãçé")
+    assert [picker.items[index].value for index in rows[1]] == list("èêëíìîï")
+    assert [picker.items[index].value for index in rows[2]] == list("ñóòôöõú")
+    assert [picker.items[index].value for index in rows[3]] == list("ùûüßœ")
+    assert [picker.items[index].kind for index in rows[4]] == [
+        "space",
+        "submit",
+        "close",
+    ]
+
+
+def test_accents_layer_fits_the_640x480_keyboard(monkeypatch) -> None:
+    import ui.sdl_views as sdl_views
+    from ui.sdl_ui import SdlUI
+    from ui.sdl_views import FOOTER_RULE_Y
+
+    class QuietBackend:
+        def __init__(self) -> None:
+            self.frames = 0
+            self.closed = False
+
+        def present(self, canvas) -> None:
+            self.frames += 1
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            return []
+
+        def close(self) -> None:
+            self.closed = True
+
+    buttons: list[tuple[int, int, int, int, str, bool]] = []
+    original = sdl_views._key_button
+
+    def record_button(canvas, theme, x, y, w, h, label, **kwargs):
+        buttons.append((x, y, w, h, str(label), bool(kwargs.get("is_char"))))
+        return original(canvas, theme, x, y, w, h, label, **kwargs)
+
+    monkeypatch.setattr(sdl_views, "_key_button", record_button)
+    ui = SdlUI(
+        Translator("en"),
+        SimpleNamespace(ui=SimpleNamespace(language="en", theme="cyberpunk")),
+        keywords={},
+        commands=[],
+        backend=QuietBackend(),
+    )
+    assert (ui.width, ui.height) == (640, 480)
+    assert ui.open_keyboard(layer="accents")
+    sdl_views.render_ui(ui.canvas, ui, now=0.0)
+
+    glyph_buttons = [button for button in buttons if button[5]]
+    assert tuple(button[4] for button in glyph_buttons) == PAN_EUROPEAN_ACCENTS
+    assert len(buttons) == len(PAN_EUROPEAN_ACCENTS) + 3
+    for x, y, w, h, label, _is_char in buttons:
+        assert h >= 36, label
+        assert 0 <= x and x + w <= 640, label
+        assert y + h <= FOOTER_RULE_Y, (label, y, h, FOOTER_RULE_Y)
 
 
 def test_start_inserts_character_and_keeps_keyboard_open() -> None:

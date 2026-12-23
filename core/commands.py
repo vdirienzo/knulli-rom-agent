@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+import i18n
 from utils.text import normalize
 
 
@@ -227,16 +228,30 @@ class CommandRegistry:
     def _execute_language(self, command: Command, args: list[str], ctx: Any) -> CommandResult:
         translator = getattr(ctx, "translator", None)
         current = getattr(translator, "language", None) if translator is not None else getattr(ctx, "language", "en")
+        if not isinstance(current, str) or not current:
+            current = str(getattr(ctx, "language", "en") or "en")
         if not args:
             return CommandResult(
                 status="ok",
                 i18n_key="language.current",
-                params={"language": current, "command": command.name},
+                params={
+                    "language": i18n.LANGUAGE_NAMES.get(current, current),
+                    "command": command.name,
+                },
                 command_id=command.id,
             )
-        if len(args) != 1 or args[0].casefold() not in {"en", "es", "auto"}:
+        if len(args) != 1:
             return CommandResult(status="usage", i18n_key=command.usage_key, command_id=command.id)
-        target = args[0].casefold()
+        raw_target = args[0].strip()
+        if raw_target.casefold() == "auto":
+            target = "auto"
+        else:
+            normalized = i18n.normalize_language_tag(raw_target)
+            if normalized is None:
+                return CommandResult(
+                    status="usage", i18n_key=command.usage_key, command_id=command.id
+                )
+            target = normalized
         if target == "auto":
             setting = getattr(ctx, "configured_language", "auto")
             if setting != "auto":

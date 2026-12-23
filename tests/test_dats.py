@@ -448,6 +448,37 @@ def test_store_disabled_and_read_only_never_fetch_or_create_state(
     assert calls == []
 
 
+def test_set_enabled_clears_cached_indexes(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    calls: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        calls.append(url)
+        return VALID_DAT
+
+    store = DatStore(state_dir, fetch=fetch, clock=_Clock(time.time()))
+    first = store.get_index("gb")
+    assert first is not None
+    assert len(calls) == 1
+    # A fresh cache file is served from the in-memory index cache.
+    assert store.get_index("gb") is first
+    assert len(calls) == 1
+
+    store.set_enabled(False)
+    assert store.enabled is False
+    assert store.get_index("gb") is None
+    assert len(calls) == 1
+
+    store.set_enabled(True)
+    assert store.enabled is True
+    second = store.get_index("gb")
+    assert second is not None
+    # The cached indexes were dropped, so the file is parsed again.
+    assert second is not first
+    assert second.games == first.games
+    assert len(calls) == 1
+
+
 def test_store_read_only_parses_existing_fresh_cache(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     dats_dir = state_dir / "dats"

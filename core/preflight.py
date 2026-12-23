@@ -39,7 +39,7 @@ def format_report(report: CheckReport) -> str:
     return "\n".join(lines)
 
 
-def _nearest_existing(path: Path) -> Path:
+def nearest_existing(path: Path) -> Path:
     candidate = Path(path)
     while not os.path.exists(candidate):
         parent = candidate.parent
@@ -49,6 +49,9 @@ def _nearest_existing(path: Path) -> Path:
     return candidate
 
 
+_nearest_existing = nearest_existing
+
+
 def _is_within(base: Path, target: Path) -> bool:
     try:
         base_text = os.path.normpath(os.path.abspath(os.fspath(base)))
@@ -56,6 +59,43 @@ def _is_within(base: Path, target: Path) -> bool:
         return os.path.commonpath([base_text, target_text]) == base_text
     except (ValueError, OSError):
         return False
+
+
+def probe_target(
+    probe: Callable[..., Any],
+    url: str,
+    timeout: float | int = 4,
+) -> tuple[bool, Any, str]:
+    """Normalize one probe outcome into (ok, status, detail) without raising."""
+    try:
+        outcome = probe(url, timeout=timeout)
+        if isinstance(outcome, ProbeResult):
+            return outcome.ok, outcome.status, outcome.detail
+        if isinstance(outcome, tuple):
+            ok = bool(outcome[0])
+            status = outcome[1] if len(outcome) > 1 else None
+            detail_text = str(outcome[2]) if len(outcome) > 2 else ""
+            return ok, status, detail_text
+        return bool(outcome), None, ""
+    except Exception:
+        return False, None, ""
+
+
+def tool_presence() -> dict[str, bool]:
+    """Return whether the external tools the app can use are on PATH."""
+    presence: dict[str, bool] = {}
+    for tool in ("vaixterm", "unzip"):
+        presence[tool] = bool(shutil.which(tool))
+    presence["7z/7zr"] = bool(shutil.which("7zr") or shutil.which("7z"))
+    return presence
+
+
+def dict_presence() -> dict[str, bool]:
+    """Return whether the bundled frequency dictionaries are present."""
+    return {
+        lang: (PROJECT_ROOT / "data" / "dict" / f"{lang}.txt").is_file()
+        for lang in ("en", "es")
+    }
 
 
 def _check_paths(cfg: AppConfig, verified: bool) -> CheckResult:
@@ -78,7 +118,7 @@ def _check_paths(cfg: AppConfig, verified: bool) -> CheckResult:
                 return CheckResult("fail", "paths", f"{label} is not writable: {target}")
             details.append(f"{label}={target}")
         else:
-            ancestor = _nearest_existing(target)
+            ancestor = nearest_existing(target)
             if not ancestor.is_dir():
                 return CheckResult("fail", "paths", f"{label} has no directory ancestor: {ancestor}")
             if not os.access(ancestor, os.W_OK | os.X_OK):
@@ -96,7 +136,7 @@ def _check_space(cfg: AppConfig, verified: bool) -> CheckResult:
     warn = False
     seen: set[str] = set()
     for label, target in (("roms_root", Path(paths.roms_root)), ("state_dir", Path(paths.state_dir))):
-        ancestor = _nearest_existing(target)
+        ancestor = nearest_existing(target)
         key = os.path.realpath(ancestor)
         try:
             usage = shutil.disk_usage(ancestor)
@@ -120,30 +160,33 @@ def _check_space(cfg: AppConfig, verified: bool) -> CheckResult:
 def _check_tools() -> CheckResult:
     details: list[str] = []
     warn = False
-    for tool in ("vaixterm", "unzip"):
-        found = shutil.which(tool)
-        details.append(f"{tool}={'yes' if found else 'no'}")
-        if not found:
+    tools = tool_presence()
+    for tool in ("vaixterm", "unzip", "7z/7zr"):
+        present = tools[tool]
+        details.append(f"{tool}={'yes' if present else 'no'}")
+        if not present:
             warn = True
-    seven = shutil.which("7zr") or shutil.which("7z")
-    details.append(f"7z/7zr={'yes' if seven else 'no'}")
-    if not seven:
-        warn = True
+    dicts = dict_presence()
     for lang in ("en", "es"):
-        path = PROJECT_ROOT / "data" / "dict" / f"{lang}.txt"
-        present = path.is_file()
+        present = dicts[lang]
         details.append(f"dict_{lang}={'yes' if present else 'no'}")
     return CheckResult("warn" if warn else "ok", "tools", "; ".join(details))
 
 
-def run_check(
+def evaluate_checks(
+    config: AppConfig,
     *,
-    config_path: str | os.PathLike[str] | None = None,
-    overrides: ConfigOverrides | None = None,
     env: Mapping[str, str] | None = None,
     net_probe: Callable[..., Any] | None = None,
-) -> CheckReport:
-    """Run all read-only preflight checks without creating any files."""
+    config_path: str | os.PathLike[str] | None = None,
+    config_ok: bool = True,
+) -> list[CheckResult]:
+    """Run the read-only checks against an effective configuration.
+
+    The caller loads the configuration and reports the ``config`` result
+    itself.  ``config_path`` and ``config_ok`` exist so ``run_check`` keeps its
+    exact output when an explicit path is used or configuration loading fails.
+    """
     results: list[CheckResult] = []
     version_ok = sys.version_info >= (3, 10)
     version_text = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
@@ -169,22 +212,6 @@ def run_check(
         )
     else:
         results.append(CheckResult("ok", "rich", "rich, pygments, markdown_it and mdurl are available"))
-
-    config_ok = True
-    config: AppConfig
-    try:
-        config = load_config(
-            config_path,
-            overrides=overrides,
-            env=env,
-            project_root=PROJECT_ROOT,
-        )
-        source = str(config_path) if config_path is not None else str(PROJECT_ROOT / "config.yaml")
-        results.append(CheckResult("ok", "config", f"loaded {source}"))
-    except ConfigError as exc:
-        config_ok = False
-        config = AppConfig()
-        results.append(CheckResult("fail", "config", str(exc)))
 
     results.append(_check_paths(config, config_ok))
     results.append(_check_space(config, config_ok))
@@ -223,31 +250,15 @@ def run_check(
     probe_details: list[str] = []
     probe_warn = False
     for label, url in targets:
-        try:
-            outcome = probe(url, timeout=4)
-            if isinstance(outcome, ProbeResult):
-                ok = outcome.ok
-                status = outcome.status
-                detail_text = outcome.detail
-            elif isinstance(outcome, tuple):
-                ok = bool(outcome[0])
-                status = outcome[1] if len(outcome) > 1 else None
-                detail_text = str(outcome[2]) if len(outcome) > 2 else ""
-            else:
-                ok = bool(outcome)
-                status = None
-                detail_text = ""
-            if ok:
-                probe_details.append(f"{label}=ok" + (f" ({status})" if status is not None else ""))
-            else:
-                probe_warn = True
-                suffix = f" ({status})" if status is not None else ""
-                if detail_text:
-                    suffix += f": {detail_text}"
-                probe_details.append(f"{label}=unreachable{suffix}")
-        except Exception:
+        ok, status, detail_text = probe_target(probe, url)
+        if ok:
+            probe_details.append(f"{label}=ok" + (f" ({status})" if status is not None else ""))
+        else:
             probe_warn = True
-            probe_details.append(f"{label}=unreachable")
+            suffix = f" ({status})" if status is not None else ""
+            if detail_text:
+                suffix += f": {detail_text}"
+            probe_details.append(f"{label}=unreachable{suffix}")
     results.append(CheckResult("warn" if probe_warn else "ok", "https", "; ".join(probe_details)))
 
     results.append(_check_tools())
@@ -262,4 +273,39 @@ def run_check(
     except Exception:
         results.append(CheckResult("warn", "locale", "could not resolve locale"))
 
+    return results
+
+
+def run_check(
+    *,
+    config_path: str | os.PathLike[str] | None = None,
+    overrides: ConfigOverrides | None = None,
+    env: Mapping[str, str] | None = None,
+    net_probe: Callable[..., Any] | None = None,
+) -> CheckReport:
+    """Run all read-only preflight checks without creating any files."""
+    source = str(config_path) if config_path is not None else str(PROJECT_ROOT / "config.yaml")
+    config_ok = True
+    config: AppConfig
+    try:
+        config = load_config(
+            config_path,
+            overrides=overrides,
+            env=env,
+            project_root=PROJECT_ROOT,
+        )
+        config_result = CheckResult("ok", "config", f"loaded {source}")
+    except ConfigError as exc:
+        config_ok = False
+        config = AppConfig()
+        config_result = CheckResult("fail", "config", str(exc))
+
+    results = evaluate_checks(
+        config,
+        env=env,
+        net_probe=net_probe,
+        config_path=config_path,
+        config_ok=config_ok,
+    )
+    results.insert(2, config_result)
     return CheckReport(results=results)

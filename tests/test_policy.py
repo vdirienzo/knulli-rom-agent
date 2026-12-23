@@ -26,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EXCLUDED_DIRS = frozenset(
     {
         ".git",
+        ".superpowers",
         "vendor",
         "__pycache__",
         ".pytest_cache",
@@ -231,11 +232,13 @@ IMPORT_WHITELIST: dict[str, frozenset[str]] = {
     "app": STDLIB_MODULES | {"rich"} | LOCAL_APP_MODULES,
     "script": STDLIB_MODULES,
     "tests": STDLIB_MODULES | {"pytest", "yaml"} | LOCAL_TEST_MODULES,
+    "tools/gen_font.py": (
+        STDLIB_MODULES | {"rich", "PIL"} | LOCAL_APP_MODULES
+    ),
 }
 
 ALLOWED_SPANISH_FILES = frozenset(
     {
-        "i18n/es.json",
         "PROMPT.md",
         "plan.md",
         "plan-gap-analysis.md",
@@ -254,6 +257,10 @@ def is_spanish_allowed(relative_path: str) -> bool:
     rel = relative_path.replace("\\", "/").lstrip("./")
     if rel in ALLOWED_SPANISH_FILES:
         return True
+    if rel.startswith("i18n/") and rel.endswith(".json"):
+        name = rel[len("i18n/") :]
+        if "/" not in name and name != "en.json":
+            return True
     if rel.startswith("docs/"):
         return True
     if rel.startswith("scripts/fixtures/") or rel.startswith("tests/fixtures/"):
@@ -828,6 +835,11 @@ def check_imports(
     if category not in IMPORT_WHITELIST:
         raise ValueError(f"unknown import category: {category}")
     allowed = IMPORT_WHITELIST[category]
+    normalized = filename.replace("\\", "/")
+    for pattern, modules in IMPORT_WHITELIST.items():
+        if "/" in pattern and normalized == pattern:
+            allowed = modules
+            break
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError as exc:
@@ -1003,6 +1015,11 @@ def test_no_assets_directory() -> None:
 def test_allowlist_paths() -> None:
     for allowed in (
         "i18n/es.json",
+        "i18n/fr.json",
+        "i18n/de.json",
+        "i18n/it.json",
+        "i18n/pt-BR.json",
+        "i18n/languages.json",
         "PROMPT.md",
         "plan.md",
         "plan-gap-analysis.md",
@@ -1285,3 +1302,28 @@ def test_import_scanner_negative_fixtures() -> None:
     )
     assert check_imports("import requests\n", category="tests")
     assert check_imports("import rich\n", category="tests")
+    assert not check_imports(
+        "from PIL import Image\n",
+        category="app",
+        filename="tools/gen_font.py",
+    )
+    assert check_imports("from PIL import Image\n", category="app")
+    assert check_imports(
+        "from PIL import Image\n",
+        category="app",
+        filename="tools/archive.py",
+    )
+    assert check_imports(
+        "from PIL import Image\n",
+        category="app",
+        filename="foo/tools/gen_font.py",
+    )
+    assert check_imports(
+        "from i18n import SUPPORTED_LANGUAGES\nfrom ui.canvas import Canvas\n",
+        category="script",
+        filename="scripts/check_i18n.py",
+    )
+    assert check_imports(
+        "from i18n import SUPPORTED_LANGUAGES\n",
+        category="script",
+    )

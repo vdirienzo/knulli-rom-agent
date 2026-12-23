@@ -28,7 +28,7 @@ llm:
   anthropic_version: "2023-06-01"
 
 ui:
-  # Interface language: "auto" | "en" | "es". Auto starts in es when the locale is unset, C or POSIX.
+  # Interface language: "auto" | "en" | "es" | "fr" | "de" | "it" | "pt-BR". Auto starts in es when the locale is unset, C or POSIX.
   language: "auto"
   # Maximum candidate options returned per search (1-8).
   max_results: 8

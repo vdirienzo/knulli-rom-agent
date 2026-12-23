@@ -1047,3 +1047,198 @@ def test_append_after_corrupt_history_starts_fresh(tmp_path):
     quarantines = list(state_dir.glob("history.json.corrupt-88*"))
     assert len(quarantines) == 1
     assert quarantines[0].read_text(encoding="utf-8") == "{broken"
+
+
+def test_clear_history_empties_file_and_keeps_valid_empty_schema(tmp_path):
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(_record(title="One", timestamp="t1"))
+    store.append_download(_record(title="Two", timestamp="t2"))
+    store.clear_history()
+    assert store.load_history() == []
+    assert json.loads(store.history_path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "records": [],
+    }
+    assert not list(state_dir.glob(".state.*.tmp"))
+    reloaded = StateStore(state_dir)
+    assert reloaded.load_history() == []
+    assert reloaded.warnings == []
+
+
+def test_clear_history_and_clear_lexicon_are_independent(tmp_path):
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(_record(title="One", timestamp="t1"))
+    store.append_download(_record(title="Two", timestamp="t2"))
+    store.add_user_words(["Mario", "Peach"])
+
+    store.clear_lexicon()
+    assert store.load_user_lexicon() == []
+    assert json.loads(store.lexicon_path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "words": [],
+    }
+    assert [item.title for item in store.load_history()] == ["One", "Two"]
+    reloaded_lexicon = StateStore(state_dir)
+    assert reloaded_lexicon.load_user_lexicon() == []
+    assert reloaded_lexicon.warnings == []
+
+    store.clear_history()
+    assert store.load_history() == []
+    assert json.loads(store.history_path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "records": [],
+    }
+    reloaded_history = StateStore(state_dir)
+    assert reloaded_history.load_history() == []
+    assert reloaded_history.warnings == []
+    assert reloaded_history.load_user_lexicon() == []
+
+
+def test_delete_history_entry_uses_newest_first_order_and_leaves_rom_files(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    paths = {}
+    for title in ("Mario", "Zelda", "Metroid"):
+        rom = roms / f"{title.lower()}.sfc"
+        rom.write_bytes(f"rom-{title}".encode("ascii"))
+        paths[title] = rom
+
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    for offset, title in enumerate(("Mario", "Zelda", "Metroid"), start=1):
+        store.append_download(
+            _record(
+                title=title,
+                timestamp=f"t{offset}",
+                path=str(paths[title]),
+                files=[str(paths[title])],
+            )
+        )
+    assert [item.title for item in reversed(store.load_history())] == [
+        "Metroid",
+        "Zelda",
+        "Mario",
+    ]
+
+    assert store.delete_history_entry(1) is True
+    assert [item.title for item in store.load_history()] == ["Mario", "Metroid"]
+    payload = json.loads(store.history_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == 1
+    assert [item["title"] for item in payload["records"]] == ["Mario", "Metroid"]
+    for title, rom in paths.items():
+        assert rom.read_bytes() == f"rom-{title}".encode("ascii")
+
+    assert store.delete_history_entry(0) is True
+    assert [item.title for item in store.load_history()] == ["Mario"]
+    assert store.delete_history_entry(0) is True
+    assert store.load_history() == []
+    assert json.loads(store.history_path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "records": [],
+    }
+    assert not list(state_dir.glob(".state.*.tmp"))
+    for title, rom in paths.items():
+        assert rom.read_bytes() == f"rom-{title}".encode("ascii")
+
+
+def test_delete_history_entry_rejects_out_of_range_index_without_writing(tmp_path):
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(_record(title="One", timestamp="t1"))
+    store.append_download(_record(title="Two", timestamp="t2"))
+    original = store.history_path.read_bytes()
+    for index in (-1, 2, 3, 99, True):
+        assert store.delete_history_entry(index) is False
+    assert store.history_path.read_bytes() == original
+    assert [item.title for item in store.load_history()] == ["One", "Two"]
+    assert not list(state_dir.glob(".state.*.tmp"))
+
+
+def test_delete_history_entry_leaves_lexicon_file_untouched(tmp_path):
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir)
+    store.append_download(_record(title="One", timestamp="t1"))
+    store.append_download(_record(title="Two", timestamp="t2"))
+    store.add_user_words(["Mario"])
+    lexicon_bytes = store.lexicon_path.read_bytes()
+
+    assert store.delete_history_entry(0) is True
+    assert [item.title for item in store.load_history()] == ["One"]
+    assert store.lexicon_path.read_bytes() == lexicon_bytes
+    assert [entry["word"] for entry in store.load_user_lexicon()] == ["Mario"]
+    assert not list(state_dir.glob(".state.*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "raw, max_file_bytes",
+    [
+        (b"{not valid json", 1024),
+        (b'{"schema_version": 1, "records": "bad"}', 1024),
+        (b"\xff\xfe", 1024),
+        (b'{"schema_version": 1, "records": [], "padding": "' + b"x" * 64 + b'"}', 32),
+    ],
+)
+def test_delete_history_entry_leaves_corrupt_history_untouched(
+    tmp_path, raw, max_file_bytes
+):
+    clock = FakeClock(1000)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    history = state_dir / "history.json"
+    history.write_bytes(raw)
+    store = StateStore(state_dir, clock=clock, max_file_bytes=max_file_bytes)
+
+    assert store.delete_history_entry(0) is False
+    assert history.read_bytes() == raw
+    assert not list(state_dir.glob("history.json.corrupt-*"))
+    assert not list(state_dir.glob(".state.*.tmp"))
+    assert store.warnings == []
+
+
+def test_clear_methods_on_missing_files_are_noops_without_creating_directories(tmp_path):
+    missing_dir = tmp_path / "missing" / "nested" / "state"
+    store = StateStore(missing_dir)
+    store.clear_history()
+    store.clear_lexicon()
+    assert store.delete_history_entry(0) is False
+    assert not missing_dir.exists()
+    assert store.warnings == []
+
+    existing_dir = tmp_path / "existing"
+    existing_dir.mkdir()
+    existing_store = StateStore(existing_dir)
+    existing_store.clear_history()
+    existing_store.clear_lexicon()
+    assert existing_store.delete_history_entry(0) is False
+    assert list(existing_dir.iterdir()) == []
+    assert existing_store.warnings == []
+
+
+def test_read_only_refuses_clear_and_delete_without_side_effects(tmp_path):
+    missing_dir = tmp_path / "missing-ro" / "state"
+    read_only_missing = StateStore(missing_dir, read_only=True)
+    read_only_missing.clear_history()
+    read_only_missing.clear_lexicon()
+    assert read_only_missing.delete_history_entry(0) is False
+    assert not missing_dir.exists()
+
+    state_dir = tmp_path / "state"
+    writable = StateStore(state_dir)
+    writable.append_download(_record(title="One", timestamp="t1"))
+    writable.append_download(_record(title="Two", timestamp="t2"))
+    writable.add_user_words(["Mario"])
+    history_bytes = writable.history_path.read_bytes()
+    lexicon_bytes = writable.lexicon_path.read_bytes()
+
+    read_only = StateStore(state_dir, read_only=True)
+    read_only.clear_history()
+    read_only.clear_lexicon()
+    assert read_only.delete_history_entry(0) is False
+    assert writable.history_path.read_bytes() == history_bytes
+    assert writable.lexicon_path.read_bytes() == lexicon_bytes
+    assert [item.title for item in read_only.load_history()] == ["One", "Two"]
+    assert [entry["word"] for entry in read_only.load_user_lexicon()] == ["Mario"]
+    assert not list(state_dir.glob(".state.*.tmp"))
+    assert not list(state_dir.glob("*.corrupt-*"))

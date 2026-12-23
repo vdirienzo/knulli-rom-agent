@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
+from typing import Any, Mapping
+
+from i18n.format import format_mb, format_size
 
 
 class UnsafeFilenameError(ValueError):
@@ -83,20 +86,35 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
-def human_size(n: int | None) -> str:
+def human_size(
+    n: int | None,
+    lang: str = "en",
+    *,
+    units: Mapping[str, str] | None = None,
+) -> str:
     """Format a byte count for display; unknown or negative values become '?'."""
-    if n is None or isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        return "?"
-    if n < 1024:
-        return f"{n} B"
-    value = float(n)
-    unit = "B"
-    for candidate in ("KiB", "MiB", "GiB"):
-        value /= 1024.0
-        unit = candidate
-        if value < 1024.0 or candidate == "GiB":
-            break
-    return f"{value:.1f} {unit}"
+    return format_size(n, lang, units=units)
+
+
+def _translator_format_args(
+    translator: Any,
+) -> tuple[str, Mapping[str, str] | None]:
+    language = getattr(translator, "language", "en")
+    units_method = getattr(translator, "units", None)
+    units = units_method() if callable(units_method) else None
+    return language if isinstance(language, str) else "en", units
+
+
+def format_size_for(translator: Any, n: Any) -> str:
+    """Format a byte count with a translator's language and unit labels."""
+    language, units = _translator_format_args(translator)
+    return format_size(n, language, units=units)
+
+
+def format_mb_for(translator: Any, n: Any) -> str:
+    """Format megabytes with a translator's language and unit labels."""
+    language, units = _translator_format_args(translator)
+    return format_mb(n, language, units=units)
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:

@@ -16,7 +16,10 @@ import uuid
 from core import PROJECT_ROOT
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
+
+if TYPE_CHECKING:
+    from core.settings import SettingsBundle
 
 
 class InstanceLockError(RuntimeError):
@@ -274,6 +277,19 @@ def _dep(deps: Any, name: str, default: Any = None) -> Any:
     if isinstance(deps, Mapping):
         return deps.get(name, default)
     return getattr(deps, name, default)
+
+
+def _record_field(record: Any, *names: str, default: Any = None) -> Any:
+    if isinstance(record, Mapping):
+        for name in names:
+            if name in record and record[name] is not None:
+                return record[name]
+        return default
+    for name in names:
+        value = getattr(record, name, None)
+        if value is not None:
+            return value
+    return default
 
 
 def _session_reader_wrapper(reader: Any, session: Any) -> Any:
@@ -556,6 +572,21 @@ def _translator_message(translator: Any, key: str, default: str, **kwargs: Any) 
     return default
 
 
+def _translator_plural_message(
+    translator: Any, key: str, number: Any, default: str, **kwargs: Any
+) -> str:
+    if translator is not None:
+        try:
+            tn = getattr(translator, "tn", None)
+            if callable(tn):
+                text = tn(key, number, **kwargs)
+                if isinstance(text, str) and text and text != key:
+                    return text
+        except Exception:
+            pass
+    return default
+
+
 def _reader_eof(reader: Any) -> bool:
     if reader is None:
         return True
@@ -578,6 +609,37 @@ _COMMON_SYSTEMS = (
     "neogeo",
 )
 _SYSTEM_CONFIDENCE_THRESHOLD = 0.5
+
+
+def _close_history_panel(ui: Any) -> None:
+    if not getattr(ui, "history_active", False):
+        return
+    close_history = getattr(ui, "close_history", None)
+    if callable(close_history):
+        try:
+            close_history()
+            return
+        except Exception:
+            pass
+    for attr, value in (
+        ("history_active", False),
+        ("history_records", []),
+        ("history_index", 0),
+        ("history_scroll", 0),
+        ("history_menu", None),
+        ("history_confirm", False),
+        ("history_confirm_index", 0),
+        ("history_status", ""),
+        ("_pending_history_redownload", None),
+    ):
+        try:
+            setattr(ui, attr, value)
+        except Exception:
+            pass
+    try:
+        ui._dirty = True
+    except Exception:
+        pass
 
 
 def _close_modals(ui: Any) -> None:
@@ -607,6 +669,14 @@ def _close_modals(ui: Any) -> None:
                 cancel()
             except Exception:
                 pass
+    if getattr(ui, "settings_open", False):
+        close_settings = getattr(ui, "close_settings", None)
+        if callable(close_settings):
+            try:
+                close_settings()
+            except Exception:
+                pass
+    _close_history_panel(ui)
 
 
 def _register_local_paths(text: str, provenance: Any, turn_id: str) -> None:
@@ -692,12 +762,19 @@ def _print_tool_result(ui: Any, translator: Any, result: Mapping[str, Any]) -> N
     if status == "done":
         path = str(result.get("path") or "")
         files = list(result.get("files") or [])
-        if len(files) > 1:
-            message = _translator_message(
+        if files:
+            count = len(files)
+            default = (
+                f"Saved {count} file to {path}."
+                if count == 1
+                else f"Saved {count} files to {path}."
+            )
+            message = _translator_plural_message(
                 translator,
                 "download.success_files",
-                f"Saved {len(files)} files to {path}.",
-                count=len(files),
+                count,
+                default,
+                count=count,
                 path=path,
             )
         else:
@@ -782,12 +859,16 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
     title = _translator_message(translator, "selection.title", "Candidates")
     position = 0
     while True:
+        if getattr(ui, "_quit_requested", False):
+            return True
         selected = ui.select(
             options,
             title,
             resolve_text=resolve_text,
             initial_index=position,
         )
+        if getattr(ui, "_quit_requested", False):
+            return True
         if selected is None:
             return _reader_eof(getattr(ui, "key_reader", None))
         try:
@@ -811,6 +892,8 @@ def _selection_flow(ctx: Any, registry: Mapping[str, Any], ui: Any, translator: 
             index,
             quiet_confirmation_cancel=True,
         )
+        if getattr(ui, "_quit_requested", False):
+            return True
         if isinstance(result, Mapping) and result.get("error") == "confirmation_cancelled":
             clear = getattr(ctx.provenance, "clear_rejections", None)
             if callable(clear):
@@ -1360,9 +1443,15 @@ def run_app(
     config_path: str | os.PathLike[str] | None = None,
     ui_mode: str = "auto",
     windowed: bool = False,
+    settings_bundle: SettingsBundle | None = None,
 ) -> int:
     """Run the interactive application loop and return the process exit code."""
-    from i18n import Translator
+    from i18n import (
+        LANGUAGE_NAMES,
+        SUPPORTED_LANGUAGES,
+        Translator,
+        resolve_initial_language,
+    )
     from ui.options import Option
 
     ui_mode = str(_dep(deps, "ui_mode", ui_mode) or "auto").lower()
@@ -1375,6 +1464,16 @@ def run_app(
     dry_run = bool(dry_run) if dry_run is not None else bool(_dep(deps, "dry_run", False))
     clock = _dep(deps, "clock", time.monotonic)
     real_clock = _dep(deps, "real_clock", time.time)
+    battery_reader = _dep(deps, "battery_reader", None)
+    if not callable(battery_reader):
+        from core.power import read_battery
+
+        battery_reader = read_battery
+    wall_clock = _dep(deps, "wall_clock", None)
+    if not callable(wall_clock):
+        from datetime import datetime
+
+        wall_clock = datetime.now
     injected_ui = _dep(deps, "ui", None)
     console = _dep(deps, "console", None)
     reader = _dep(deps, "key_reader", None)
@@ -1416,7 +1515,7 @@ def run_app(
             cfg.ui.language,
             env=os.environ,
             keywords=keywords,
-            fixed=cfg.ui.language in ("en", "es"),
+            fixed=cfg.ui.language in SUPPORTED_LANGUAGES,
         )
     probe_spec = _startup_probe_spec(deps)
     probe_state: dict[str, Any] = {"online": True}
@@ -1431,6 +1530,8 @@ def run_app(
     }
     ui: Any = injected_ui
     exit_code = 0
+    cfg_ref: dict[str, Any] = {"cfg": cfg}
+    predictor_ref: dict[str, Any] = {"p": None}
 
     def _initialize_runtime(stage_cb: Any) -> dict[str, Any]:
         stage_cb("startup.stage.data")
@@ -1599,6 +1700,23 @@ def run_app(
                 state_ref["ui"] = ui_local
         else:
             predictor = _dep(deps, "predictor", None)
+        if ui_local is not None:
+            def _delete_history_entry(index: int) -> bool:
+                if getattr(state_store, "read_only", False):
+                    return False
+                delete = getattr(state_store, "delete_history_entry", None)
+                if not callable(delete):
+                    return False
+                try:
+                    return bool(delete(index))
+                except Exception:
+                    return False
+
+            try:
+                ui_local.history_delete_fn = _delete_history_entry
+            except Exception:
+                pass
+        predictor_ref["p"] = predictor
         from agent import Agent
         from core.llm import AnthropicCompatibleClient
         from core.models import ProvenanceRegistry, ToolContext
@@ -1690,7 +1808,7 @@ def run_app(
         )
         ctx.keywords = keywords
         ctx.turn_id = ""
-        ctx.predictor = predictor
+        ctx.predictor = predictor_ref["p"]
         ctx.search_provider = search_provider
         registry = build_tool_registry(ctx)
         agent = Agent(client, registry, ctx) if client is not None else None
@@ -1703,13 +1821,188 @@ def run_app(
             check_space=None,
             language=translator.language,
         )
+
+        def _set_cfg(new_cfg: Any) -> None:
+            cfg_ref["cfg"] = new_cfg
+            ctx.cfg = new_cfg
+            if ui_local is not None:
+                try:
+                    ui_local.cfg = new_cfg
+                except Exception:
+                    pass
+            command_ctx.cfg = new_cfg
+            command_ctx.configured_language = new_cfg.ui.language
+
+        def _publish_predictor(predictor: Any) -> None:
+            predictor_ref["p"] = predictor
+            ctx.predictor = predictor
+            if hasattr(ui_local, "set_predictor"):
+                try:
+                    ui_local.set_predictor(predictor)
+                except Exception:
+                    pass
+
+        def _predictor_factory() -> Any:
+            existing = predictor_ref.get("p")
+            if existing is not None:
+                setter = getattr(existing, "set_language", None)
+                if callable(setter):
+                    setter(translator.language)
+                return existing
+            cfg_local = cfg_ref["cfg"]
+            from ui.predictor import Predictor
+
+            built = Predictor(
+                PROJECT_ROOT / "data" / "lexicon",
+                PROJECT_ROOT / "data" / "dict",
+                state_store,
+                keywords,
+                translator.language,
+                max_suggestions=cfg_local.input.max_suggestions,
+                commands=commands,
+            )
+            setter = getattr(built, "set_language", None)
+            if callable(setter):
+                setter(translator.language)
+            return built
+
+        if settings_bundle is not None and hasattr(ui_local, "settings_open"):
+            from core import diagnostics as diagnostics_module
+            from core.settings import SettingsReadOnlyError
+            from core.settings_controller import SettingsController
+            from i18n.format import format_time
+
+            def _diagnostics_rows(cancel: Any) -> list[tuple[str, str, str]]:
+                cfg_now = cfg_ref["cfg"]
+                settings_path = settings_bundle.path
+                return diagnostics_module.run_diagnostics(
+                    cfg_now,
+                    translator,
+                    env=os.environ,
+                    net_probe=_dep(deps, "net_probe", None),
+                    battery_reader=battery_reader,
+                    settings_path=settings_path,
+                    settings_source=(
+                        "file" if settings_path.exists() else "defaults"
+                    ),
+                    state_dir=cfg_now.paths.state_dir,
+                    temp_dir=cfg_now.paths.effective_temp_dir,
+                    cancel=cancel,
+                    config_path=config_path_local,
+                )
+
+            def _diagnostics_runner(
+                cancel: Any,
+            ) -> list[tuple[str, str, str]]:
+                return _diagnostics_rows(cancel)
+
+            def _report_writer(cancel: Any) -> Path | None:
+                if dry_run or settings_bundle.read_only:
+                    raise SettingsReadOnlyError(
+                        "export_report is not available in read-only mode"
+                    )
+                cfg_now = cfg_ref["cfg"]
+                rows = _diagnostics_rows(cancel)
+                if cancel.is_set():
+                    return None
+                stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                secret_values = (
+                    [resolution.key.reveal()]
+                    if resolution is not None and resolution.key is not None
+                    else []
+                )
+                return diagnostics_module.write_report(
+                    cfg_now.paths.state_dir / f"diagnostics-{stamp}.txt",
+                    cfg_now,
+                    translator,
+                    rows,
+                    env=os.environ,
+                    log_path=cfg_now.paths.log_file,
+                    secrets=secret_values,
+                    config_path=config_path_local,
+                )
+
+            controller = SettingsController(
+                file_cfg=settings_bundle.file_cfg,
+                cli_overrides=settings_bundle.overrides,
+                settings=settings_bundle.settings,
+                settings_path=settings_bundle.path,
+                read_only=bool(settings_bundle.read_only or dry_run),
+                translator=translator,
+                ui=ui_local,
+                cfg_sink=_set_cfg,
+                predictor_factory=_predictor_factory,
+                predictor_sink=_publish_predictor,
+                dat_store=dat_store,
+                state_store=state_store,
+                diagnostics_runner=_diagnostics_runner,
+                report_writer=_report_writer,
+                temp_dir=cfg.paths.effective_temp_dir,
+                theme_override=settings_bundle.theme_override,
+            )
+            ui_local.settings_controller = controller
+            apply_initial = getattr(controller, "apply_initial", None)
+            if callable(apply_initial):
+                try:
+                    apply_initial()
+                except Exception:
+                    pass
+            else:
+                try:
+                    ui_local.set_theme(controller.get("theme"))
+                except Exception:
+                    pass
+            set_tick_callback = getattr(ui_local, "set_tick_callback", None)
+            if callable(set_tick_callback):
+                last_battery_at: float | None = None
+                last_clock_text: str | None = None
+
+                def _tick(now: Any) -> None:
+                    nonlocal last_battery_at, last_clock_text
+                    try:
+                        current = float(now)
+                    except (TypeError, ValueError):
+                        current = None
+                    if bool(getattr(ui_local, "show_battery", False)):
+                        if current is not None and (
+                            last_battery_at is None
+                            or current - last_battery_at >= 30.0
+                        ):
+                            last_battery_at = current
+                            try:
+                                status = battery_reader()
+                            except Exception:
+                                status = None
+                            setter = getattr(ui_local, "set_battery", None)
+                            if callable(setter):
+                                try:
+                                    setter(status)
+                                except Exception:
+                                    pass
+                    if bool(getattr(ui_local, "show_clock", False)):
+                        try:
+                            text = format_time(
+                                wall_clock(), translator.language
+                            )
+                        except Exception:
+                            text = None
+                        if isinstance(text, str) and text != last_clock_text:
+                            last_clock_text = text
+                            setter = getattr(ui_local, "set_clock_text", None)
+                            if callable(setter):
+                                try:
+                                    setter(text)
+                                except Exception:
+                                    pass
+
+                set_tick_callback(_tick)
         return {
             "ui": ui_local,
             "systems": systems_local,
             "state_store": state_store,
             "resolution": resolution,
             "commands": commands,
-            "predictor": predictor,
+            "predictor": predictor_ref["p"],
             "client": client,
             "messages": messages,
             "disk_percent": disk_percent,
@@ -1828,13 +2121,36 @@ def run_app(
         if result.get("exit_code"):
             return int(result["exit_code"])
 
+        try:
+            import ui.input_log as input_log_module
+        except ImportError:
+            input_log_module = None
+        if input_log_module is not None:
+            try:
+                input_log_enabled = bool(input_log_module.enabled())
+            except Exception:
+                input_log_enabled = False
+            if input_log_enabled:
+                input_log_target: Path | None = None
+                if not dry_run:
+                    state_dir_path = Path(cfg_ref["cfg"].paths.state_dir)
+                    try:
+                        if state_dir_path.is_dir():
+                            input_log_target = state_dir_path / "input.log"
+                    except OSError:
+                        input_log_target = None
+                try:
+                    input_log_module.configure(input_log_target)
+                except Exception:
+                    pass
+
         ui = result["ui"]
         state_ref["ui"] = ui
         systems = result["systems"]
         state_store = result["state_store"]
         resolution = result["resolution"]
         commands = result["commands"]
-        predictor = result["predictor"]
+        predictor_ref["p"] = result["predictor"]
         client = result["client"]
         runner_obj = result["runner_obj"]
         proxy = result["proxy"]
@@ -1849,9 +2165,9 @@ def run_app(
         session = result["session"]
         state_ref["session"] = session
         reader = result["reader"]
-        if injected_ui is not None and predictor is not None and hasattr(ui, "set_predictor"):
+        if injected_ui is not None and predictor_ref["p"] is not None and hasattr(ui, "set_predictor"):
             try:
-                ui.set_predictor(predictor)
+                ui.set_predictor(predictor_ref["p"])
             except Exception:
                 pass
         for message in result.get("messages", []):
@@ -1896,7 +2212,7 @@ def run_app(
                         recent_titles_fn=lambda: recent_titles(state_store.load_history(), 8),
                         history_records_fn=lambda: state_store.load_history(),
                         systems=systems,
-                        predictor=predictor,
+                        predictor=predictor_ref["p"],
                     )
                 except Exception:
                     pass
@@ -1922,12 +2238,72 @@ def run_app(
             reader = ui.key_reader
         while True:
             text = ui.run_prompt()
+            if hasattr(ui, "set_predictor"):
+                predictor_ref["p"] = getattr(ui, "predictor", None)
+            ctx.predictor = predictor_ref["p"]
+            take_redownload = getattr(ui, "take_history_redownload", None)
+            pending_record = None
+            if callable(take_redownload):
+                try:
+                    pending_record = take_redownload()
+                except Exception:
+                    pending_record = None
+            if pending_record is not None:
+                turn_id = uuid.uuid4().hex[:12]
+                if previous_turn:
+                    provenance.clear_turn(previous_turn)
+                previous_turn = turn_id
+                ctx.turn_id = turn_id
+                provenance.current_turn_id = turn_id
+                raw_url = _record_field(pending_record, "source_url")
+                raw_system = _record_field(pending_record, "system")
+                provenance.register_user_urls(
+                    turn_id, [raw_url] if isinstance(raw_url, str) else []
+                )
+                url = raw_url.strip() if isinstance(raw_url, str) else ""
+                system = _downloadable_system(raw_system, systems)
+                allowed = False
+                if url:
+                    try:
+                        from utils.http import validate_https_url
+
+                        validate_https_url(
+                            url,
+                            getattr(
+                                getattr(cfg_ref["cfg"], "download", None),
+                                "allowed_hosts",
+                                None,
+                            ),
+                        )
+                        allowed = True
+                    except Exception:
+                        allowed = False
+                if not allowed or system is None:
+                    ui.print_transcript(translator.t("history.error_redownload"))
+                    continue
+                redownload_args: dict[str, Any] = {"url": url, "system": system}
+                for field_name in ("title", "filename", "md5", "sha1"):
+                    stored_value = _record_field(pending_record, field_name)
+                    if isinstance(stored_value, str) and stored_value.strip():
+                        redownload_args[field_name] = stored_value
+                stored_size = _record_field(pending_record, "size_bytes")
+                if (
+                    isinstance(stored_size, int)
+                    and not isinstance(stored_size, bool)
+                    and stored_size >= 0
+                ):
+                    redownload_args["size_bytes"] = stored_size
+                result = registry["download_rom"](**redownload_args)
+                _print_tool_result(ui, translator, result)
+                continue
             if text is None:
                 break
             text = text.strip()
             if not text:
                 continue
             if text.startswith("/"):
+                if translator is not None:
+                    command_ctx.language = translator.language
                 invocation = command_registry.resolve(text)
                 result = command_registry.execute(invocation, command_ctx)
                 if result.status == "unknown":
@@ -1951,18 +2327,42 @@ def run_app(
                     }
                     ui.show_space(space, paths_info=paths_info)
                 elif result.command_id == "language":
+                    params = dict(result.params)
                     if result.action == "set_language":
                         target = str(result.params.get("language", "en"))
                         if target == "auto":
-                            translator.enable_auto()
-                            predictor_lang = translator.language
-                            if predictor is not None:
-                                predictor.set_language(predictor_lang)
+                            target, _fixed = resolve_initial_language("auto")
+                        apply_language = getattr(ui, "apply_language", None)
+                        if callable(apply_language):
+                            apply_language(target)
                         else:
                             translator.set_language(target)
-                            if predictor is not None:
-                                predictor.set_language(target)
-                        ui.print_transcript(translator.t(result.i18n_key, **result.params))
+                            current_predictor = predictor_ref["p"]
+                            if current_predictor is not None:
+                                current_predictor.set_language(
+                                    translator.language
+                                )
+                        if result.i18n_key in (
+                            "language.auto",
+                            "language.changed",
+                        ):
+                            params["language"] = LANGUAGE_NAMES.get(
+                                target, target
+                            )
+                    elif result.i18n_key == "language.current":
+                        current = str(
+                            getattr(
+                                translator,
+                                "language",
+                                params.get("language", "en"),
+                            )
+                        )
+                        params["language"] = LANGUAGE_NAMES.get(
+                            current, current
+                        )
+                    ui.print_transcript(
+                        translator.t(result.i18n_key, **params)
+                    )
                 elif result.action == "cancel_worker":
                     if proxy.busy:
                         proxy.cancel()
@@ -1998,15 +2398,6 @@ def run_app(
             provenance.current_turn_id = turn_id
             provenance.register_user_input(turn_id, text)
             _register_local_paths(text, provenance, turn_id)
-            try:
-                if translator.observe_user_text(text):
-                    if predictor is not None:
-                        predictor.set_language(translator.language)
-                    if hasattr(ui, "set_language"):
-                        # Do not call TerminalUI.set_language here: it fixes the language.
-                        pass
-            except Exception:
-                pass
             pending = provenance.get_pending()
             if pending:
                 selected = select_from_text(text, pending, keywords)

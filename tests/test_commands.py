@@ -139,11 +139,24 @@ def test_language_command_and_auto_rules() -> None:
     assert result_auto.action == "set_language"
     fixed_ctx = _ctx(language="en", configured="en")
     assert registry.execute(registry.resolve(f"{language_name} auto"), fixed_ctx).status == "usage"
-    for bad in (f"{language_name} fr", f"{language_name} en extra", language_name):
+    for raw_tag, expected in (
+        ("fr", "fr"),
+        ("de", "de"),
+        ("it", "it"),
+        ("pt-BR", "pt-BR"),
+        ("pt_BR", "pt-BR"),
+        ("fr_CA", "fr"),
+    ):
+        result = registry.execute(registry.resolve(f"{language_name} {raw_tag}"), ctx)
+        assert result.status == "ok", raw_tag
+        assert result.action == "set_language", raw_tag
+        assert result.params["language"] == expected, raw_tag
+    for bad in (f"{language_name} xx", f"{language_name} en extra", language_name):
         result = registry.execute(registry.resolve(bad), ctx)
         if bad == language_name:
             assert result.status == "ok"
             assert result.i18n_key == "language.current"
+            assert result.params["language"] == "Espa\u00f1ol"
         else:
             assert result.status == "usage"
     assert ctx.translator.language == "es"
@@ -294,6 +307,6 @@ def test_language_command_changes_labels_not_reply_language_setting(tmp_path: Pa
     )
     text = output.getvalue()
     assert code == 0, text
-    assert "Idioma de la interfaz cambiado a es." in text
+    assert "Idioma de la interfaz cambiado a Espa\u00f1ol." in text
     assert "Ayuda" in text
     assert "\x1b[?1049h" not in text

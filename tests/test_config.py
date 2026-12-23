@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from core import config as config_module
 from core.config import (
     ApiKey,
     AppConfig,
@@ -100,6 +101,23 @@ def test_yaml_crlf_and_quoted_values() -> None:
     assert parsed == {"a": "x # y", "b": "it's", "c": "plain#glued"}
 
 
+def test_ui_language_accepts_all_supported_tags() -> None:
+    for tag in ("auto", "en", "es", "fr", "de", "it", "pt-BR"):
+        cfg = _load_text(f'ui:\n  language: "{tag}"\n')
+        assert cfg.ui.language == tag
+
+
+def test_language_override_accepts_supported_tags_only() -> None:
+    base = load_config(PROJECT_ROOT / "config.yaml")
+    for tag in ("en", "es", "fr", "de", "it", "pt-BR"):
+        cfg = config_module.apply_overrides(base, ConfigOverrides(lang=tag))
+        assert cfg.ui.language == tag
+    with pytest.raises(ConfigError):
+        config_module.apply_overrides(base, ConfigOverrides(lang="xx"))
+    with pytest.raises(ConfigError):
+        config_module.apply_overrides(base, ConfigOverrides(lang="auto"))
+
+
 def test_defaults_and_required_values() -> None:
     cfg = load_config(PROJECT_ROOT / "config.yaml")
     assert isinstance(cfg, AppConfig)
@@ -153,6 +171,57 @@ def test_overrides_recalculate_paths(tmp_path: Path) -> None:
     assert cfg.ui.language == "en"
     assert cfg.ui.color == "never"
     assert cfg.input.predictor is False
+
+
+def test_apply_overrides_matches_load_config_with_overrides(tmp_path: Path) -> None:
+    path = _write_config(
+        tmp_path,
+        "ui:\n"
+        '  language: "en"\n'
+        "  max_results: 5\n"
+        "  preferred_regions:\n"
+        '    - "Japan"\n'
+        '    - "USA"\n'
+        "  large_file_mb: 1024\n"
+        '  color: "always"\n'
+        "input:\n"
+        "  predictor: true\n"
+        "  max_suggestions: 3\n"
+        "search:\n"
+        "  dats_enabled: false\n"
+        "paths:\n"
+        '  roms_root: "/roms"\n'
+        '  state_dir: "/state"\n',
+    )
+    overrides = ConfigOverrides(
+        roms_root=str(tmp_path / "roms"),
+        state_dir=str(tmp_path / "state"),
+        lang="es",
+        color="never",
+        no_predictor=True,
+    )
+    base = load_config(path)
+    combined = config_module.apply_overrides(base, overrides)
+    assert combined == load_config(path, overrides=overrides)
+    assert combined.ui.language == "es"
+    assert combined.ui.color == "never"
+    assert combined.input.predictor is False
+    assert combined.paths.roms_root == tmp_path / "roms"
+    assert combined.paths.state_dir == tmp_path / "state"
+    # What the overrides do not name keeps the value of the file.
+    assert combined.ui.max_results == 5
+    assert combined.ui.preferred_regions == ("Japan", "USA")
+    assert combined.ui.large_file_mb == 1024
+    assert combined.input.max_suggestions == 3
+    assert combined.search.dats_enabled is False
+    # The configuration the overrides are applied to is untouched.
+    assert base.ui.language == "en"
+    assert base.ui.color == "always"
+    assert base.input.predictor is True
+    assert base.paths.roms_root == Path("/roms")
+    assert base.paths.state_dir == Path("/state")
+    # Overrides that name nothing change nothing.
+    assert config_module.apply_overrides(base, ConfigOverrides()) == base
 
 
 def test_explicit_temp_dir_outside_state_fails(tmp_path: Path) -> None:
@@ -222,7 +291,7 @@ def test_retired_and_unknown_keys_are_rejected_without_values() -> None:
         "llm:\n  base_url: \"http://example.org\"\n",
         "llm:\n  base_url: \"https://user:pass@example.org\"\n",
         "llm:\n  api_key_env: \"bad-name\"\n",
-        "ui:\n  language: \"fr\"\n",
+        "ui:\n  language: \"xx\"\n",
         "ui:\n  max_results: 9\n",
         "ui:\n  preferred_regions:\n    - USA\n    - usa\n",
         "ui:\n  color: \"sometimes\"\n",

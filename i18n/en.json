@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Language",
-      "usage": "/language en|es|auto"
+      "usage": "/lang en|es|fr|de|it|pt-BR|auto"
     },
     "space": {
       "label": "Space",
@@ -92,21 +92,25 @@
   },
   "languages": {
     "en": "English",
-    "es": "Spanish"
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt-BR": "Portuguese (Brazil)"
   },
   "language": {
     "current": "Interface language: {language}.",
-    "usage": "Usage: /language en|es|auto.",
+    "usage": "Usage: /lang en|es|fr|de|it|pt-BR|auto.",
     "changed": "Interface language changed to {language}.",
-    "auto": "Automatic language detection enabled.",
+    "auto": "Interface language set to {language}.",
     "auto_enabled": "Automatic language detection enabled.",
     "fixed": "The interface language is fixed for this session.",
     "auto_unavailable": "Automatic language is not enabled in the configuration.",
-    "unknown": "Unknown language: {language}. Use en, es or auto."
+    "unknown": "Unknown language: {language}. Use en, es, fr, de, it, pt-BR or auto."
   },
   "help": {
     "title": "Help",
-    "body": "Help: type / to list commands; aliases work in any interface language. Type /help for this help, /systems for systems, /history for history, /space for disk space, /language en|es|auto for the interface language, /clear to clear the session, /cancel to cancel and /exit to quit. Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose; Select changes layers; East (A) deletes; North (X) inserts a space; Esc closes. In confirmation, Start confirms and Esc or Select cancels. The agent replies in the language of your last natural message.",
+    "body": "Help: type / to list commands; aliases work in any interface language. Type /help for this help, /systems for systems, /history for history, /space for disk space, /lang en|es|fr|de|it|pt-BR|auto for the interface language (English, Spanish, French, German, Italian or Brazilian Portuguese), /clear to clear the session, /cancel to cancel and /exit to quit. Press Start with an empty line to open the on-screen keyboard; use the D-pad to move and Start to choose; Select changes layers; East (A) deletes; North (X) inserts a space; Esc closes. In confirmation, Start confirms and Esc or Select cancels. The agent replies in the language of your last natural message.",
     "header_commands": "Commands",
     "header_keys": "Keys",
     "header_notes": "Notes",
@@ -134,7 +138,7 @@
       "cancel": "Cancel the current operation with East (A), Select, Esc or Ctrl+C.",
       "download": "Download only content you have the right to use.",
       "storage": "You have limited space on the console; check /space before downloading.",
-      "language": "Try /language to change the interface without changing the agent reply language.",
+      "language": "Try /lang to change the interface without changing the agent reply language.",
       "clear": "Clear the session with /clear; download history and the learned lexicon are kept.",
       "exit": "Use /exit or the Exit tab of the on-screen keyboard (Exit app) when you are done; it closes the app and restores the terminal.",
       "confirm": "Every download needs your explicit confirmation; the model cannot confirm for you.",
@@ -153,7 +157,12 @@
     "compact_editing": "Start: send  Select: accept",
     "compact_confirmation": "Start: confirm  Select: cancel",
     "compact_keyboard": "D-pad: move Start: choose Select: layer",
-    "use_exit": "Use /exit to quit."
+    "use_exit": "Use /exit to quit.",
+    "settings_move": "Move",
+    "settings_change": "Change",
+    "settings_select": "Select",
+    "settings_back": "Back",
+    "settings_page": "Page"
   },
   "systems": {
     "title": "Systems",
@@ -174,7 +183,13 @@
     "header_size": "Size",
     "header_path": "Path",
     "size_unknown": "Unknown",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Download again",
+    "action_delete": "Delete from history",
+    "action_cancel": "Cancel",
+    "confirm_delete": "Delete this entry from the history?",
+    "done_delete": "Entry deleted.",
+    "error_redownload": "This entry cannot be downloaded again."
   },
   "space": {
     "title": "Disk space",
@@ -187,8 +202,8 @@
     "resolved_ancestor": "Resolved path: {path}",
     "configured_path": "Configured path: {path}",
     "ok": "Enough space for the reserve.",
-    "insufficient": "Not enough space: missing {missing_bytes} bytes.",
-    "summary": "Free: {free_bytes} bytes, required: {required_bytes} bytes, reserve: {reserve_bytes} bytes.",
+    "insufficient": "Not enough free space: missing {missing}.",
+    "summary": "Free: {free}. Required: {required}. Reserve: {reserve}.",
     "error": "Could not check disk space.",
     "empty": "No paths to check.",
     "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
@@ -238,13 +253,13 @@
     }
   },
   "warnings": {
-    "large_file": "The file is large ({size_mb} MB; limit {limit_mb} MB).",
+    "large_file": "The file is large ({size}; limit {limit}).",
     "bios_missing": "Missing BIOS files for {system}: {files}.",
     "bundle": "This looks like a bundle or collection, not a single game.",
     "unknown_extension": "Unknown extension for this system: {extension}.",
     "collision": "A file named {filename} already exists in {path}; a new name will be used or replacement confirmed.",
     "m3u_collision": "A playlist already exists: {path}.",
-    "disk_usage": "Disk usage is above 90 percent ({percent}%).",
+    "disk_usage": "Disk usage is above 90% ({percent}).",
     "unknown_extension_confirm": "The file {filename} has an unknown extension; confirm to continue.",
     "replace_existing": "An existing file {filename} will be replaced.",
     "region_not_found": "No candidates matched the requested region {region}; showing all results.",
@@ -301,27 +316,41 @@
     "cancel_help": "East (A) or Select: cancel"
   },
   "progress": {
-    "percent": "{percent}%",
-    "download": "{percent}%  {downloaded}/{total}  {speed}/s  ETA {eta}",
+    "percent": "{percent}",
+    "download": "{percent} · {downloaded}/{total} · {speed} · {eta}",
     "indeterminate": "{activity}",
-    "speed": "{speed}/s",
+    "speed": "{speed}",
     "eta_unknown": "--",
-    "eta_seconds": "{seconds}s"
+    "eta_seconds": "{eta}"
+  },
+  "units": {
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB",
+    "tib": "TiB",
+    "mb": "MB"
   },
   "download": {
     "starting": "Starting download...",
     "success": "Saved to {path}.",
-    "success_files": "Saved {count} files to {path}.",
+    "success_files": {
+      "one": "Saved {count} file to {path}.",
+      "other": "Saved {count} files to {path}."
+    },
     "success_playlist": "Playlist: {path}.",
     "dry_run": "Dry run: would save to {path}.",
     "cancelled": "Download cancelled.",
     "failed": "Download failed: {error}.",
     "failed_generic": "Download failed.",
-    "insufficient_space": "Not enough free space: missing {missing_bytes} bytes.",
+    "insufficient_space": "Not enough free space: missing {missing}.",
     "checksum_failed": "Checksum verification failed for {filename}.",
     "gamelist_notice": "Refresh the gamelist or restart EmulationStation to see the change.",
     "m3u_notice": "Playlist generated: {path}.",
     "local_success": "Saved local file to {path}."
+  },
+  "resume": {
+    "available": "A partial download exists ({percent}). It will be resumed."
   },
   "local": {
     "understood": "Understood: {title} ({system}). Searching...",
@@ -353,7 +382,7 @@
   },
   "canvas": {
     "tagline": "ROM assistant for KNULLI",
-    "disk": "Disk {percent}%",
+    "disk": "Disk {percent}",
     "you": "You",
     "ready_title": "Which game are you looking for?",
     "ready_body": "Type the game title and press Start. Search all consoles by default, or choose Auto or a system. You can also paste a direct link.",
@@ -370,7 +399,8 @@
       "system_group_consoles": "Consoles",
       "search": "Search",
       "history": "History",
-      "exit": "Exit"
+      "exit": "Exit",
+      "settings": "Settings"
     },
     "selection": {
       "subtitle": "Choose the version you want to download.",
@@ -433,5 +463,102 @@
     "errors": {
       "no_display": "Could not open the SDL2 interface: {message}. From SSH use --ui tui."
     }
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Language",
+    "language_auto": "Auto",
+    "theme": "Theme",
+    "max_results": "Results per search",
+    "region": "Preferred region",
+    "predictor": "Autocomplete",
+    "dats": "DAT verification",
+    "large_file_mb": "Large file warning",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Restore defaults",
+    "on": "ON",
+    "off": "OFF",
+    "status_saved": "Saved",
+    "status_save_error": "Could not save the settings.",
+    "status_error": "The action could not be completed.",
+    "status_read_only": "Read-only mode: changes are not saved.",
+    "status_read_only_action": "This action is not available in read-only mode.",
+    "confirm_title": "Confirm",
+    "confirm_restore": "Restore the default settings?",
+    "confirm_cancel": "Cancel",
+    "confirm_ok": "Confirm",
+    "done_restore": "Default settings restored.",
+    "show_battery": "Show battery",
+    "show_clock": "Show clock",
+    "idle_timeout": "Idle exit",
+    "idle_never": "Never",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Run diagnostics",
+    "export_report": "Export report",
+    "clear_history": "Clear download history",
+    "clear_lexicon": "Clear learned words",
+    "discard_partials": "Discard partial downloads",
+    "confirm_clear_history": "Clear the download history?",
+    "confirm_clear_lexicon": "Clear the learned words?",
+    "confirm_discard": "Discard all partial downloads?",
+    "done_clear_history": "Download history cleared.",
+    "done_clear_lexicon": "Learned words cleared.",
+    "done_discard": "Partial downloads discarded.",
+    "done_report": "Report saved: {file}",
+    "error_report": "Could not write the report.",
+    "report_cancelled": "Report export cancelled.",
+    "diagnostics_running": "Running diagnostics..."
+  },
+  "idle": {
+    "warning": "Exiting in {seconds} s. Press any button to stay."
+  },
+  "diagnostics": {
+    "title": "Diagnostics",
+    "status": {
+      "ok": "OK",
+      "warn": "Warning",
+      "fail": "Failed"
+    },
+    "check": {
+      "python": "Python version",
+      "state_dir": "State directory",
+      "roms_root": "ROMs directory",
+      "temp_dir": "Temporary directory",
+      "space": "Free space",
+      "network": "Internet Archive",
+      "llm_host": "Model API host",
+      "api_key": "API key",
+      "tools": "External tools",
+      "dicts": "Frequency dictionaries",
+      "locale": "Language",
+      "battery": "Battery",
+      "partials": "Partial downloads",
+      "settings": "Settings file",
+      "theme": "Theme contrast"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "not found",
+      "will_create": "will be created at startup",
+      "not_writable": "not writable",
+      "reachable": "reachable",
+      "unreachable": "unreachable",
+      "present": "present",
+      "absent": "absent",
+      "from_env": "from {source}",
+      "from_file": "from {source}",
+      "missing_key": "not configured",
+      "free": "{free} free of {total} ({percent})",
+      "below_reserve": "{free} free; reserve is {reserve}",
+      "partials": "{count} partial files, {size}",
+      "none": "none",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "not available",
+      "settings_default": "defaults",
+      "settings_file": "settings file",
+      "contrast": "{passed} of {total} pairs pass"
+    },
+    "cancelled": "Diagnostics cancelled."
   }
 }

@@ -131,21 +131,28 @@ class StateStore:
         self,
         path: Path,
         validator: Callable[[Any], None],
+        *,
+        quarantine: bool = True,
     ) -> Any:
+        def invalid(reason: str) -> None:
+            if quarantine:
+                self._corrupt(path, reason)
+
         try:
             stat_result = os.stat(path)
         except FileNotFoundError:
             return None
         except OSError as exc:
-            self._warn(f"Could not stat state file {path.name}: {exc}")
+            if quarantine:
+                self._warn(f"Could not stat state file {path.name}: {exc}")
             return None
         if not stat_module.S_ISREG(stat_result.st_mode):
-            self._warn(f"State path is not a regular file: {path.name}")
+            if quarantine:
+                self._warn(f"State path is not a regular file: {path.name}")
             return None
         if stat_result.st_size > self.max_file_bytes:
-            self._corrupt(
-                path,
-                f"file size {stat_result.st_size} exceeds {self.max_file_bytes} bytes",
+            invalid(
+                f"file size {stat_result.st_size} exceeds {self.max_file_bytes} bytes"
             )
             return None
         try:
@@ -153,15 +160,16 @@ class StateStore:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            self._warn(f"Could not read state file {path.name}: {exc}")
+            if quarantine:
+                self._warn(f"Could not read state file {path.name}: {exc}")
             return None
         if len(raw) > self.max_file_bytes:
-            self._corrupt(path, "file exceeds max_file_bytes")
+            invalid("file exceeds max_file_bytes")
             return None
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
-            self._corrupt(path, f"invalid UTF-8: {exc.reason}")
+            invalid(f"invalid UTF-8: {exc.reason}")
             return None
         try:
             data = json.loads(
@@ -170,15 +178,15 @@ class StateStore:
                 parse_constant=_reject_json_constant,
             )
         except (json.JSONDecodeError, ValueError) as exc:
-            self._corrupt(path, f"invalid JSON: {exc}")
+            invalid(f"invalid JSON: {exc}")
             return None
         try:
             validator(data)
         except StateSchemaError as exc:
-            self._corrupt(path, f"invalid schema: {exc}")
+            invalid(f"invalid schema: {exc}")
             return None
         except (ValueError, TypeError) as exc:
-            self._corrupt(path, f"invalid schema: {exc}")
+            invalid(f"invalid schema: {exc}")
             return None
         return data
 
@@ -362,8 +370,12 @@ class StateStore:
             checksum_verified=bool(item.get("checksum_verified", False)),
         )
 
-    def _load_history_items(self) -> list[dict[str, Any]]:
-        data = self._load_validated(self.history_path, self._validate_history)
+    def _load_history_items(self, *, quarantine: bool = True) -> list[dict[str, Any]]:
+        data = self._load_validated(
+            self.history_path,
+            self._validate_history,
+            quarantine=quarantine,
+        )
         if data is None:
             return []
         records = [dict(item) for item in data["records"]]
@@ -392,6 +404,44 @@ class StateStore:
             "records": records,
         }
         self._atomic_write(self.history_path, payload)
+
+    def clear_history(self) -> None:
+        """Remove every stored history record, preserving the file schema."""
+        if self.read_only:
+            return
+        if not self.history_path.exists():
+            return
+        payload = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
+            "records": [],
+        }
+        self._atomic_write(self.history_path, payload)
+
+    def delete_history_entry(self, index: int) -> bool:
+        """Delete a record by its newest-first display index.
+
+        Returns True only when a record was removed. ROM files are never touched.
+        """
+        if self.read_only:
+            return False
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or index < 0
+        ):
+            return False
+        if not self.history_path.exists():
+            return False
+        records = self._load_history_items(quarantine=False)
+        if index >= len(records):
+            return False
+        del records[len(records) - 1 - index]
+        payload = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
+            "records": records,
+        }
+        self._atomic_write(self.history_path, payload)
+        return True
 
     # Learned lexicon -----------------------------------------------------
 
@@ -578,6 +628,18 @@ class StateStore:
         payload = {
             "schema_version": LEXICON_SCHEMA_VERSION,
             "words": ordered,
+        }
+        self._atomic_write(self.lexicon_path, payload)
+
+    def clear_lexicon(self) -> None:
+        """Remove every learned word, preserving the file schema."""
+        if self.read_only:
+            return
+        if not self.lexicon_path.exists():
+            return
+        payload = {
+            "schema_version": LEXICON_SCHEMA_VERSION,
+            "words": [],
         }
         self._atomic_write(self.lexicon_path, payload)
 

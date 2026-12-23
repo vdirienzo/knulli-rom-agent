@@ -367,3 +367,69 @@ def test_eof_in_confirmation_does_not_download(tmp_path: Path, monkeypatch) -> N
     assert not roms.exists()
     assert not state.exists()
     assert "Dry run:" not in output.getvalue()
+
+
+def test_dry_run_settings_menu_writes_nothing(tmp_path: Path, monkeypatch) -> None:
+    from collections import deque
+
+    import ui.sdl_ui as sdl_ui_module
+    from ui.sdl_ui import SdlUI
+
+    class Backend:
+        def __init__(self, actions) -> None:
+            self.queue = deque(actions)
+
+        def present(self, canvas) -> None:
+            return None
+
+        def poll_events(self, timeout_ms: int = 0) -> list[str]:
+            return [self.queue.popleft()]
+
+        def close(self) -> None:
+            return None
+
+    actions = [
+        "down",
+        "down",
+        "right",
+        "right",
+        "right",
+        "east",
+        "down",
+        "right",
+        "south",
+        "quit",
+    ]
+    backend = Backend(actions)
+    instances = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            kwargs["backend"] = backend
+            super().__init__(*args, **kwargs)
+            instances.append(self)
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    deps, _output = _make_deps(b"", client=FakeClient([]), provider=FakeProvider([]))
+    roms = tmp_path / "roms"
+    state = tmp_path / "state"
+    code = main_module.main(
+        [
+            "--dry-run",
+            "--lang",
+            "en",
+            "--ui",
+            "sdl",
+            "--roms-root",
+            str(roms),
+            "--state-dir",
+            str(state),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    assert instances and instances[0].theme_name == "matrix"
+    assert not state.exists()
+    assert not roms.exists()
+    assert list(tmp_path.iterdir()) == []

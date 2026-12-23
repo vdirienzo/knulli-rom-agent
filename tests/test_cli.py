@@ -55,7 +55,7 @@ def test_version_priority_over_help_and_check(capsys) -> None:
 def test_invalid_flags_return_two(capsys) -> None:
     assert main_module.main(["--unknown-flag"]) == 2
     assert "error:" in capsys.readouterr().err
-    assert main_module.main(["--lang", "fr"]) == 2
+    assert main_module.main(["--lang", "xx"]) == 2
     assert "error:" in capsys.readouterr().err
     assert main_module.main(["--roms-root", ""]) == 2
     assert "error:" in capsys.readouterr().err
@@ -483,3 +483,328 @@ def test_no_predictor_flag_overrides_config(tmp_path: Path, monkeypatch) -> None
     assert code == 0
     assert captured["predictor"] is None
     assert not (tmp_path / "state").exists()
+
+
+class _NoopClient:
+    def create_message(self, *args, **kwargs):
+        return {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Done."}],
+            "stop_reason": "end_turn",
+        }
+
+
+class _ScriptedBackend:
+    def __init__(self, actions) -> None:
+        from collections import deque
+
+        self.queue = deque(actions)
+        self.presented = 0
+        self.closed = False
+
+    def present(self, canvas) -> None:
+        self.presented += 1
+
+    def poll_events(self, timeout_ms: int = 0) -> list[str]:
+        if not self.queue:
+            raise AssertionError("scripted backend ran out of actions")
+        return [self.queue.popleft()]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _install_scripted_sdl(monkeypatch, runs):
+    import ui.sdl_ui as sdl_ui_module
+    from ui.sdl_ui import SdlUI
+
+    backends = [_ScriptedBackend(actions) for actions in runs]
+    instances = []
+    real_ui = sdl_ui_module.SdlUI
+
+    class PatchedSdlUI(real_ui):
+        def __init__(self, *args, **kwargs):
+            self.theme_calls: list[str] = []
+            self.action_log: list[tuple[str, bool, str, str, str]] = []
+            kwargs["backend"] = backends[len(instances)]
+            super().__init__(*args, **kwargs)
+            instances.append(self)
+
+        def set_theme(self, name: str) -> None:
+            self.theme_calls.append(str(name))
+            return super().set_theme(name)
+
+        def handle_action(self, action: str) -> None:
+            super().handle_action(action)
+            self.action_log.append(
+                (
+                    str(action),
+                    bool(self.settings_open),
+                    str(self.settings_status),
+                    str(self.settings_status_kind),
+                    str(self.theme_name),
+                )
+            )
+
+    monkeypatch.setattr(sdl_ui_module, "SdlUI", PatchedSdlUI)
+    return instances, backends
+
+
+def _sdl_args(tmp_path: Path, extra=()):
+    return [
+        "--lang",
+        "en",
+        "--ui",
+        "sdl",
+        "--roms-root",
+        str(tmp_path / "roms"),
+        "--state-dir",
+        str(tmp_path / "state"),
+        *extra,
+    ]
+
+
+def _sdl_deps():
+    return {
+        "client": _NoopClient(),
+        "net_probe": lambda url, timeout=4: True,
+    }
+
+
+def test_parser_accepts_theme_settings_and_preview_flags() -> None:
+    parser = main_module.build_parser()
+    defaults = parser.parse_args([])
+    assert defaults.theme is None
+    assert defaults.settings is None
+    assert defaults.no_settings is False
+    assert defaults.preview is None
+    args = parser.parse_args(
+        [
+            "--theme",
+            "matrix",
+            "--settings",
+            "/tmp/settings.json",
+            "--no-settings",
+            "--preview",
+            "/tmp/preview",
+        ]
+    )
+    assert args.theme == "matrix"
+    assert args.settings == "/tmp/settings.json"
+    assert args.no_settings is True
+    assert args.preview == "/tmp/preview"
+
+
+def test_settings_path_precedence_flag_then_env_then_state_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import core.app as app_module
+    from core.settings import SETTINGS_ENV_VAR
+
+    captured = []
+
+    def fake_run_app(cfg, deps=None, **kwargs):
+        captured.append(kwargs["settings_bundle"])
+        return 0
+
+    monkeypatch.setattr(app_module, "run_app", fake_run_app)
+    state = tmp_path / "state"
+    roms = tmp_path / "roms"
+    flag_path = tmp_path / "flag" / "settings.json"
+    env_path = tmp_path / "env" / "settings.json"
+    base = ["--lang", "en", "--roms-root", str(roms), "--state-dir", str(state)]
+
+    monkeypatch.setenv(SETTINGS_ENV_VAR, str(env_path))
+    assert main_module.main([*base, "--settings", str(flag_path)]) == 0
+    assert captured[-1].path == flag_path
+
+    assert main_module.main(base) == 0
+    assert captured[-1].path == env_path
+
+    monkeypatch.delenv(SETTINGS_ENV_VAR)
+    assert main_module.main(base) == 0
+    assert captured[-1].path == state / "settings.json"
+
+
+def test_no_settings_neither_reads_nor_writes(tmp_path: Path, monkeypatch) -> None:
+    from ui.theme import DEFAULT_THEME
+
+    state = tmp_path / "state"
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    settings_path = custom / "settings.json"
+    raw = b'{"version": 1, "theme": "knulli"}\n'
+    settings_path.write_bytes(raw)
+    runs = [
+        [
+            "down",
+            "down",
+            "right",
+            "right",
+            "right",
+            "east",
+            "down",
+            "right",
+            "south",
+            "quit",
+        ]
+    ]
+    instances, _backends = _install_scripted_sdl(monkeypatch, runs)
+    code = main_module.main(
+        _sdl_args(
+            tmp_path,
+            ["--dry-run", "--no-settings", "--settings", str(settings_path)],
+        ),
+        deps=_sdl_deps(),
+    )
+    assert code == 0
+    ui = instances[0]
+    assert ui.theme_calls[0] == DEFAULT_THEME
+    assert ui.theme_name == "matrix"
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
+    assert not state.exists()
+
+
+def test_no_settings_normal_run_is_read_only_and_never_creates_settings(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from ui.theme import DEFAULT_THEME
+
+    state = tmp_path / "state"
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    settings_path = custom / "settings.json"
+    raw = b'{"version": 1, "theme": "knulli"}\n'
+    settings_path.write_bytes(raw)
+    runs = [
+        [
+            "down",
+            "down",
+            "right",
+            "right",
+            "right",
+            "east",
+            "down",
+            "right",
+            "quit",
+        ]
+    ]
+    instances, _backends = _install_scripted_sdl(monkeypatch, runs)
+    code = main_module.main(
+        _sdl_args(
+            tmp_path,
+            ["--no-settings", "--settings", str(settings_path)],
+        ),
+        deps=_sdl_deps(),
+    )
+    assert code == 0
+    ui = instances[0]
+    assert ui.theme_calls[0] == DEFAULT_THEME
+    assert ui.theme_name == "matrix"
+    assert any(
+        action == "right"
+        and settings_open
+        and status == "settings.status_read_only"
+        and kind == "ok"
+        for action, settings_open, status, kind, _theme in ui.action_log
+    )
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
+    assert not (state / "settings.json").exists()
+
+
+def test_theme_flag_is_not_saved(tmp_path: Path, monkeypatch) -> None:
+    from ui.theme import DEFAULT_THEME
+
+    instances, _backends = _install_scripted_sdl(
+        monkeypatch, [["quit"], ["quit"]]
+    )
+    state = tmp_path / "state"
+    assert main_module.main(_sdl_args(tmp_path, ["--theme", "matrix"]), deps=_sdl_deps()) == 0
+    assert instances[0].theme_name == "matrix"
+    assert not (state / "settings.json").exists()
+
+    assert main_module.main(_sdl_args(tmp_path), deps=_sdl_deps()) == 0
+    assert instances[1].theme_name == DEFAULT_THEME
+
+
+def test_preview_flag_with_settings_uses_stored_theme_without_writing(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state"
+    roms = tmp_path / "roms"
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    settings_path = custom / "settings.json"
+    raw = b'{"version": 1, "theme": "matrix", "language": "es"}\n'
+    settings_path.write_bytes(raw)
+    out_settings = tmp_path / "out-settings"
+    out_default = tmp_path / "out-default"
+
+    code = main_module.main(
+        [
+            "--preview",
+            str(out_settings),
+            "--settings",
+            str(settings_path),
+            "--state-dir",
+            str(state),
+            "--roms-root",
+            str(roms),
+        ]
+    )
+    assert code == 0
+    assert len(list(out_settings.iterdir())) == 20
+    assert (out_settings / "01-home.ppm").exists()
+    assert (out_settings / "07-settings.ppm").exists()
+
+    code = main_module.main(
+        [
+            "--preview",
+            str(out_default),
+            "--state-dir",
+            str(state),
+            "--roms-root",
+            str(roms),
+        ]
+    )
+    assert code == 0
+    assert len(list(out_default.iterdir())) == 20
+    assert (out_settings / "01-home.ppm").read_bytes() != (
+        out_default / "01-home.ppm"
+    ).read_bytes()
+    assert (out_settings / "01-home.png").read_bytes() != (
+        out_default / "01-home.png"
+    ).read_bytes()
+    assert settings_path.read_bytes() == raw
+    assert sorted(path.name for path in custom.iterdir()) == ["settings.json"]
+    assert not state.exists()
+    assert not roms.exists()
+
+
+def test_preview_flag_renders_without_touching_state(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    state = tmp_path / "state"
+    roms = tmp_path / "roms"
+    code = main_module.main(
+        [
+            "--preview",
+            str(out),
+            "--theme",
+            "matrix",
+            "--lang",
+            "en",
+            "--state-dir",
+            str(state),
+            "--roms-root",
+            str(roms),
+        ]
+    )
+    assert code == 0
+    names = sorted(path.name for path in out.iterdir())
+    assert len(names) == 20
+    assert "01-home.png" in names
+    assert "07-settings.ppm" in names
+    assert not state.exists()
+    assert not roms.exists()

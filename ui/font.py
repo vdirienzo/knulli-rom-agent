@@ -3,7 +3,7 @@
 Glyphs are generated from JetBrains Mono (SIL Open Font License 1.1) and stored
 compressed in ``data/ui_font.bin``; no font library is needed on the console.
 The compact ``KRF2`` container stores a tiny directory and parses glyphs on
-demand, so startup only reads font metrics instead of all 1,620 glyphs. The
+demand, so startup only reads font metrics instead of all 1,665 glyphs. The
 legacy ``KRF1`` container and zlib-compressed JSON are still accepted.
 """
 

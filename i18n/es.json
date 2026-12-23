@@ -79,7 +79,7 @@
     },
     "language": {
       "label": "Idioma",
-      "usage": "/idioma en|es|auto (alias /lang)"
+      "usage": "/idioma en|es|fr|de|it|pt-BR|auto (alias /lang)"
     },
     "space": {
       "label": "Espacio",
@@ -92,21 +92,25 @@
   },
   "languages": {
     "en": "Inglés",
-    "es": "Español"
+    "es": "Español",
+    "fr": "Francés",
+    "de": "Alemán",
+    "it": "Italiano",
+    "pt-BR": "Portugués (Brasil)"
   },
   "language": {
     "current": "Idioma de la interfaz: {language}.",
-    "usage": "Uso: /idioma en|es|auto.",
+    "usage": "Uso: /idioma en|es|fr|de|it|pt-BR|auto.",
     "changed": "Idioma de la interfaz cambiado a {language}.",
-    "auto": "Detección automática de idioma activada.",
+    "auto": "Idioma de la interfaz: {language}.",
     "auto_enabled": "Detección automática de idioma activada.",
     "fixed": "El idioma de la interfaz está fijado para esta sesión.",
     "auto_unavailable": "El idioma automático no está habilitado en la configuración.",
-    "unknown": "Idioma desconocido: {language}. Usá en, es o auto."
+    "unknown": "Idioma desconocido: {language}. Usá en, es, fr, de, it, pt-BR o auto."
   },
   "help": {
     "title": "Ayuda",
-    "body": "Ayuda: escribí / para ver los comandos; los alias funcionan en cualquier idioma de la interfaz. Usá /ayuda para esta ayuda, /sistemas para los sistemas, /historial para el historial, /espacio para el espacio en disco, /idioma en|es|auto para el idioma de la interfaz, /limpiar para limpiar la sesión, /cancelar para cancelar y /salir para salir. Presioná Start con la línea vacía para abrir el teclado en pantalla; usá el D-pad para moverte y Start para elegir; Select cambia de capa; Este (A) borra; Norte (X) inserta un espacio; Esc cierra. En la confirmación, Start confirma y Esc o Select cancela. El agente responde en el idioma de tu último mensaje natural.",
+    "body": "Ayuda: escribí / para ver los comandos; los alias funcionan en cualquier idioma de la interfaz. Usá /ayuda para esta ayuda, /sistemas para los sistemas, /historial para el historial, /espacio para el espacio en disco, /idioma en|es|fr|de|it|pt-BR|auto para el idioma de la interfaz (inglés, español, francés, alemán, italiano o portugués de Brasil), /limpiar para limpiar la sesión, /cancelar para cancelar y /salir para salir. Presioná Start con la línea vacía para abrir el teclado en pantalla; usá el D-pad para moverte y Start para elegir; Select cambia de capa; Este (A) borra; Norte (X) inserta un espacio; Esc cierra. En la confirmación, Start confirma y Esc o Select cancela. El agente responde en el idioma de tu último mensaje natural.",
     "header_commands": "Comandos",
     "header_keys": "Teclas",
     "header_notes": "Notas",
@@ -153,7 +157,12 @@
     "compact_editing": "Start: enviar  Select: aceptar",
     "compact_confirmation": "Start: confirmar  Select: cancelar",
     "compact_keyboard": "D-pad: mover Start: elegir Select: capa",
-    "use_exit": "Usá /salir para salir."
+    "use_exit": "Usá /salir para salir.",
+    "settings_move": "Mover",
+    "settings_change": "Cambiar",
+    "settings_select": "Elegir",
+    "settings_back": "Volver",
+    "settings_page": "Página"
   },
   "systems": {
     "title": "Sistemas",
@@ -174,7 +183,13 @@
     "header_size": "Tamaño",
     "header_path": "Ruta",
     "size_unknown": "Desconocido",
-    "entry": "{title} | {system} | {size} | {date} | {path}"
+    "entry": "{title} | {system} | {size} | {date} | {path}",
+    "action_redownload": "Descargar de nuevo",
+    "action_delete": "Borrar del historial",
+    "action_cancel": "Cancelar",
+    "confirm_delete": "¿Borrar esta entrada del historial?",
+    "done_delete": "Entrada borrada.",
+    "error_redownload": "Esta entrada no se puede volver a descargar."
   },
   "space": {
     "title": "Espacio en disco",
@@ -187,8 +202,8 @@
     "resolved_ancestor": "Ruta resuelta: {path}",
     "configured_path": "Ruta configurada: {path}",
     "ok": "Hay espacio suficiente para la reserva.",
-    "insufficient": "No hay espacio suficiente: faltan {missing_bytes} bytes.",
-    "summary": "Libre: {free_bytes} bytes, requerido: {required_bytes} bytes, reserva: {reserve_bytes} bytes.",
+    "insufficient": "No hay espacio libre suficiente: faltan {missing}.",
+    "summary": "Libre: {free}. Necesario: {required}. Reserva: {reserve}.",
     "error": "No se pudo consultar el espacio en disco.",
     "empty": "No hay rutas para revisar.",
     "row": "{label} | {path} | {free} | {required} | {missing} | {status}",
@@ -238,13 +253,13 @@
     }
   },
   "warnings": {
-    "large_file": "El archivo es grande ({size_mb} MB; límite {limit_mb} MB).",
+    "large_file": "El archivo es grande ({size}; límite {limit}).",
     "bios_missing": "Faltan archivos de BIOS para {system}: {files}.",
     "bundle": "Esto parece un paquete o colección, no un juego individual.",
     "unknown_extension": "Extensión desconocida para este sistema: {extension}.",
     "collision": "Ya existe un archivo llamado {filename} en {path}; se usará un nombre nuevo o se confirmará el reemplazo.",
     "m3u_collision": "Ya existe una lista de reproducción: {path}.",
-    "disk_usage": "El uso del disco supera el 90 por ciento ({percent}%).",
+    "disk_usage": "El uso del disco supera el 90 % ({percent}).",
     "unknown_extension_confirm": "El archivo {filename} tiene una extensión desconocida; confirmá para continuar.",
     "replace_existing": "Se reemplazará el archivo existente {filename}.",
     "region_not_found": "Ningún candidato coincide con la región pedida {region}; se muestran todos los resultados.",
@@ -301,27 +316,41 @@
     "cancel_help": "Este (A) o Select: cancelar"
   },
   "progress": {
-    "percent": "{percent}%",
-    "download": "{percent}%  {downloaded}/{total}  {speed}/s  ETA {eta}",
+    "percent": "{percent}",
+    "download": "{percent} · {downloaded}/{total} · {speed} · {eta}",
     "indeterminate": "{activity}",
-    "speed": "{speed}/s",
+    "speed": "{speed}",
     "eta_unknown": "--",
-    "eta_seconds": "{seconds}s"
+    "eta_seconds": "{eta}"
+  },
+  "units": {
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB",
+    "tib": "TiB",
+    "mb": "MB"
   },
   "download": {
     "starting": "Iniciando descarga...",
     "success": "Guardado en {path}.",
-    "success_files": "Se guardaron {count} archivos en {path}.",
+    "success_files": {
+      "one": "Se guardó {count} archivo en {path}.",
+      "other": "Se guardaron {count} archivos en {path}."
+    },
     "success_playlist": "Lista de reproducción: {path}.",
     "dry_run": "Simulación: se guardaría en {path}.",
     "cancelled": "Descarga cancelada.",
     "failed": "Falló la descarga: {error}.",
     "failed_generic": "Falló la descarga.",
-    "insufficient_space": "No hay espacio suficiente: faltan {missing_bytes} bytes.",
+    "insufficient_space": "No hay espacio libre suficiente: faltan {missing}.",
     "checksum_failed": "Falló la verificación de checksum para {filename}.",
     "gamelist_notice": "Actualizá la gamelist o reiniciá EmulationStation para ver el cambio.",
     "m3u_notice": "Se generó la lista de reproducción: {path}.",
     "local_success": "Archivo local guardado en {path}."
+  },
+  "resume": {
+    "available": "Existe una descarga parcial ({percent}). Se reanudará."
   },
   "local": {
     "understood": "Entendido: {title} ({system}). Buscando...",
@@ -353,7 +382,7 @@
   },
   "canvas": {
     "tagline": "Asistente de ROMs para KNULLI",
-    "disk": "Disco {percent}%",
+    "disk": "Disco {percent}",
     "you": "Vos",
     "ready_title": "¿Qué juego estás buscando?",
     "ready_body": "Escribí el nombre del juego y presioná Start. Buscá en todas las consolas por defecto, o elegí Auto o un sistema. También podés pegar un enlace.",
@@ -370,7 +399,8 @@
       "system_group_consoles": "Consolas",
       "search": "Buscar",
       "history": "Historial",
-      "exit": "Salir"
+      "exit": "Salir",
+      "settings": "Ajustes"
     },
     "selection": {
       "subtitle": "Elegí la versión que querés descargar.",
@@ -433,5 +463,102 @@
     "errors": {
       "no_display": "No se pudo abrir la interfaz SDL2: {message}. Por SSH usá --ui tui."
     }
+  },
+  "settings": {
+    "title": "Configuración",
+    "language": "Idioma",
+    "language_auto": "Auto",
+    "theme": "Tema",
+    "max_results": "Resultados por búsqueda",
+    "region": "Región preferida",
+    "predictor": "Autocompletado",
+    "dats": "Verificación DAT",
+    "large_file_mb": "Aviso de archivo grande",
+    "large_file_value": "{size} MB",
+    "restore_defaults": "Restaurar valores por defecto",
+    "on": "SÍ",
+    "off": "NO",
+    "status_saved": "Guardado",
+    "status_save_error": "No se pudieron guardar los ajustes.",
+    "status_error": "No se pudo completar la acción.",
+    "status_read_only": "Modo de solo lectura: los cambios no se guardan.",
+    "status_read_only_action": "Esta acción no está disponible en modo de solo lectura.",
+    "confirm_title": "Confirmar",
+    "confirm_restore": "¿Restaurar los valores por defecto?",
+    "confirm_cancel": "Cancelar",
+    "confirm_ok": "Confirmar",
+    "done_restore": "Se restauraron los valores por defecto.",
+    "show_battery": "Mostrar batería",
+    "show_clock": "Mostrar reloj",
+    "idle_timeout": "Salida por inactividad",
+    "idle_never": "Nunca",
+    "idle_minutes": "{minutes} min",
+    "diagnostics": "Ejecutar diagnóstico",
+    "export_report": "Exportar informe",
+    "clear_history": "Borrar historial de descargas",
+    "clear_lexicon": "Borrar palabras aprendidas",
+    "discard_partials": "Descartar descargas parciales",
+    "confirm_clear_history": "¿Borrar el historial de descargas?",
+    "confirm_clear_lexicon": "¿Borrar las palabras aprendidas?",
+    "confirm_discard": "¿Descartar todas las descargas parciales?",
+    "done_clear_history": "Se borró el historial de descargas.",
+    "done_clear_lexicon": "Se borraron las palabras aprendidas.",
+    "done_discard": "Se descartaron las descargas parciales.",
+    "done_report": "Informe guardado: {file}",
+    "error_report": "No se pudo escribir el informe.",
+    "report_cancelled": "Exportación del informe cancelada.",
+    "diagnostics_running": "Ejecutando diagnóstico..."
+  },
+  "idle": {
+    "warning": "Saliendo en {seconds} s. Presioná cualquier botón para quedarte."
+  },
+  "diagnostics": {
+    "title": "Diagnóstico",
+    "status": {
+      "ok": "OK",
+      "warn": "Aviso",
+      "fail": "Error"
+    },
+    "check": {
+      "python": "Versión de Python",
+      "state_dir": "Directorio de estado",
+      "roms_root": "Directorio de ROMs",
+      "temp_dir": "Directorio temporal",
+      "space": "Espacio libre",
+      "network": "Internet Archive",
+      "llm_host": "Host de la API del modelo",
+      "api_key": "Clave de API",
+      "tools": "Herramientas externas",
+      "dicts": "Diccionarios de frecuencia",
+      "locale": "Idioma",
+      "battery": "Batería",
+      "partials": "Descargas parciales",
+      "settings": "Archivo de ajustes",
+      "theme": "Contraste del tema"
+    },
+    "detail": {
+      "ok": "OK",
+      "missing": "no encontrado",
+      "will_create": "se creará al iniciar",
+      "not_writable": "sin permiso de escritura",
+      "reachable": "accesible",
+      "unreachable": "inaccesible",
+      "present": "presente",
+      "absent": "ausente",
+      "from_env": "desde {source}",
+      "from_file": "desde {source}",
+      "missing_key": "sin configurar",
+      "free": "{free} libres de {total} ({percent})",
+      "below_reserve": "{free} libres; la reserva es {reserve}",
+      "partials": "{count} archivos parciales, {size}",
+      "none": "ninguno",
+      "language": "{language} ({source})",
+      "battery": "{percent}% {status}",
+      "battery_unknown": "no disponible",
+      "settings_default": "valores por defecto",
+      "settings_file": "archivo de ajustes",
+      "contrast": "{passed} de {total} pares correctos"
+    },
+    "cancelled": "Diagnóstico cancelado."
   }
 }

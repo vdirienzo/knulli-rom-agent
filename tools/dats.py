@@ -705,6 +705,12 @@ class DatStore:
         with self._lock:
             return self._get_index_locked(name)
 
+    def set_enabled(self, enabled: bool) -> None:
+        """Set the DAT verification flag and drop the cached indexes."""
+        with self._lock:
+            self.enabled = bool(enabled)
+            self._lru.clear()
+
     def _get_index_locked(self, system: str) -> DatIndex | None:
         entry = self._systems.get(system)
         if entry is None:

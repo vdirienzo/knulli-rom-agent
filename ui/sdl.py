@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import time
 
+from ui import input_log
 from ui.canvas import Canvas
 
 SDL_INIT_VIDEO = 0x00000020
@@ -47,6 +48,27 @@ _CONTROLLER_EVENTS = frozenset(
         SDL_CONTROLLERAXISMOTION,
     }
 )
+_EVENT_TYPE_NAMES = {
+    SDL_QUIT: "SDL_QUIT",
+    SDL_KEYDOWN: "SDL_KEYDOWN",
+    SDL_JOYAXISMOTION: "SDL_JOYAXISMOTION",
+    SDL_JOYHATMOTION: "SDL_JOYHATMOTION",
+    SDL_JOYBUTTONDOWN: "SDL_JOYBUTTONDOWN",
+    SDL_JOYBUTTONUP: "SDL_JOYBUTTONUP",
+    SDL_JOYDEVICEADDED: "SDL_JOYDEVICEADDED",
+    SDL_CONTROLLERBUTTONDOWN: "SDL_CONTROLLERBUTTONDOWN",
+    SDL_CONTROLLERBUTTONUP: "SDL_CONTROLLERBUTTONUP",
+    SDL_CONTROLLERDEVICEADDED: "SDL_CONTROLLERDEVICEADDED",
+    SDL_CONTROLLERAXISMOTION: "SDL_CONTROLLERAXISMOTION",
+}
+
+
+def _action_log_name(action: str | None) -> str:
+    if not action:
+        return "none"
+    if action.startswith("char:"):
+        return "char"
+    return action
 
 # An identical action from the same control closer than this is contact bounce
 # or a duplicated event, not a second press.
@@ -632,6 +654,10 @@ class SdlBackend:
                             action = None
             elif etype in (SDL_CONTROLLERDEVICEADDED, SDL_JOYDEVICEADDED):
                 self._open_controller()
+            event_name = _EVENT_TYPE_NAMES.get(etype, "UNKNOWN")
+            input_log.log(
+                f"event={event_name} type={etype} action={_action_log_name(action)}"
+            )
             if action:
                 actions.append(action)
             got = self.lib.SDL_PollEvent(ctypes.byref(event))
